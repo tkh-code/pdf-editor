@@ -1,4 +1,4 @@
-/* INKLINK の見た目（index.html の基本スタイルの上に重ねる） */
+/* Margin の見た目（index.html の基本スタイルの上に重ねる） */
 :root{
   --bg:#eef0f4; --panel:#ffffff; --line:#e4e7ec; --line2:#d3d8e0; --text:#1c2230; --muted:#6b7385;
   --accent:#4a50d8; --accent-2:#2f9bd6; --accent-weak:#eceeff; --sel:#3b6cf0;
@@ -16,7 +16,7 @@ html,body{font-family:-apple-system,"Segoe UI","Yu Gothic UI","Hiragino Sans","M
 .bar2{display:flex;justify-content:center;padding:0 10px 8px;overflow-x:auto;scrollbar-width:none}
 .brand{display:flex;align-items:center;gap:8px;margin:0 6px 0 0 !important;padding:0 12px 0 0;border-right:1px solid var(--line);flex:none}
 .brand img{width:28px;height:28px;border-radius:8px;box-shadow:0 1px 3px rgba(74,80,216,.35)}
-.brand .logo{font-size:16px;letter-spacing:.06em;font-weight:500;color:var(--text)}
+.brand .logo{font-size:17px;letter-spacing:.02em;font-weight:500;color:var(--text)}
 .brand .logo b{font-weight:800;background:linear-gradient(90deg,var(--accent),var(--accent-2));-webkit-background-clip:text;background-clip:text;color:transparent}
 .grp{gap:2px;padding:0 6px 0 0;margin:0 2px 0 0;border-right:1px solid var(--line);flex:none}
 .grp:last-of-type{border-right:none}
@@ -72,7 +72,7 @@ html,body{font-family:-apple-system,"Segoe UI","Yu Gothic UI","Hiragino Sans","M
 .wel{pointer-events:auto;max-width:900px;width:calc(100% - 40px);display:flex;flex-direction:column;align-items:center;gap:26px}
 .wel-head{display:flex;align-items:center;gap:16px}
 .wel-head img{width:64px;height:64px;border-radius:16px;box-shadow:0 6px 20px rgba(74,80,216,.3)}
-.wel-name{font-size:34px;letter-spacing:.06em;color:var(--text);font-weight:500;line-height:1.1}
+.wel-name{font-size:36px;letter-spacing:.01em;color:var(--text);font-weight:500;line-height:1.1}
 .wel-name b{font-weight:800;background:linear-gradient(90deg,var(--accent),var(--accent-2));-webkit-background-clip:text;background-clip:text;color:transparent}
 .wel-sub{font-size:14px;color:var(--muted);margin-top:4px}
 .wel-cards{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;width:100%}

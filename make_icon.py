@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
-"""INKLINK のアイコン（favicon.ico・icon.png・icon_192.png）を作る。py -3.12 make_icon.py
+"""Margin のアイコン（favicon.ico・icon.png・icon_192.png）を作る。py -3.12 make_icon.py
 
-形（2026-12-01）：藍から空色へのグラデーションの角丸の四角に、白いインクの線で描いた 2 つの輪（つながる＝LINK）と、
-線の終わりに置いたペン先（INK）。16px でも輪とペン先が読めるよう線を太めにする。
+形（2026-12-01）：藍から空色へのグラデーションの角丸に、白い紙（右上を折った形）と、紙の左の余白線（Margin）、
+余白に書き込む斜めのペン。16px でも紙とペンが読めるよう太めにする。
 """
 import math
 import os
@@ -49,24 +49,41 @@ def stadium(cx, cy, length, r, ang):
 def make():
     im = base()
     d = ImageDraw.Draw(im)
-    w = int(N * 0.072)
-    ang = math.radians(-45)
-    # つながった 2 つの輪（LINK）
-    stroke(d, stadium(N * 0.385, N * 0.615, N * 0.20, N * 0.125, ang), w)
-    stroke(d, stadium(N * 0.615, N * 0.385, N * 0.20, N * 0.125, ang), w)
-    # 右下のペン先（INK）：左下へ向けたペン先と、インクの点
-    tip = (N * 0.70, N * 0.80)
-    a = math.radians(135)
+    W = (255, 255, 255, 255)
+    # 紙（右上を折る）
+    x0, y0, x1, y1, f = N * 0.25, N * 0.20, N * 0.70, N * 0.80, N * 0.12
+    d.rounded_rectangle([x0, y0, x1, y1], radius=int(N * 0.04), fill=W)
+    # 折った角を背景色で抜き、折り返しを薄い色で
+    bg = base()
+    mask = Image.new("L", (N, N), 0)
+    ImageDraw.Draw(mask).polygon([(x1 - f, y0 - 4), (x1 + 4, y0 - 4), (x1 + 4, y0 + f)], fill=255)
+    im.paste(bg, (0, 0), mask)
+    d = ImageDraw.Draw(im)
+    d.polygon([(x1 - f, y0), (x1 - f, y0 + f), (x1, y0 + f)], fill=(206, 216, 250, 255))
+    # 余白線
+    mx = x0 + N * 0.11
+    d.line([(mx, y0 + N * 0.07), (mx, y1 - N * 0.07)], fill=C0 + (255,), width=int(N * 0.028))
+    # 本文の行
+    for k in range(4):
+        yy = y0 + N * (0.22 + 0.10 * k)
+        d.line([(mx + N * 0.07, yy), (x1 - N * (0.07 if k % 2 == 0 else 0.15), yy)], fill=(196, 204, 236, 255), width=int(N * 0.026))
+    # ペン（右下から左上へ、余白に向けて）
+    a = math.radians(-135)
     ux, uy = math.cos(a), math.sin(a)
     vx, vy = -uy, ux
-    L, W2 = N * 0.17, N * 0.07
-    bx, by = tip[0] - ux * L, tip[1] - uy * L
-    back = (bx - ux * N * 0.035, by - uy * N * 0.035)
-    nib = [tip, (bx + vx * W2, by + vy * W2), back, (bx - vx * W2, by - vy * W2)]
-    d.polygon(nib, fill=(255, 255, 255, 255))
-    d.line([tip, (bx, by)], fill=C1 + (255,), width=int(N * 0.014))
-    r = N * 0.02
-    d.ellipse([bx - r, by - r, bx + r, by + r], fill=C1 + (255,))
+    tip = (N * 0.47, N * 0.62)
+    L, w = N * 0.40, N * 0.055
+    back = (tip[0] - ux * L, tip[1] - uy * L)
+    cone = (tip[0] - ux * N * 0.10, tip[1] - uy * N * 0.10)
+    body = [(cone[0] + vx * w, cone[1] + vy * w), (back[0] + vx * w, back[1] + vy * w),
+            (back[0] - vx * w, back[1] - vy * w), (cone[0] - vx * w, cone[1] - vy * w)]
+    # 白い縁取り
+    e = N * 0.03
+    d.polygon([(tip[0] + ux * e * 1.6, tip[1] + uy * e * 1.6),
+               (cone[0] + vx * (w + e), cone[1] + vy * (w + e)), (back[0] + vx * (w + e) - ux * e, back[1] + vy * (w + e) - uy * e),
+               (back[0] - vx * (w + e) - ux * e, back[1] - vy * (w + e) - uy * e), (cone[0] - vx * (w + e), cone[1] - vy * (w + e))], fill=W)
+    d.polygon(body, fill=C1 + (255,))
+    d.polygon([tip, (cone[0] + vx * w, cone[1] + vy * w), (cone[0] - vx * w, cone[1] - vy * w)], fill=(40, 44, 70, 255))
     return im
 
 

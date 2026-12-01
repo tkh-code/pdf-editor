@@ -391,7 +391,7 @@ async function renderPop(){
     if (SY.role === 'host') h += `<div class="sy-code sm">コード <b>${SY.code}</b></div>`;
     h += `<div class="sy-btns"><button class="tb" data-stop>切断する</button></div>`;
   } else if (SY.role === 'host'){
-    h += `<p class="sy-note">もう一方の端末（iPad など）で INKLINK を開き、「つなぐ」でこのコードを入れてください。カメラで QR を読んでも開けます。</p>
+    h += `<p class="sy-note">もう一方の端末（iPad など）で Margin を開き、「つなぐ」でこのコードを入れてください。カメラで QR を読んでも開けます。</p>
       <div class="sy-code">${SY.code ? SY.code.replace(/(\d{3})(\d{3})/, '$1 $2') : '……'}</div>
       <div class="sy-qr" id="syQR"></div>
       <div class="sy-state wait"><i></i>${esc(SY.status || '相手を待っています')}</div>
