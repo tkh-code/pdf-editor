@@ -1,4 +1,4 @@
-/* Margin の見た目（index.html の基本スタイルの上に重ねる） */
+/* Penpal の見た目（index.html の基本スタイルの上に重ねる） */
 :root{
   --bg:#eef0f4; --panel:#ffffff; --line:#e4e7ec; --line2:#d3d8e0; --text:#1c2230; --muted:#6b7385;
   --accent:#4a50d8; --accent-2:#2f9bd6; --accent-weak:#eceeff; --sel:#3b6cf0;
@@ -17,6 +17,7 @@ html,body{font-family:-apple-system,"Segoe UI","Yu Gothic UI","Hiragino Sans","M
 .brand{display:flex;align-items:center;gap:8px;margin:0 6px 0 0 !important;padding:0 12px 0 0;border-right:1px solid var(--line);flex:none}
 .brand img{width:28px;height:28px;border-radius:8px;box-shadow:0 1px 3px rgba(74,80,216,.35)}
 .brand .logo{font-size:17px;letter-spacing:.02em;font-weight:500;color:var(--text)}
+.brand .logo i,.wel-name i{font-style:normal;font-weight:600;color:var(--text)}
 .brand .logo b{font-weight:800;background:linear-gradient(90deg,var(--accent),var(--accent-2));-webkit-background-clip:text;background-clip:text;color:transparent}
 .grp{gap:2px;padding:0 6px 0 0;margin:0 2px 0 0;border-right:1px solid var(--line);flex:none}
 .grp:last-of-type{border-right:none}

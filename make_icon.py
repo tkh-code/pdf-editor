@@ -1,89 +1,105 @@
 # -*- coding: utf-8 -*-
-"""Margin のアイコン（favicon.ico・icon.png・icon_192.png）を作る。py -3.12 make_icon.py
+"""Penpal のアイコン（favicon.ico・icon.png・icon_192.png）を作る。py -3.12 make_icon.py
 
-形（2026-12-01）：藍から空色へのグラデーションの角丸に、白い紙（右上を折った形）と、紙の左の余白線（Margin）、
-余白に書き込む斜めのペン。16px でも紙とペンが読めるよう太めにする。
+形（2026-12-01）：藍から空色へのグラデーションの角丸に、紙を 2 枚（後ろは半透明＝相手、前は白＝自分）。
+前の紙に手書きの線を書き、その先に琥珀色の万年筆のペン先。2 倍で描いて縮小し、縁をなめらかにする。
 """
 import math
 import os
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFilter
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-N = 1024
-C0, C1 = (74, 80, 216), (47, 155, 214)
+N = 2048
+C0, C1 = (70, 72, 214), (40, 160, 220)
+NAVY = (34, 38, 92)
+AMBER, AMBER2 = (255, 186, 72), (236, 140, 40)
 
 
-def base():
-    im = Image.new("RGBA", (N, N))
-    g = Image.new("RGBA", (N, N))
-    px = g.load()
-    for y in range(N):
-        for x in range(N):
-            t = min(max((x * 0.55 + y * 0.45) / N, 0), 1)
-            px[x, y] = tuple(int(C0[i] + (C1[i] - C0[i]) * t) for i in range(3)) + (255,)
+def grad(c0, c1, k=(0.55, 0.45)):
+    import numpy as np
+    yy, xx = np.mgrid[0:N, 0:N] / N
+    g = Image.fromarray((np.clip(xx * k[0] + yy * k[1], 0, 1) * 255).astype("uint8"), "L")
+    a = Image.new("RGB", (N, N), c0)
+    b = Image.new("RGB", (N, N), c1)
+    return Image.composite(b, a, g).convert("RGBA")
+
+
+def rounded_mask(r):
     m = Image.new("L", (N, N), 0)
-    ImageDraw.Draw(m).rounded_rectangle([0, 0, N - 1, N - 1], radius=int(N * 0.23), fill=255)
-    im.paste(g, (0, 0), m)
-    return im
+    ImageDraw.Draw(m).rounded_rectangle([0, 0, N - 1, N - 1], radius=int(N * r), fill=255)
+    return m
 
 
-def stroke(d, pts, w):
-    for a, b in zip(pts, pts[1:]):
-        d.line([a, b], fill=(255, 255, 255, 255), width=w)
-    for p in pts:
-        d.ellipse([p[0] - w / 2, p[1] - w / 2, p[0] + w / 2, p[1] + w / 2], fill=(255, 255, 255, 255))
+def sheet(cx, cy, w, h, ang, fill, shadow=0):
+    """回転した角丸の紙を 1 枚、透明レイヤに描く"""
+    lay = Image.new("RGBA", (N, N))
+    d = ImageDraw.Draw(lay)
+    d.rounded_rectangle([cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2], radius=int(N * 0.035), fill=fill)
+    lay = lay.rotate(ang, center=(cx, cy), resample=Image.BICUBIC)
+    if shadow:
+        a = lay.split()[3].point(lambda v: int(v * shadow))
+        sh = Image.new("RGBA", (N, N), (20, 24, 80, 0))
+        sh.putalpha(a)
+        sh = sh.transform((N, N), Image.AFFINE, (1, 0, 0, 0, 1, -N * 0.018)).filter(ImageFilter.GaussianBlur(N * 0.02))
+        return sh, lay
+    return None, lay
 
 
-def stadium(cx, cy, length, r, ang):
-    pts = []
-    ca, sa = math.cos(ang), math.sin(ang)
-    for k, (ox, t0) in enumerate([(length / 2, -90), (-length / 2, 90)]):
-        for i in range(91):
-            t = math.radians(t0 + 180 * i / 90)
-            x, y = ox + r * math.cos(t), r * math.sin(t)
-            pts.append((cx + x * ca - y * sa, cy + x * sa + y * ca))
-    return pts + pts[:1]
+def rot(pts, ang, o):
+    c, s = math.cos(ang), math.sin(ang)
+    return [(o[0] + x * c - y * s, o[1] + x * s + y * c) for x, y in pts]
 
 
 def make():
-    im = base()
+    im = Image.new("RGBA", (N, N))
+    im.paste(grad(C0, C1), (0, 0), rounded_mask(0.225))
+    # 後ろの紙（相手）
+    _, back = sheet(N * 0.44, N * 0.47, N * 0.44, N * 0.56, 11, (255, 255, 255, 95))
+    im.alpha_composite(back)
+    # 前の紙（自分）
+    sh, front = sheet(N * 0.50, N * 0.52, N * 0.44, N * 0.56, -6, (255, 255, 255, 255), shadow=0.35)
+    im.alpha_composite(sh)
+    im.alpha_composite(front)
     d = ImageDraw.Draw(im)
-    W = (255, 255, 255, 255)
-    # 紙（右上を折る）
-    x0, y0, x1, y1, f = N * 0.25, N * 0.20, N * 0.70, N * 0.80, N * 0.12
-    d.rounded_rectangle([x0, y0, x1, y1], radius=int(N * 0.04), fill=W)
-    # 折った角を背景色で抜き、折り返しを薄い色で
-    bg = base()
-    mask = Image.new("L", (N, N), 0)
-    ImageDraw.Draw(mask).polygon([(x1 - f, y0 - 4), (x1 + 4, y0 - 4), (x1 + 4, y0 + f)], fill=255)
-    im.paste(bg, (0, 0), mask)
-    d = ImageDraw.Draw(im)
-    d.polygon([(x1 - f, y0), (x1 - f, y0 + f), (x1, y0 + f)], fill=(206, 216, 250, 255))
-    # 余白線
-    mx = x0 + N * 0.11
-    d.line([(mx, y0 + N * 0.07), (mx, y1 - N * 0.07)], fill=C0 + (255,), width=int(N * 0.028))
-    # 本文の行
-    for k in range(4):
-        yy = y0 + N * (0.22 + 0.10 * k)
-        d.line([(mx + N * 0.07, yy), (x1 - N * (0.07 if k % 2 == 0 else 0.15), yy)], fill=(196, 204, 236, 255), width=int(N * 0.026))
-    # ペン（右下から左上へ、余白に向けて）
-    a = math.radians(-135)
-    ux, uy = math.cos(a), math.sin(a)
-    vx, vy = -uy, ux
-    tip = (N * 0.47, N * 0.62)
-    L, w = N * 0.40, N * 0.055
-    back = (tip[0] - ux * L, tip[1] - uy * L)
-    cone = (tip[0] - ux * N * 0.10, tip[1] - uy * N * 0.10)
-    body = [(cone[0] + vx * w, cone[1] + vy * w), (back[0] + vx * w, back[1] + vy * w),
-            (back[0] - vx * w, back[1] - vy * w), (cone[0] - vx * w, cone[1] - vy * w)]
-    # 白い縁取り
-    e = N * 0.03
-    d.polygon([(tip[0] + ux * e * 1.6, tip[1] + uy * e * 1.6),
-               (cone[0] + vx * (w + e), cone[1] + vy * (w + e)), (back[0] + vx * (w + e) - ux * e, back[1] + vy * (w + e) - uy * e),
-               (back[0] - vx * (w + e) - ux * e, back[1] - vy * (w + e) - uy * e), (cone[0] - vx * (w + e), cone[1] - vy * (w + e))], fill=W)
-    d.polygon(body, fill=C1 + (255,))
-    d.polygon([tip, (cone[0] + vx * w, cone[1] + vy * w), (cone[0] - vx * w, cone[1] - vy * w)], fill=(40, 44, 70, 255))
+    # 手書きの線（なめらかな波）
+    pts = []
+    x0, x1, yb = N * 0.34, N * 0.555, N * 0.665
+    for i in range(1201):
+        t = i / 1200
+        x = x0 + (x1 - x0) * t
+        y = yb - N * 0.035 * math.sin(t * math.pi * 2.5) - N * 0.02 * t
+        pts.append((x, y))
+    w = int(N * 0.028)
+    for p in pts:
+        d.ellipse([p[0] - w / 2, p[1] - w / 2, p[0] + w / 2, p[1] + w / 2], fill=C0 + (255,))
+    # 万年筆のペン先（先端が線の終わり、右上へ伸びる）
+    tip = pts[-1]
+    L, W = N * 0.34, N * 0.16
+    ang = math.radians(45)  # ローカルの上（-y）を右上へ
+    body = [(0, 0), (0.16 * W, -0.12 * L), (0.40 * W, -0.40 * L), (0.50 * W, -0.58 * L), (0.44 * W, -0.74 * L),
+            (0.44 * W, -0.86 * L), (-0.44 * W, -0.86 * L), (-0.44 * W, -0.74 * L), (-0.50 * W, -0.58 * L),
+            (-0.40 * W, -0.40 * L), (-0.16 * W, -0.12 * L)]
+    collar = [(0.46 * W, -0.86 * L), (0.46 * W, -1.0 * L), (-0.46 * W, -1.0 * L), (-0.46 * W, -0.86 * L)]
+    # 白い縁取り（紙の外でも背景から浮くように）
+    e = N * 0.022
+    outline = [(0, e * 1.4)] + [(x + math.copysign(e, x) if x else x, y) for x, y in body[1:6]] + \
+              [(0.46 * W + e, -1.0 * L - e), (-0.46 * W - e, -1.0 * L - e)] + \
+              [(x + math.copysign(e, x) if x else x, y) for x, y in body[6:]]
+    d.polygon(rot(outline, ang, tip), fill=(255, 255, 255, 255))
+    d.polygon(rot(body, ang, tip), fill=AMBER + (255,))
+    # 右半分を少し濃くして立体感
+    d.polygon(rot([(0, 0), (0.16 * W, -0.12 * L), (0.40 * W, -0.40 * L), (0.50 * W, -0.58 * L), (0.44 * W, -0.74 * L),
+                   (0.44 * W, -0.86 * L), (0, -0.86 * L)], ang, tip), fill=AMBER2 + (255,))
+    d.polygon(rot(collar, ang, tip), fill=NAVY + (255,))
+    # スリットと空気穴
+    sw = N * 0.012
+    d.polygon(rot([(-sw / 2, -0.06 * L), (sw / 2, -0.06 * L), (sw / 2, -0.50 * L), (-sw / 2, -0.50 * L)], ang, tip), fill=NAVY + (255,))
+    hc = rot([(0, -0.55 * L)], ang, tip)[0]
+    r = W * 0.085
+    d.ellipse([hc[0] - r, hc[1] - r, hc[0] + r, hc[1] + r], fill=NAVY + (255,))
+    # 角丸の外を切る
+    im.putalpha(Image.composite(im.split()[3], Image.new("L", (N, N), 0), rounded_mask(0.225)))
     return im
 
 

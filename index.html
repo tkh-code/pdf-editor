@@ -2,12 +2,12 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<title>Margin — PDF 書き込み・PC と iPad で同時編集</title>
-<link rel="icon" href="favicon.ico?v=mrg1"><link rel="apple-touch-icon" href="icon_192.png?v=mrg1">
+<title>Penpal — PDF 書き込み・PC と iPad で同時編集</title>
+<link rel="icon" href="favicon.ico?v=pp1"><link rel="apple-touch-icon" href="icon_192.png?v=pp1">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-<meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Margin"><meta name="apple-mobile-web-app-status-bar-style" content="default"><meta name="theme-color" content="#ffffff">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Penpal"><meta name="apple-mobile-web-app-status-bar-style" content="default"><meta name="theme-color" content="#ffffff">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="notebook.css?v=20261201d">
+<link rel="stylesheet" href="notebook.css?v=20261201e">
 <style>
 @font-face{font-family:"PE Gothic";src:url(fonts/BIZUDPGothic-Regular.ttf) format("truetype");font-weight:400;font-display:swap}
 @font-face{font-family:"PE Gothic";src:url(fonts/BIZUDPGothic-Bold.ttf) format("truetype");font-weight:700;font-display:swap}
@@ -159,13 +159,13 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
 #dwSetup summary{cursor:pointer;color:var(--sel)}
 #dwSetup ol{margin:6px 0 0;padding-left:20px;line-height:1.7}
 </style>
-<link rel="stylesheet" href="app.css?v=20261201d">
+<link rel="stylesheet" href="app.css?v=20261201e">
 </head>
 <body>
 <div id="app">
   <div id="toolbar">
     <div class="bar1">
-    <h1 class="brand" title="Margin（マージン）：PDF に書き込み、PC と iPad をつないで同時に編集"><img src="icon_192.png?v=mrg1" alt=""><span class="logo"><b>Margin</b></span></h1>
+    <h1 class="brand" title="Penpal（ペンパル）：ペン友だちと PDF に一緒に書き込む。PC と iPad でも同時に編集"><img src="icon_192.png?v=pp1" alt=""><span class="logo"><b>Pen</b><i>pal</i></span></h1>
     <button class="tb" id="bHome" title="保存したデータの一覧に戻る（開いているデータは自動で保存されています）"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg><span class="lbl">一覧</span></button>
     <div class="grp">
       <button class="tb" id="bOpen" title="PDFを開く (Ctrl+O)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7h6l2 2h10v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/></svg><span class="lbl">開く</span></button>
@@ -238,7 +238,7 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
     <div id="pages"></div>
     <div id="empty">
       <div class="wel">
-        <div class="wel-head"><img src="icon_192.png?v=mrg1" alt=""><div><div class="wel-name"><b>Margin</b></div><div class="wel-sub">PDF に書き込む。PC と iPad で、同時に。</div></div></div>
+        <div class="wel-head"><img src="icon_192.png?v=pp1" alt=""><div><div class="wel-name"><b>Pen</b><i>pal</i></div><div class="wel-sub">PDF に書き込む。PC と iPad で、同時に。</div></div></div>
         <div class="wel-cards">
           <div class="wcard"><div class="wc-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h6l2 2h10v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/></svg></div><div class="wc-t">PDF を開く</div><div class="wc-d">ここにドラッグ＆ドロップしても開けます。複数の PDF・画像は結合します。</div><button class="tb primary" id="bOpen2">ファイルを選ぶ</button></div>
           <div class="wcard" id="welNote"><div class="wc-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h9l4 4v14H6z"/><path d="M9 11h7M9 15h7"/></svg></div><div class="wc-t">新しいノート</div><div class="wc-d">白紙・方眼・罫線・ドットの紙に手書きします。</div></div>
@@ -384,7 +384,7 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
 
 <script>
 'use strict';
-const APP_VER = '20261201d';   // 更新したら変える（古い worker.js が使われないように）
+const APP_VER = '20261201e';   // 更新したら変える（古い worker.js が使われないように）
 // ===== 状態 =====
 const FONTS = {
   'gothic':   {label:'ゴシック',       css:'"PE Gothic"', weight:400, web:true},
@@ -472,7 +472,7 @@ function updateButtons(){
   for (const id of ['#bSave','#bSplit','#pRotL','#pRotR','#pDup','#pBlank','#pDel']) $(id).disabled = !has;
   $('#empty').style.display = has ? 'none' : 'flex';
   $('#stFile').textContent = S.fileName ? (S.fileName + (S.dirty ? ' *' : '')) : 'ファイルなし';
-  document.title = (S.fileName ? S.fileName + (S.dirty ? ' *' : '') + ' - ' : '') + 'Margin';
+  document.title = (S.fileName ? S.fileName + (S.dirty ? ' *' : '') + ' - ' : '') + 'Penpal';
 }
 async function exportPDF(pages, opts){
   const spec = await exportSpec(pages, opts);
@@ -2191,7 +2191,7 @@ setTool('select'); updateButtons();
 $('#stMsg').textContent = 'PDFエンジンを準備中…（初回は10秒ほどかかります）';
 fontReady('gothic');
 </script>
-<script src="notebook.js?v=20261201d"></script>
-<script src="sync.js?v=20261201d"></script>
+<script src="notebook.js?v=20261201e"></script>
+<script src="sync.js?v=20261201e"></script>
 </body>
 </html>
