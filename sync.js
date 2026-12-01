@@ -16,7 +16,8 @@ const IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform 
 const rnd = (n, abc = 'abcdefghijkmnpqrstuvwxyz23456789') => { const a = crypto.getRandomValues(new Uint8Array(n)); return [...a].map(v => abc[v % abc.length]).join(''); };
 const ss = (k, v) => { try { if (v === undefined) return sessionStorage.getItem('inklink.' + k); v === null ? sessionStorage.removeItem('inklink.' + k) : sessionStorage.setItem('inklink.' + k, v); } catch(e){} };
 const devId = (() => { try { let d = localStorage.getItem('inklink.dev'); if (!d){ d = rnd(10); localStorage.setItem('inklink.dev', d); } return d; } catch(e){ return rnd(10); } })();
-const devName = IOS ? 'iPad' : (/Android/.test(navigator.userAgent) ? 'タブレット' : 'PC');
+const devKind = IOS ? 'iPad' : (/Android/.test(navigator.userAgent) ? 'タブレット' : 'PC');
+const myName = () => { try { return (localStorage.getItem('inklink.name') || '').trim() || devKind; } catch(e){ return devKind; } };
 
 const SY = {
   role: null, code: '', token: '', peer: null, conns: [], want: false, retryT: 0,
@@ -30,6 +31,7 @@ const loadScript = (src, test) => test() ? Promise.resolve() : new Promise((res,
   const s = document.createElement('script'); s.src = src; s.onload = () => res(); s.onerror = () => rej(new Error('読み込めません: ' + src)); document.head.appendChild(s);
 });
 const live = () => SY.conns.filter(c => c.ok && c.up);
+SY.stop = keepShare => stop(false, keepShare); SY.host = p => host(p); SY.join = (c, t) => join(c, t);
 
 // ===== 状態の差分 =====
 const metaOf = p => { const m = {}; for (const k in p) if (k !== 'anns') m[k] = p[k]; return m; };
@@ -142,7 +144,7 @@ function flush(){
 function fullOf(){ return {order: S.pages.map(p => p.id), pages: Object.fromEntries(S.pages.map(p => [p.id, metaOf(p)])), anns: Object.fromEntries(S.pages.map(p => [p.id, {set: Object.fromEntries(p.anns.map(a => [a.id || (a.id = nid()), a])), order: p.anns.map(a => a.id)}])), marks: S.marks || [], fileName: S.fileName}; }
 async function sendFull(c){
   flush();
-  if (!SY.docId) SY.docId = rnd(12);
+  SY.docId = (X.LIB && await X.LIB.ensureId()) || SY.docId || rnd(12);
   const d = fullOf();
   await sendAssets(c, d);
   c.send({t: 'full', docId: SY.docId, d: toWire(d)});
@@ -173,7 +175,8 @@ function applyRemote(d, from){
   rerender(d);
   for (const c of live()) if (c !== from) SY.q = SY.q.then(() => sendDiff(c, d)).catch(err => console.warn(err));   // ホストは他の端末へ中継
 }
-function applyFull(m){
+async function applyFull(m){
+  if (X.LIB) await X.LIB.beginShared(m.docId, SY.role === 'guest' ? {code: SY.code, token: SY.token} : null);
   const d = fromWire(m.d);
   const old = new Set(S.pages.map(p => p.src)); old.delete('blank');
   const keep = new Set(Object.values(d.pages).map(p => p.src));
@@ -201,7 +204,7 @@ async function onData(m, c){
     case 'pdone': return startDoc(c);
     case 'deny': toast('相手が接続を許可しませんでした', 4000); stop(); return;
     case 'need': return sendFull(c);
-    case 'full': applyFull(m); toast(`${c.who || '相手'}の内容を受け取りました`); ui(); return;
+    case 'full': await applyFull(m); toast(`${c.who || '相手'}の内容を受け取りました`); ui(); return;
     case 'diff': return applyRemote(fromWire(m.d), c);
     case 'file': SY.recv.set(m.key, {name: m.name, n: m.n, size: m.size, parts: [], got: 0}); progress(m.key); return;
     case 'chunk': {
@@ -233,7 +236,7 @@ function onHello(m, c){
   const accept = () => {
     SY.allowed.add(m.dev); c.ok = true; c.who = m.name; c.hasDoc = m.hasDoc;
     const wantPending = !!(m.pending && m.docId && m.docId === SY.docId);
-    c.send({t: 'welcome', name: devName, wantPending});
+    c.send({t: 'welcome', name: myName(), wantPending});
     if (!wantPending) startDoc(c);
     toast(`${c.who}とつながりました`); ui();
   };
@@ -292,7 +295,7 @@ function conn(c){
   c.sent = new Set(); c.ok = false; c.up = false;
   c.on('open', () => {
     c.up = true; SY.conns.push(c); ui();
-    if (SY.role === 'guest') c.send({t: 'hello', dev: devId, name: devName, token: SY.token, docId: SY.docId, hasDoc: S.pages.length > 0, pending: !!(SY.docId && SY.base && computeDiff(SY.base).d)});
+    if (SY.role === 'guest') c.send({t: 'hello', dev: devId, name: myName(), token: SY.token, docId: SY.docId, hasDoc: S.pages.length > 0, pending: !!(SY.docId && SY.base && computeDiff(SY.base).d)});
   });
   c.on('data', m => { SY.q = SY.q.then(() => onData(m, c)).catch(err => { console.warn(err); toast('受け取りでエラー: ' + err.message, 4000); }); });
   const gone = () => {
@@ -318,14 +321,14 @@ function onPeerError(e){
   console.warn('peer', e.type, e);
   if (SY.role === 'guest' && e.type === 'peer-unavailable'){ SY.status = '相手が見つかりません。コードを確かめてください（再試行中）'; ui(); retry(); }
 }
-async function host(){
+async function host(preset){
   stop(true);
   SY.role = 'host'; SY.want = true; SY.status = '準備中…'; ui();
   for (let tries = 0; tries < 5; tries++){
-    const code = (tries === 0 && ss('host')) || String(100000 + (crypto.getRandomValues(new Uint32Array(1))[0] % 900000));
+    const code = (tries === 0 && (ss('host') || (preset && preset.code))) || String(100000 + (crypto.getRandomValues(new Uint32Array(1))[0] % 900000));
     try {
       SY.peer = await newPeer(PREFIX + code);
-      SY.code = code; SY.token = ss('token') || rnd(10); ss('host', code); ss('token', SY.token); SY.status = '';
+      SY.code = code; SY.token = ss('token') || (preset && preset.code === code && preset.token) || rnd(10); ss('host', code); ss('token', SY.token); SY.status = ''; X.LIB && X.LIB.autosave(true);
       SY.peer.on('connection', c => { if (SY.role === 'host') conn(c); });
       ui(); return;
     } catch(e){
@@ -350,12 +353,13 @@ function retry(){
   clearTimeout(SY.retryT);
   SY.retryT = setTimeout(() => { if (SY.want && SY.role === 'guest' && !live().length && document.visibilityState === 'visible') join(SY.code, SY.token); }, 3000);
 }
-function stop(quiet){
+function stop(quiet, keepShare){
   SY.want = false; clearTimeout(SY.retryT);
   SY.conns.forEach(c => { try { c.close(); } catch(e){} }); SY.conns = [];
   try { SY.peer && SY.peer.destroy(); } catch(e){}
+  const wasHost = SY.role === 'host';
   SY.peer = null; SY.role = null; SY.code = ''; SY.status = '';
-  if (!quiet){ ss('host', null); ss('join', null); ss('token', null); ss('jtoken', null); }
+  if (!quiet){ if (wasHost && !keepShare) X.LIB && X.LIB.shareOff(); ss('host', null); ss('join', null); ss('token', null); ss('jtoken', null); }
   ui();
 }
 document.addEventListener('visibilitychange', () => {
@@ -369,6 +373,10 @@ const btn = $('#bSync');
 const pop = document.createElement('div'); pop.id = 'syncPop'; document.body.appendChild(pop);
 let popOpen = false;
 function joinURL(){ return location.origin + location.pathname + `?join=${SY.code}&t=${SY.token}`; }
+const linkBox = () => `<div class="sy-link"><div class="sy-t">共有リンク</div>
+  <div class="sy-row"><input id="syLink" readonly value="${esc(joinURL())}"><button class="tb primary" data-copy>コピー</button>${navigator.share ? '<button class="tb" data-share>送る</button>' : ''}</div>
+  <div class="sy-d">メールやチャットで送ると、開いた人はすぐ参加して一緒に書き込めます。つながるのは、あなたがこのデータを開いている間だけです（閉じても、次に開くと同じリンクで入れます）。</div></div>`;
+const nameBox = () => `<div class="sy-name"><span>あなたの名前</span><input id="syName" maxlength="20" placeholder="${esc(devKind)}" value="${esc((() => { try { return localStorage.getItem('inklink.name') || ''; } catch(e){ return ''; } })())}"></div>`;
 async function qrSVG(text){
   try { await loadScript(QRJS, () => window.qrcode); } catch(e){ return ''; }
   const q = qrcode(0, 'M'); q.addData(text); q.make();
@@ -378,8 +386,8 @@ function ui(){
   const n = live().length, on = n > 0;
   btn.classList.toggle('sy-on', on); btn.classList.toggle('sy-wait', !!SY.role && !on);
   const lbl = btn.querySelector('.lbl');
-  if (lbl) lbl.textContent = on ? (live()[0].who || '接続中') : SY.role === 'host' ? 'コード ' + SY.code : SY.role === 'guest' ? '接続中…' : 'つなぐ';
-  btn.title = on ? `${live().map(c => c.who).join('・')}とつながっています` : 'PC と iPad をつないで同時に編集する';
+  if (lbl) lbl.textContent = on ? (n > 1 ? n + ' 人と共有中' : (live()[0].who || '接続中')) : SY.role === 'host' ? '共有中' : SY.role === 'guest' ? '接続中…' : 'つなぐ';
+  btn.title = on ? `${live().map(c => c.who).join('・')}とつながっています` : 'PC と iPad・ほかの人と同時に編集する（共有リンク）';
   if (popOpen) renderPop();
 }
 async function renderPop(){
@@ -388,21 +396,25 @@ async function renderPop(){
   if (n){
     h += `<div class="sy-state on"><i></i>${live().map(c => esc(c.who || '相手')).join('・')}とつながっています</div>
       <p class="sy-note">どちらの書き込みもすぐ相手に反映されます。保存はどちらの端末からでもできます。</p>`;
-    if (SY.role === 'host') h += `<div class="sy-code sm">コード <b>${SY.code}</b></div>`;
+    if (SY.role === 'host') h += linkBox() + `<div class="sy-code sm">コード <b>${SY.code}</b></div>`;
     h += `<div class="sy-btns"><button class="tb" data-stop>切断する</button></div>`;
   } else if (SY.role === 'host'){
     h += `<p class="sy-note">もう一方の端末（iPad など）で Margin を開き、「つなぐ」でこのコードを入れてください。カメラで QR を読んでも開けます。</p>
       <div class="sy-code">${SY.code ? SY.code.replace(/(\d{3})(\d{3})/, '$1 $2') : '……'}</div>
       <div class="sy-qr" id="syQR"></div>
+      ${SY.code ? linkBox() : ''}
       <div class="sy-state wait"><i></i>${esc(SY.status || '相手を待っています')}</div>
       <div class="sy-btns"><button class="tb" data-stop>やめる</button></div>`;
   } else if (SY.role === 'guest'){
     h += `<div class="sy-state wait"><i></i>${esc(SY.status || 'つないでいます…')}</div>
       <div class="sy-btns"><button class="tb" data-stop>やめる</button></div>`;
   } else {
-    h += `<p class="sy-note">PC で開いた PDF に iPad で書き込み、書いた線を PC にすぐ表示できます。端末どうしを直接つなぐので、PDF は外部のサーバーに保存されません。</p>
-      <div class="sy-card"><div class="sy-t">この端末の内容を共有する</div><div class="sy-d">コードと QR を表示します。</div><button class="tb primary" data-host>コードを表示</button></div>
-      <div class="sy-card"><div class="sy-t">コードを入れてつなぐ</div><div class="sy-d">相手の画面に出ている 6 桁の数字。${S.pages.length ? 'いま開いている内容は相手の内容に置き換わります。' : ''}</div>
+    const mj = X.AS.meta && X.AS.meta.join;
+    h += `<p class="sy-note">PC と iPad、ほかの人とも同じデータに同時に書き込めます。端末どうしを直接つなぐので、PDF は外部のサーバーに保存されません。</p>
+      ${nameBox()}
+      <div class="sy-card"><div class="sy-t">このデータを共有する</div><div class="sy-d">共有リンク・コード・QR を出します。</div><button class="tb primary" data-host>共有を始める</button></div>
+      ${mj ? `<div class="sy-card"><div class="sy-t">共有元にもう一度つなぐ</div><div class="sy-d">このデータを受け取った相手（コード ${esc(mj.code)}）に、最新の内容をもらいます。</div><button class="tb" data-rejoin>つなぐ</button></div>` : ''}
+      <div class="sy-card"><div class="sy-t">コードを入れてつなぐ</div><div class="sy-d">相手の画面に出ている 6 桁の数字。${S.pages.length ? 'いま開いているデータは一覧に残ります。' : ''}</div>
         <div class="sy-row"><input id="syCode" inputmode="numeric" maxlength="7" placeholder="123 456" autocomplete="off"><button class="tb primary" data-join>つなぐ</button></div></div>`;
     if (SY.status) h += `<div class="sy-state err">${esc(SY.status)}</div>`;
   }
@@ -421,10 +433,19 @@ btn.onclick = e => { e.stopPropagation(); popOpen ? closePop() : openPop(); };
 pop.addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
   if ('x' in b.dataset) closePop();
-  else if ('host' in b.dataset) host();
+  else if ('host' in b.dataset) host(X.AS.meta && X.AS.meta.share);
+  else if ('rejoin' in b.dataset){ const mj = X.AS.meta && X.AS.meta.join; if (mj) join(mj.code, mj.token); }
+  else if ('copy' in b.dataset){ copyLink(); }
+  else if ('share' in b.dataset){ navigator.share({title: 'Margin：' + String(S.fileName || '').replace(/\.pdf$/i, ''), text: '一緒に書き込めます（Margin）', url: joinURL()}).catch(() => {}); }
   else if ('join' in b.dataset) join(pop.querySelector('#syCode').value);
   else if ('stop' in b.dataset){ stop(); toast('接続をやめました'); }
 });
+async function copyLink(){
+  const t = joinURL();
+  try { await navigator.clipboard.writeText(t); toast('共有リンクをコピーしました'); }
+  catch(e){ const el = pop.querySelector('#syLink'); if (el){ el.select(); document.execCommand('copy'); toast('共有リンクをコピーしました'); } }
+}
+pop.addEventListener('input', e => { if (e.target.id === 'syName'){ try { localStorage.setItem('inklink.name', e.target.value.trim()); } catch(err){} } });
 pop.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'syCode') join(e.target.value); e.stopPropagation(); });
 addEventListener('pointerdown', e => { if (popOpen && !e.target.closest('#syncPop,#bSync,.sy-ask')) closePop(); });
 
@@ -445,15 +466,18 @@ function progress(key){
   el.innerHTML = `<span>「${esc(r.name)}」を受け取り中</span><div class="bar"><i style="width:${Math.round(r.got / r.n * 100)}%"></i></div>`;
 }
 
-// 起動時：URL の ?join= または、再読み込み前の接続を続ける
-(() => {
+addEventListener('margin:docopen', e => { const m = e.detail; if (!SY.role && m && m.share && m.share.on) host(m.share); });
+// 起動時：URL の ?join= または、再読み込み前の接続を続ける（保存したデータを開き終えてから）
+(async () => {
   const q = new URLSearchParams(location.search);
   if (q.get('join')){
     ss('join', q.get('join')); ss('jtoken', q.get('t') || '');
     history.replaceState(null, '', location.pathname);
   }
-  if (ss('join')) setTimeout(() => join(ss('join'), ss('jtoken') || ''), 300);
-  else if (ss('host')) setTimeout(host, 300);
   ui();
+  try { await (X.LIB && X.LIB.ready); } catch(e){}
+  if (SY.role) return;
+  if (ss('join')) join(ss('join'), ss('jtoken') || '');
+  else if (ss('host')) host();
 })();
 })();

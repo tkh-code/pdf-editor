@@ -527,8 +527,10 @@ const SIZES = {a4p:[595.28, 841.89], a4l:[841.89, 595.28], a3l:[1190.55, 841.89]
 const nn = document.createElement('div'); nn.className = 'nb-new';
 nn.innerHTML = `<b>新しいノート</b><select id="nbNewPaper">${paperOpts(S.paper)}</select><select id="nbNewSize"><option value="a4p">A4 縦</option><option value="a4l">A4 横</option><option value="b5p">B5 縦</option><option value="a3l">A3 横</option></select><button class="tb primary" id="nbNew">作成</button>`;
 ($('#welNote') || $('#empty')).appendChild(nn);
-$('#nbNew').onclick = () => {
-  if (S.dirty && S.pages.length && !confirm('編集中の内容は破棄されます。新しいノートを作りますか？')) return;
+$('#nbNew').onclick = async () => {
+  if (!window.LIB_OK && S.dirty && S.pages.length && !confirm('編集中の内容は破棄されます。新しいノートを作りますか？')) return;
+  if (S.pages.length) await autosave(true);
+  resetDoc();
   const old = new Set(S.pages.map(p => p.src)); old.delete('blank'); old.forEach(src => call('close', {src}).catch(() => {}));
   const [w, h] = SIZES[$('#nbNewSize').value] || SIZES.a4p, kind = $('#nbNewPaper').value;
   S.paper = kind; lsSet('paper', kind); $('#nbAddPaper').value = kind;
@@ -566,7 +568,8 @@ window.saveBlob = async function(name, getBlob, type){
   });
 };
 
-// ===== 自動保存（この端末の IndexedDB） =====
+// ===== 保存したデータ（この端末の IndexedDB。開いているデータをノートごとに自動保存） =====
+// doc:<id> に状態、meta:<id> に一覧用の情報（名前・日時・ページ数・サムネイル・使うファイル・共有の設定）、file:<key> に元のファイル
 const IDB = (() => {
   let dbp = null;
   const db = () => dbp || (dbp = new Promise((res, rej) => { const r = indexedDB.open('tecfolio-notebook', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }));
@@ -578,7 +581,11 @@ const IDB = (() => {
     keys: () => tx('readonly', st => st.getAllKeys()),
   };
 })();
-const AS = {files:new Map(), images:new Map(), stored:new Set(), last:'', busy:false, off:false};
+const AS = {files:new Map(), images:new Map(), stored:new Set(), last:'', busy:null, off:false, docId:null, meta:null, thumbAt:0, keys:''};
+const LS_OPEN = 'margin.open';
+const lsg = k => { try { return localStorage.getItem(k); } catch(e){ return null; } };
+const lss = (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch(e){} };
+try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch(e){}   // 端末の容量が減っても消されにくくする
 const _uploadFiles = window.uploadFiles;
 window.uploadFiles = async function(files){
   const res = await _uploadFiles(files);
@@ -597,35 +604,77 @@ window.call = function(cmd, args, transfer){
   if (blob) pr.then(info => { if (info && info.id) AS.images.set(info.id, blob); }).catch(() => {});
   return pr;
 };
-async function autosave(){
-  if (AS.busy || AS.off) return;
-  AS.busy = true;
+const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+function resetDoc(){ AS.docId = null; AS.meta = null; AS.last = ''; AS.thumbAt = 0; lss(LS_OPEN, null); }
+// 1 ページ目のサムネイル（元のページ＋手書き・紙の SVG）
+async function makeThumb(){
+  const p = S.pages[0]; if (!p) return '';
+  const [W, H] = vis(p), sc = 260 / Math.max(W, H);
+  const cv = document.createElement('canvas'); cv.width = Math.max(1, Math.round(W * sc)); cv.height = Math.max(1, Math.round(H * sc));
+  const g = cv.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height);
+  const load = url => new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = rej; im.src = url; });
+  try { if (p.src !== 'blank') g.drawImage(await load(await pageImage(p, sc * 1.5)), 0, 0, cv.width, cv.height); } catch(e){}
+  const el = pageEl(p.id);
+  if (el){
+    const r0 = el.getBoundingClientRect(), k = r0.width ? cv.width / r0.width : 0;
+    if (k) for (const sv of el.querySelectorAll('svg')){
+      if (sv.classList.contains('sy-rlive') || sv.closest('button')) continue;
+      const r = sv.getBoundingClientRect(); if (!r.width || !r.height) continue;
+      const c = sv.cloneNode(true); c.setAttribute('xmlns', 'http://www.w3.org/2000/svg'); c.setAttribute('width', r.width); c.setAttribute('height', r.height);
+      try { g.drawImage(await load('data:image/svg+xml;charset=utf-8,' + encodeURIComponent(new XMLSerializer().serializeToString(c))), (r.left - r0.left) * k, (r.top - r0.top) * k, r.width * k, r.height * k); } catch(e){}
+    }
+  }
+  return cv.toDataURL('image/jpeg', 0.8);
+}
+async function listDocs(){
+  const out = [];
+  for (const k of await IDB.keys()) if (String(k).startsWith('meta:')){ const m = await IDB.get(k); if (m && m.id) out.push(m); }
+  return out.sort((a, b) => (b.savedAt || 0) - (a.savedAt || 0));
+}
+async function gcFiles(){
+  const used = new Set(); for (const m of await listDocs()) (m.fileKeys || []).forEach(k => used.add(k));
+  if (AS.meta) (AS.meta.fileKeys || []).forEach(k => used.add(k));
+  for (const k of await IDB.keys()) if (String(k).startsWith('file:') && !used.has(k)){ await IDB.del(k); AS.stored.delete(k); }
+}
+// 保存（force：変わっていなくてもサムネイルまで作り直す）。同時に走らないよう 1 本にまとめる
+function autosave(force){
+  if (AS.busy) return AS.busy.then(() => force ? autosave(force) : undefined);
+  AS.busy = doSave(force).finally(() => { AS.busy = null; });
+  return AS.busy;
+}
+async function doSave(force){
+  if (AS.off || !S.pages.length) return;
   try {
-    if (!S.pages.length){ if (AS.last){ await IDB.del('session'); AS.last = ''; } return; }
-    const snap = snapshot(), sig = snap.length + '|' + S.fileName + '|' + S.dirty + '|' + snap;
-    if (sig === AS.last) return;
+    const snap = snapshot(), sig = S.fileName + '|' + S.dirty + '|' + snap;
+    const SY = window.SYNC, shareSig = SY ? (SY.role || '') + SY.code : '';
+    if (sig + shareSig === AS.last && AS.docId && !force) return;
+    if (!AS.docId){ AS.docId = newId(); AS.meta = {id:AS.docId, created:Date.now()}; }
+    const id = AS.docId, meta = AS.meta;
     const files = [], seen = new Set();
     for (const p of S.pages){
       if (p.src === 'blank' || seen.has(p.src)) continue;
       seen.add(p.src);
       const f = AS.files.get(p.src);
-      if (!f){ return; }   // 自動保存を入れる前に開いたファイル（保存しない）
+      if (!f) return;   // 受け取り途中などで元のファイルがまだ無い
       files.push({src:p.src, key:f.key, k:f.k, name:f.name});
       if (!AS.stored.has(f.key)){ await IDB.put(f.key, f.blob); AS.stored.add(f.key); }
     }
     const imgs = [];
     for (const p of S.pages) for (const a of p.anns) if (a.type === 'image' && AS.images.has(a.img) && !imgs.some(x => x.id === a.img)) imgs.push({id:a.img, blob:AS.images.get(a.img)});
-    await IDB.put('session', {v:1, savedAt:Date.now(), fileName:S.fileName, dirty:S.dirty, zoom:S.zoom, cur:S.cur, state:snap, files, imgs});
-    // 使わなくなったファイルを消す
-    const used = new Set(files.map(f => f.key));
-    for (const k of await IDB.keys()) if (String(k).startsWith('file:') && !used.has(k)){ await IDB.del(k); AS.stored.delete(k); }
-    AS.last = sig;
+    await IDB.put('doc:' + id, {v:2, id, savedAt:Date.now(), fileName:S.fileName, dirty:S.dirty, zoom:S.zoom, cur:S.cur, state:snap, files, imgs});
+    if (force || !meta.thumb || Date.now() - AS.thumbAt > 15000){ AS.thumbAt = Date.now(); meta.thumb = (await makeThumb().catch(() => '')) || meta.thumb || ''; }
+    meta.title = S.fileName; meta.savedAt = Date.now(); meta.pages = S.pages.length; meta.fileKeys = [...new Set(files.map(f => f.key))];
+    if (SY && SY.role === 'host' && SY.code) meta.share = {code:SY.code, token:SY.token, on:true};
+    if (SY && SY.role === 'guest' && SY.code) meta.join = {code:SY.code, token:SY.token};
+    await IDB.put('meta:' + id, meta);
+    if (AS.docId === id){ lss(LS_OPEN, id); AS.last = sig + shareSig; }
+    const ks = meta.fileKeys.join(','); if (ks !== AS.keys){ AS.keys = ks; await gcFiles(); }
   } catch(e){ console.warn('自動保存できませんでした', e); }
-  finally { AS.busy = false; }
 }
-async function restoreSession(rec){
+async function restoreSession(rec, id){
   AS.off = true; busy(true);
   try {
+    const old = new Set(S.pages.map(p => p.src)); old.delete('blank'); old.forEach(src => _call('close', {src}).catch(() => {}));
     const srcMap = {}, byKey = new Map();
     for (const f of rec.files){
       if (!byKey.has(f.key)){
@@ -648,32 +697,105 @@ async function restoreSession(rec){
     }
     S.pages = st.pages; S.marks = st.marks || []; S.fileName = rec.fileName || '復元.pdf'; S.dirty = !!rec.dirty;
     S.undo = []; S.redo = []; S.sel = null; S.handle = null; S.selPages = new Set();
-    S.zoom = rec.zoom || 1;
+    S.zoom = rec.zoom || 1; S.cur = rec.cur && st.pages.some(p => p.id === rec.cur) ? rec.cur : (st.pages[0] && st.pages[0].id);
+    AS.docId = id; AS.meta = (await IDB.get('meta:' + id)) || {id, created:Date.now()}; AS.thumbAt = Date.now(); AS.keys = (AS.meta.fileKeys || []).join(',');
+    lss(LS_OPEN, id);
     renderAll();
-    const cp = rec.cur && pageById(rec.cur); if (cp) setTimeout(() => scrollToPage(cp.id), 50);
-    toast('前回の作業を開きました');
-  } catch(e){ alert('前回の作業を開けませんでした: ' + e.message); }
+    if (S.cur) setTimeout(() => scrollToPage(S.cur), 50);
+    dispatchEvent(new CustomEvent('margin:docopen', {detail:AS.meta}));
+    return true;
+  } catch(e){ alert('開けませんでした: ' + e.message); return false; }
   finally { busy(false); AS.off = false; AS.last = ''; }
 }
+// 新しく開いたファイルは新しいデータとして保存する（前のデータは先に保存しておく）
+const _openFiles = window.openFiles;
+window.openFiles = async function(files, mode){
+  if (mode === 'open' && S.pages.length) await autosave(true);
+  const before = S.pages;
+  const r = await _openFiles(files, mode);
+  if (mode === 'open' && S.pages !== before){ resetDoc(); autosave(true); }
+  return r;
+};
+async function openDoc(id){
+  if (AS.docId === id && S.pages.length) return;
+  const SY = window.SYNC;
+  if (SY && SY.role){ if (!confirm('いまの共有をやめて開きますか？')) return; SY.stop(true); }
+  if (S.pages.length) await autosave(true);
+  const rec = await IDB.get('doc:' + id); if (!rec){ toast('データが見つかりません'); renderLib(); return; }
+  await restoreSession(rec, id);
+}
+async function goHome(){
+  const SY = window.SYNC;
+  if (SY && SY.role){ if (!confirm('共有をやめて一覧に戻りますか？')) return; SY.stop(true); }
+  if (S.pages.length) await autosave(true);
+  const old = new Set(S.pages.map(p => p.src)); old.delete('blank'); old.forEach(src => _call('close', {src}).catch(() => {}));
+  S.pages = []; S.marks = []; S.fileName = ''; S.undo = []; S.redo = []; S.sel = null; S.selPages = new Set(); S.handle = null; S.dirty = false; S.cur = null;
+  resetDoc(); if (typeof setTool === 'function') setTool('select'); renderAll(); renderLib();
+}
+// 一覧（最初の画面）
+const fmtWhen = t => { const d = new Date(t), now = new Date(), hm = `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`; return d.toDateString() === now.toDateString() ? '今日 ' + hm : `${d.getFullYear() !== now.getFullYear() ? d.getFullYear() + '/' : ''}${d.getMonth() + 1}/${d.getDate()} ${hm}`; };
+async function renderLib(){
+  const box = $('#welLib'); if (!box) return;
+  let list = []; try { list = await listDocs(); } catch(e){ box.innerHTML = ''; return; }
+  if (!list.length){ box.innerHTML = ''; return; }
+  box.innerHTML = `<div class="lib-head"><b>保存したデータ</b><span>${list.length} 件・この端末に自動で保存されます</span></div><div class="lib-grid">${list.map(m => `
+    <div class="lib-item" data-id="${esc(m.id)}" title="開く">
+      <div class="lib-th">${m.thumb ? `<img src="${m.thumb}" alt="">` : ''}</div>
+      <div class="lib-t">${esc(String(m.title || '無題').replace(/\.pdf$/i, ''))}</div>
+      <div class="lib-d">${fmtWhen(m.savedAt)}・${m.pages || 0} ページ${m.share && m.share.on ? '<i class="lib-tag">共有</i>' : m.join ? '<i class="lib-tag g">受け取り</i>' : ''}</div>
+      <div class="lib-ops"><button data-ren title="名前を変える"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg></button><button data-del title="削除"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg></button></div>
+    </div>`).join('')}</div>`;
+}
+document.addEventListener('click', async e => {
+  const it = e.target.closest('.lib-item'); if (!it) return;
+  const id = it.dataset.id;
+  if (e.target.closest('[data-del]')){
+    const m = await IDB.get('meta:' + id);
+    if (!confirm(`「${String((m && m.title) || '無題').replace(/\.pdf$/i, '')}」を削除しますか？（元に戻せません）`)) return;
+    await IDB.del('doc:' + id); await IDB.del('meta:' + id); await gcFiles(); renderLib(); return;
+  }
+  if (e.target.closest('[data-ren]')){
+    const m = await IDB.get('meta:' + id); if (!m) return;
+    let t = prompt('名前', String(m.title || '').replace(/\.pdf$/i, '')); if (t == null || !(t = t.trim())) return;
+    t = t.replace(/[\\/:*?"<>|]/g, '_') + '.pdf';
+    m.title = t; await IDB.put('meta:' + id, m);
+    const rec = await IDB.get('doc:' + id); if (rec){ rec.fileName = t; await IDB.put('doc:' + id, rec); }
+    renderLib(); return;
+  }
+  openDoc(id);
+});
+$('#bHome') && ($('#bHome').onclick = goHome);
 setInterval(autosave, 4000);
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') autosave(); });
-addEventListener('pagehide', autosave);
-// 起動時：前回の作業が残っていれば案内
-(async () => {
-  let rec; try { rec = await IDB.get('session'); } catch(e){ return; }
-  if (!rec || !rec.state) return;
-  AS.off = true;   // 選ぶまでは上書きしない
-  const d = document.createElement('div'); d.id = 'nbRestore';
-  const t = new Date(rec.savedAt), when = `${t.getMonth() + 1}/${t.getDate()} ${t.getHours()}:${String(t.getMinutes()).padStart(2, '0')}`;
-  d.innerHTML = `<span>前回の作業「${esc(rec.fileName || '')}」（${when}${rec.dirty ? '・未保存の変更あり' : ''}）が残っています</span><button class="tb primary" data-r>開く</button><button class="tb" data-d>消す</button><button class="tb" data-x title="あとで（この画面では自動保存を止めます）">×</button>`;
-  document.body.appendChild(d);
-  d.querySelector('[data-r]').onclick = () => { d.remove(); if (S.dirty && S.pages.length && !confirm('編集中の内容は破棄されます。前回の作業を開きますか？')) { AS.off = false; return; } restoreSession(rec); };
-  d.querySelector('[data-d]').onclick = async () => { d.remove(); try { await IDB.del('session'); for (const k of await IDB.keys()) if (String(k).startsWith('file:')) await IDB.del(k); } catch(e){} AS.off = false; };
-  d.querySelector('[data-x]').onclick = () => { d.remove(); toast('前回の作業は残してあります（再読み込みで再度表示）'); };
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') autosave(true); });
+addEventListener('pagehide', () => autosave());
+// 起動時：前の形式（1 件だけの session）を一覧に移し、前回開いていたデータを開く
+const LIB_READY = (async () => {
+  try {
+    const rec = await IDB.get('session');
+    if (rec && rec.state){
+      const id = newId(); let n = 0; try { n = JSON.parse(rec.state).pages.length; } catch(e){}
+      await IDB.put('doc:' + id, {...rec, v:2, id});
+      await IDB.put('meta:' + id, {id, created:rec.savedAt, savedAt:rec.savedAt, title:rec.fileName, pages:n, fileKeys:[...new Set((rec.files || []).map(f => f.key))], thumb:''});
+      await IDB.del('session');
+    }
+    window.LIB_OK = true;
+    const last = lsg(LS_OPEN), rec2 = last && !S.pages.length && await IDB.get('doc:' + last);
+    if (rec2) await restoreSession(rec2, last);
+  } catch(e){ console.warn('保存したデータを読めません', e); }
+  renderLib();
 })();
 
 // sync.js から使う
-window.NBX = {AS, IDB, NB, _call, polyD, inkOutline};
+window.NBX = {AS, IDB, NB, _call, polyD, inkOutline, LIB:{ready:LIB_READY, autosave, resetDoc, renderLib,
+  // 共有で受け取ったデータに切り替える（前のデータは保存してから）
+  async beginShared(remoteId, join){
+    const id = 'sh_' + String(remoteId).replace(/^sh_/, '');
+    if (AS.docId !== id){ if (S.pages.length) await autosave(true); resetDoc(); AS.docId = id; AS.meta = (await IDB.get('meta:' + id)) || {id, created:Date.now()}; }
+    if (join) AS.meta.join = join;
+  },
+  async ensureId(){ if (!AS.docId && S.pages.length) await autosave(true); return AS.docId; },
+  async shareOff(){ if (AS.meta && AS.meta.share){ AS.meta.share.on = false; AS.last = ''; await IDB.put('meta:' + AS.docId, AS.meta).catch(() => {}); } },
+}};
 
 // ===== 起動時 =====
 syncViewer();

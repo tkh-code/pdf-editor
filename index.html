@@ -7,7 +7,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Margin"><meta name="apple-mobile-web-app-status-bar-style" content="default"><meta name="theme-color" content="#ffffff">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="notebook.css?v=20261201c">
+<link rel="stylesheet" href="notebook.css?v=20261201d">
 <style>
 @font-face{font-family:"PE Gothic";src:url(fonts/BIZUDPGothic-Regular.ttf) format("truetype");font-weight:400;font-display:swap}
 @font-face{font-family:"PE Gothic";src:url(fonts/BIZUDPGothic-Bold.ttf) format("truetype");font-weight:700;font-display:swap}
@@ -159,13 +159,14 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
 #dwSetup summary{cursor:pointer;color:var(--sel)}
 #dwSetup ol{margin:6px 0 0;padding-left:20px;line-height:1.7}
 </style>
-<link rel="stylesheet" href="app.css?v=20261201c">
+<link rel="stylesheet" href="app.css?v=20261201d">
 </head>
 <body>
 <div id="app">
   <div id="toolbar">
     <div class="bar1">
     <h1 class="brand" title="Margin（マージン）：PDF に書き込み、PC と iPad をつないで同時に編集"><img src="icon_192.png?v=mrg1" alt=""><span class="logo"><b>Margin</b></span></h1>
+    <button class="tb" id="bHome" title="保存したデータの一覧に戻る（開いているデータは自動で保存されています）"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg><span class="lbl">一覧</span></button>
     <div class="grp">
       <button class="tb" id="bOpen" title="PDFを開く (Ctrl+O)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7h6l2 2h10v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/></svg><span class="lbl">開く</span></button>
       <button class="tb" id="bInsert" title="PDF・画像・空白ページを追加"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8z"/><path d="M12 11v6M9 14h6"/></svg><span class="lbl">ページ追加 ▾</span></button>
@@ -241,8 +242,9 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
         <div class="wel-cards">
           <div class="wcard"><div class="wc-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h6l2 2h10v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/></svg></div><div class="wc-t">PDF を開く</div><div class="wc-d">ここにドラッグ＆ドロップしても開けます。複数の PDF・画像は結合します。</div><button class="tb primary" id="bOpen2">ファイルを選ぶ</button></div>
           <div class="wcard" id="welNote"><div class="wc-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h9l4 4v14H6z"/><path d="M9 11h7M9 15h7"/></svg></div><div class="wc-t">新しいノート</div><div class="wc-d">白紙・方眼・罫線・ドットの紙に手書きします。</div></div>
-          <div class="wcard"><div class="wc-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg></div><div class="wc-t">PC と iPad をつなぐ</div><div class="wc-d">PC で開いた PDF に iPad で書き込み、PC にすぐ反映します。</div><button class="tb" id="welSync">つなぐ</button></div>
+          <div class="wcard"><div class="wc-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg></div><div class="wc-t">つなぐ・共有する</div><div class="wc-d">PC と iPad、ほかの人とも同じデータに同時に書き込めます。リンクを送るだけで参加できます。</div><button class="tb" id="welSync">つなぐ</button></div>
         </div>
+        <div class="wel-lib" id="welLib"></div>
         <div class="wel-foot">SVG・XPS・テキスト（.txt）も PDF にして開きます。DocuWorks（.xdw / .xbd）も開けます（<a href="#" id="lnkDW">準備・設定</a>）。</div>
       </div>
     </div>
@@ -382,7 +384,7 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
 
 <script>
 'use strict';
-const APP_VER = '20261201c';   // 更新したら変える（古い worker.js が使われないように）
+const APP_VER = '20261201d';   // 更新したら変える（古い worker.js が使われないように）
 // ===== 状態 =====
 const FONTS = {
   'gothic':   {label:'ゴシック',       css:'"PE Gothic"', weight:400, web:true},
@@ -522,7 +524,7 @@ function srcToPages(srcs){
 }
 async function openFiles(files, mode){   // mode: 'open' | 'insert' | {at:index}
   if ([...files].some(isDW)){   // DocuWorks はこのPCの変換ツールで PDF にしてから開く
-    if (mode === 'open' && S.dirty && S.pages.length && !confirm('編集中の内容は破棄されます。開きますか？')) return;
+    if (mode === 'open' && !window.LIB_OK && S.dirty && S.pages.length && !confirm('編集中の内容は破棄されます。開きますか？')) return;
     if (!(await dwPing(true))){ showDocuWorks({files:[...files], mode}); return; }
     const pdfs = await dwConvert([...files].filter(isDW), dwPrefs());
     if (!pdfs) return;
@@ -531,7 +533,7 @@ async function openFiles(files, mode){   // mode: 'open' | 'insert' | {at:index}
   }
   files = [...files].filter(f => /pdf$|^image\//i.test(f.type) || /\.(pdf|png|jpe?g|gif|bmp|tiff?|svg|xps|oxps|txt|epub)$/i.test(f.name));
   if (!files.length) return;
-  if (mode === 'open' && S.dirty && S.pages.length && !confirm('編集中の内容は破棄されます。開きますか？')) return;
+  if (mode === 'open' && !window.LIB_OK && S.dirty && S.pages.length && !confirm('編集中の内容は破棄されます。開きますか？')) return;
   const srcs = await uploadFiles(files);
   if (!srcs.length) return;
   const np = srcToPages(srcs);
@@ -2189,7 +2191,7 @@ setTool('select'); updateButtons();
 $('#stMsg').textContent = 'PDFエンジンを準備中…（初回は10秒ほどかかります）';
 fontReady('gothic');
 </script>
-<script src="notebook.js?v=20261201c"></script>
-<script src="sync.js?v=20261201c"></script>
+<script src="notebook.js?v=20261201d"></script>
+<script src="sync.js?v=20261201d"></script>
 </body>
 </html>
