@@ -7,7 +7,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Penpal"><meta name="apple-mobile-web-app-status-bar-style" content="default"><meta name="theme-color" content="#ffffff">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="notebook.css?v=20261201e">
+<link rel="stylesheet" href="notebook.css?v=20261201f">
 <style>
 @font-face{font-family:"PE Gothic";src:url(fonts/BIZUDPGothic-Regular.ttf) format("truetype");font-weight:400;font-display:swap}
 @font-face{font-family:"PE Gothic";src:url(fonts/BIZUDPGothic-Bold.ttf) format("truetype");font-weight:700;font-display:swap}
@@ -159,7 +159,7 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
 #dwSetup summary{cursor:pointer;color:var(--sel)}
 #dwSetup ol{margin:6px 0 0;padding-left:20px;line-height:1.7}
 </style>
-<link rel="stylesheet" href="app.css?v=20261201e">
+<link rel="stylesheet" href="app.css?v=20261201f">
 </head>
 <body>
 <div id="app">
@@ -384,7 +384,7 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
 
 <script>
 'use strict';
-const APP_VER = '20261201e';   // 更新したら変える（古い worker.js が使われないように）
+const APP_VER = '20261201f';   // 更新したら変える（古い worker.js が使われないように）
 // ===== 状態 =====
 const FONTS = {
   'gothic':   {label:'ゴシック',       css:'"PE Gothic"', weight:400, web:true},
@@ -403,11 +403,11 @@ const S = {
     stamp:    {font:'gothic-b', size:14, color:'#d00000'},
     whiteout: {fill:'#ffffff'},
     highlight:{color:'#ffe600', opacity:0.35},
-    rect:     {color:'#e00000', width:2, fill:''},
-    ellipse:  {color:'#e00000', width:2, fill:''},
-    line:     {color:'#e00000', width:2},
-    arrow:    {color:'#e00000', width:2},
-    ink:      {color:'#0033cc', width:2},
+    rect:     {color:'#e00000', width:2, fill:'', dash:'solid'},
+    ellipse:  {color:'#e00000', width:2, fill:'', dash:'solid'},
+    line:     {color:'#e00000', width:2, dash:'solid'},
+    arrow:    {color:'#e00000', width:2, dash:'solid'},
+    ink:      {color:'#0033cc', width:2, dash:'solid'},
     redact:   {fill:'#000000'},
     note:     {font:'gothic', size:10, color:'#000000', fill:'#fff59d'},
     dim:      {color:'#0066cc', width:1, size:9},
@@ -640,6 +640,15 @@ function moveAnn(a, dx, dy){
   else if (a.type === 'ink' || a.type === 'area'){ a.points = a.points.map(([x,y,...r]) => [x+dx, y+dy, ...r]); }
   else { a.x += dx; a.y += dy; }
 }
+// 線種（実線・点線・破線・一点鎖線など）。長さは線の太さの倍数（端が丸いので 0 は点になる）。pdfcore.py の DASH_PAT と同じ
+const DASH_PAT = {dot:[0,2], dash:[3,2.5], long:[7,3], dashdot:[7,2.5,0,2.5], dashdotdot:[7,2.5,0,2.5,0,2.5]};
+const DASH_NAMES = [['solid','実線'],['dot','点線'],['dash','破線'],['long','長い破線'],['dashdot','一点鎖線'],['dashdotdot','二点鎖線']];
+const DASHABLE = a => ['line','arrow','rect','ellipse'].includes(a.type) || (a.type === 'ink' && !a.hl);
+function dashAttr(a){
+  const pat = a.dash && DASH_PAT[a.dash]; if (!pat) return '';
+  const u = Math.max(+a.width || 1, 0.75);
+  return ` stroke-dasharray="${pat.map(v => +(v * u).toFixed(2)).join(' ')}"`;
+}
 function arrowHead(a){
   const vx=a.x2-a.x1, vy=a.y2-a.y1, L=Math.hypot(vx,vy)||1, ux=vx/L, uy=vy/L, hl=Math.max(8,(a.width||2)*4);
   return [1,-1].map(s => { const t=25*Math.PI/180*s; const rx=ux*Math.cos(t)-uy*Math.sin(t), ry=ux*Math.sin(t)+uy*Math.cos(t); return [a.x2-rx*hl, a.y2-ry*hl]; });
@@ -691,6 +700,14 @@ function renderLayer(p, el){
       case 'dim': case 'area': d.innerHTML = measureSVG(a, b); break;
       case 'highlight': d.style.background = a.color; d.style.opacity = a.opacity ?? .35; break;
       case 'rect': case 'ellipse':
+        if (dashAttr(a)){   // 点線・鎖線は SVG で描く
+          const w = +a.width || 1, i = w / 2;
+          const shape = a.type === 'rect'
+            ? `<rect x="${a.x+i}" y="${a.y+i}" width="${Math.max(0, a.w-w)}" height="${Math.max(0, a.h-w)}"`
+            : `<ellipse cx="${a.x+a.w/2}" cy="${a.y+a.h/2}" rx="${Math.max(0, a.w/2-i)}" ry="${Math.max(0, a.h/2-i)}"`;
+          d.innerHTML = `<svg viewBox="${a.x} ${a.y} ${a.w} ${a.h}" preserveAspectRatio="none" style="position:absolute;inset:0;width:100%;height:100%;overflow:visible">${shape} fill="${a.fill || 'none'}" stroke="${a.color}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round"${dashAttr(a)}/></svg>`;
+          break;
+        }
         Object.assign(d.style, {border:`${a.width*z}px solid ${a.color}`, background:a.fill || 'transparent', borderRadius: a.type==='ellipse' ? '50%' : '0'});
         break;
       case 'image': { const im = new Image(); im.src = imageURLs[a.img] || ''; d.appendChild(im); break; }
@@ -698,7 +715,7 @@ function renderLayer(p, el){
         let inner;
         if (a.type === 'ink') inner = inkSVG(a);
         else {
-          inner = `<line x1="${a.x1}" y1="${a.y1}" x2="${a.x2}" y2="${a.y2}" stroke="${a.color}" stroke-width="${a.width}" stroke-linecap="round"/>`;
+          inner = `<line x1="${a.x1}" y1="${a.y1}" x2="${a.x2}" y2="${a.y2}" stroke="${a.color}" stroke-width="${a.width}" stroke-linecap="round"${dashAttr(a)}/>`;
           if (a.type === 'arrow') inner += arrowHead(a).map(([x,y]) => `<line x1="${a.x2}" y1="${a.y2}" x2="${x}" y2="${y}" stroke="${a.color}" stroke-width="${a.width}" stroke-linecap="round"/>`).join('');
         }
         d.innerHTML = `<svg viewBox="${b.x} ${b.y} ${b.w} ${b.h}" preserveAspectRatio="none">${inner}</svg>`;
@@ -1097,8 +1114,8 @@ pagesEl.addEventListener('pointerdown', e => {
   const layer = pel.querySelector('.layer'); const z = S.zoom;
   const st = S.styles[S.tool]; const tool = S.tool;
   let a;
-  if (tool === 'ink') a = {type:'ink', points:[[x0,y0]], color:st.color, width:st.width};
-  else if (tool === 'line' || tool === 'arrow') a = {type:tool, x1:x0, y1:y0, x2:x0, y2:y0, color:st.color, width:st.width};
+  if (tool === 'ink') a = {type:'ink', points:[[x0,y0]], color:st.color, width:st.width, dash:st.dash};
+  else if (tool === 'line' || tool === 'arrow') a = {type:tool, x1:x0, y1:y0, x2:x0, y2:y0, color:st.color, width:st.width, dash:st.dash};
   else if (tool === 'dim') a = {type:'dim', x1:x0, y1:y0, x2:x0, y2:y0, color:st.color, width:st.width, size:st.size, ratio:S.scale.ratio};
   else a = {type:tool, x:x0, y:y0, w:0, h:0, ...st};
   a.id = nid();
@@ -1188,6 +1205,7 @@ function renderProps(){
     if ('size' in target) fields.push(['size', '文字サイズ(pt)', `<input type="number" data-k="size" min="4" max="300" step="0.5" value="${target.size}">`]);
     if ('color' in target) fields.push(['color', '色', `<input type="color" data-k="color" value="${target.color}">`]);
     if ('width' in target) fields.push(['width', '線の太さ(pt)', `<input type="number" data-k="width" min="0.25" max="30" step="0.25" value="${target.width}">`]);
+    if ('dash' in target || (a && DASHABLE(a))) fields.push(['dash', '線の種類', `<select data-k="dash">${DASH_NAMES.map(([k,l]) => `<option value="${k}" ${(target.dash || 'solid')===k?'selected':''}>${l}</option>`).join('')}</select>`]);
     if ('fill' in target && !['whiteout','redact','note','area'].includes(kind)) fields.push(['fill', '塗りつぶし', `<label><input type="checkbox" data-k="fillOn" ${target.fill?'checked':''}> </label><input type="color" data-k="fill" value="${target.fill || '#ffffff'}">`]);
     if (['whiteout','redact','note','area'].includes(kind)) fields.push(['fill', kind === 'note' ? '付箋の色' : '塗る色', `<input type="color" data-k="fill" value="${target.fill || '#ffffff'}">`]);
     if ('opacity' in target) fields.push(['opacity', '濃さ', `<input type="range" data-k="opacity" min="0.1" max="1" step="0.05" value="${target.opacity}">`]);
@@ -2191,7 +2209,7 @@ setTool('select'); updateButtons();
 $('#stMsg').textContent = 'PDFエンジンを準備中…（初回は10秒ほどかかります）';
 fontReady('gothic');
 </script>
-<script src="notebook.js?v=20261201e"></script>
-<script src="sync.js?v=20261201e"></script>
+<script src="notebook.js?v=20261201f"></script>
+<script src="sync.js?v=20261201f"></script>
 </body>
 </html>

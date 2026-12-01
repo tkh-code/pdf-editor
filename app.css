@@ -177,6 +177,24 @@ dialog .btns .ok{background:var(--accent);border-color:var(--accent)}
 .lib-d{font-size:11.5px;color:var(--muted);margin-top:2px;display:flex;align-items:center;gap:4px;flex-wrap:wrap}
 .lib-tag{font-style:normal;font-size:10.5px;padding:0 6px;border-radius:9px;background:var(--accent-weak);color:var(--accent);font-weight:700}
 .lib-tag.g{background:#e3f4ec;color:#1f8a57}
+.lib-tag.on{background:#1f8a57;color:#fff}
+/* 選んだものを変えるメニュー */
+.nb-smenu{flex-wrap:wrap;max-width:min(640px,calc(100vw - 24px));row-gap:4px}
+.nb-smenu .nb-lbl{font-size:11px;color:var(--muted);margin:0 1px 0 2px}
+.nb-smenu .nb-val{min-width:26px;text-align:center;font-size:12px;font-variant-numeric:tabular-nums}
+.nb-smenu>button.nb-pm{padding:2px 0 !important;width:28px;font-size:15px;line-height:20px}
+.nb-smenu .nb-cc.sm{width:24px;height:24px;padding:0;border:none;background:none;cursor:pointer}
+.nb-dashw{position:relative;display:inline-flex}
+.nb-dashb{display:flex;align-items:center;gap:2px;border:1px solid var(--line);background:#fff;border-radius:6px;padding:4px 6px;cursor:pointer;color:var(--text)}
+.nb-dashb i{font-style:normal;font-size:9px;color:var(--muted)}
+.nb-dashl{display:none;position:absolute;top:calc(100% + 4px);right:0;background:#fff;border:1px solid var(--line);border-radius:9px;box-shadow:0 4px 16px rgba(0,0,0,.18);padding:4px;z-index:9;flex-direction:column}
+.nb-smenu.dash-open .nb-dashl{display:flex}
+.nb-dashl button{display:flex;align-items:center;gap:8px;border:none;background:none;padding:6px 10px;border-radius:6px;cursor:pointer;color:var(--text);font:inherit;font-size:12px;white-space:nowrap}
+.nb-dashl button:hover{background:var(--accent-weak)}
+.nb-dashl button.on{background:var(--accent-weak);color:var(--accent);font-weight:700}
+.nb-lh{position:absolute;width:14px;height:14px;margin:-7px 0 0 -7px;background:#fff;border:2px solid var(--accent);border-radius:4px;cursor:nwse-resize;z-index:6;touch-action:none;pointer-events:auto}
+.nb-dsel{font:inherit;font-size:12px;padding:3px 4px;border:1px solid var(--line);border-radius:6px;background:#fff}
+@media (pointer:coarse){ .nb-lh{width:22px;height:22px;margin:-11px 0 0 -11px} .nb-smenu>button.nb-pm{width:36px;line-height:26px} }
 .lib-ops{position:absolute;top:14px;right:14px;display:flex;gap:4px;opacity:0;transition:opacity .12s}
 .lib-item:hover .lib-ops{opacity:1}
 @media (pointer:coarse){ .lib-ops{opacity:1} }

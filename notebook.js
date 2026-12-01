@@ -21,22 +21,28 @@ Object.assign(S.styles.ink, ls('ink', {}));
 S.styles.hlpen = {color:'#ffe600', width:10, opacity:0.4, ...ls('hlpen', {})};
 S.styles.eraser = {r:12, mode:'stroke', ...ls('eraser', {})};
 S.styles.lasso = {};
-const saveStyles = () => { lsSet('ink', {color:S.styles.ink.color, width:S.styles.ink.width}); lsSet('hlpen', S.styles.hlpen); lsSet('eraser', S.styles.eraser); };
+const saveStyles = () => { lsSet('ink', {color:S.styles.ink.color, width:S.styles.ink.width, dash:S.styles.ink.dash || 'solid'}); lsSet('hlpen', S.styles.hlpen); lsSet('eraser', S.styles.eraser); };
 
 // ===== 線の形（筆圧つきの輪郭） =====
 function inkRadius(a, p){ const w = (a.width || 2) / 2; return a.pen ? w * (0.35 + 1.3 * Math.min(1, Math.max(0, p))) : w; }
 function circlePts(cx, cy, r, n){ const o = []; for (let i = 0; i < n; i++){ const t = i / n * Math.PI * 2; o.push([cx + Math.cos(t) * r, cy + Math.sin(t) * r]); } return o; }
 // 点列 → 塗りつぶしの輪郭（左側・終端の丸・右側・始端の丸）
-function inkOutline(a){
+// 手ぶれをならした中心線（端点はそのまま）
+function inkCenter(a){
   const raw = a.points || []; if (!raw.length) return [];
   let P = raw.map(q => [q[0], q[1], q[2] ?? 0.5]);
-  for (let pass = 0; pass < 2 && P.length > 2; pass++){   // 手ぶれをならす（端点はそのまま）
+  for (let pass = 0; pass < 2 && P.length > 2; pass++){
     const Q = [P[0]];
     for (let i = 1; i < P.length - 1; i++) Q.push([0, 1, 2].map(k => P[i-1][k] * .25 + P[i][k] * .5 + P[i+1][k] * .25));
     Q.push(P[P.length - 1]); P = Q;
   }
   const R = [P[0]];
   for (let i = 1; i < P.length; i++){ const l = R[R.length - 1]; if (Math.hypot(P[i][0] - l[0], P[i][1] - l[1]) > 0.05) R.push(P[i]); }
+  return R;
+}
+const inkDashed = a => !a.hl && !!(a.dash && DASH_PAT[a.dash]);
+function inkOutline(a){
+  const R = inkCenter(a); if (!R.length) return [];
   if (R.length < 2) return circlePts(R[0][0], R[0][1], inkRadius(a, R[0][2]), 14);
   const n = R.length, L = [], Rt = [], NRM = [];
   for (let i = 0; i < n; i++){
@@ -57,7 +63,9 @@ function polyD(pts){
   return d + 'Z';
 }
 // 本体の renderLayer から呼ばれる（手書きの SVG 中身）
-window.inkSVG = a => a.v === 2
+window.inkSVG = a => inkDashed(a)   // 点線・鎖線は太さ一定の線で描く
+  ? `<path d="M${inkCenter(a).map(q => f2(q[0]) + ' ' + f2(q[1])).join('L')}" fill="none" stroke="${a.color}" stroke-width="${a.width || 2}" stroke-linecap="round" stroke-linejoin="round"${dashAttr(a)}${a.opacity != null ? ` stroke-opacity="${a.opacity}"` : ''}/>`
+  : a.v === 2
   ? `<path d="${polyD(inkOutline(a))}" fill="${a.color}"${a.opacity != null ? ` fill-opacity="${a.opacity}"` : ''}/>`
   : `<polyline points="${a.points.map(q => q[0] + ',' + q[1]).join(' ')}" fill="none" stroke="${a.color}" stroke-width="${a.width}" stroke-linecap="round" stroke-linejoin="round"${a.opacity != null ? ` stroke-opacity="${a.opacity}"` : ''}/>`;
 
@@ -96,6 +104,7 @@ window.renderLayer = function(p, el){
     layer.insertBefore(sv, layer.firstChild);
   }
   lassoOverlay(p, layer);
+  singleOverlay(p, layer);
 };
 const _setTool = window.setTool;
 window.setTool = function(t){
@@ -110,6 +119,7 @@ window.exportSpec = async function(pages, opts){
     const p = pages[k];
     if (p && p.paper && p.paper !== 'plain') sp.paper = p.paper;
     for (const o of sp.annotations){
+      if (o.type === 'ink' && inkDashed(o)){ o.points = inkCenter(o).map(q => [r2(q[0]), r2(q[1])]); continue; }
       if (o.type === 'ink' && o.v === 2){ o.outline = inkOutline(o).map(q => [r2(q[0]), r2(q[1])]); o.points = o.points.map(q => [q[0], q[1]]); }
     }
     // 蛍光ペンはペンの下に
@@ -134,6 +144,7 @@ pagesEl.addEventListener('pointerdown', e => {
     if (!NB.pencilOnly){ setPencilOnly(true); toast('ペンを検出しました：ペンで書き、指でスクロール・拡大します（切り替えはペンバー）', 5000); }
   }
   if (e.target.closest('.nb-lmenu')){ e.stopImmediatePropagation(); return; }   // 投げ縄メニューのボタン
+  if (e.target.closest('.nb-lh')) return;   // 大きさのつまみ（つまみ自身で処理）
   if (e.pointerType === 'touch'){
     NB.touches.add(e.pointerId);
     const end = ev => { if (ev.pointerId !== e.pointerId) return; NB.touches.delete(e.pointerId); removeEventListener('pointerup', end); removeEventListener('pointercancel', end); };
@@ -218,9 +229,11 @@ function liveSVG(pel, p){
 function startStroke(e, pel, p, tool){
   const st = S.styles[tool], hl = tool === 'hlpen', pen = e.pointerType === 'pen';
   const a = {type:'ink', v:2, points:[], color:st.color, width:st.width, pen: pen && !hl};
+  if (!hl && st.dash && st.dash !== 'solid') a.dash = st.dash;
   if (hl){ a.opacity = st.opacity; a.hl = true; }
   const sv = liveSVG(pel, p), path = document.createElementNS(SVGNS, 'path');
-  path.setAttribute('fill', a.color); if (hl) path.setAttribute('fill-opacity', a.opacity);
+  if (inkDashed(a)){ path.setAttribute('fill', 'none'); path.setAttribute('stroke', a.color); path.setAttribute('stroke-width', a.width || 2); path.setAttribute('stroke-linecap', 'round'); path.setAttribute('stroke-linejoin', 'round'); const da = dashAttr(a).match(/"([^"]+)"/); if (da) path.setAttribute('stroke-dasharray', da[1]); }
+  else { path.setAttribute('fill', a.color); if (hl) path.setAttribute('fill-opacity', a.opacity); }
   sv.appendChild(path);
   const minD = 0.6 / S.zoom;
   const add = ev => {
@@ -231,7 +244,7 @@ function startStroke(e, pel, p, tool){
   // 書き終わりでペンを止めると直線になる（Shift でも直線）
   let straight = null, holdT = 0, armAt = null, raf = 0;
   const shape = () => straight ? {...a, points:[a.points[0], straight]} : a;
-  const draw = () => { raf = 0; const sh = shape(); path.setAttribute('d', polyD(inkOutline(sh))); window.NBX?.onLive?.(p.id, sh); };
+  const draw = () => { raf = 0; const sh = shape(); path.setAttribute('d', inkDashed(sh) ? 'M' + inkCenter(sh).map(q => f2(q[0]) + ' ' + f2(q[1])).join('L') : polyD(inkOutline(sh))); window.NBX?.onLive?.(p.id, sh); };
   const arm = (x, y) => {
     armAt = [x, y]; clearTimeout(holdT);
     holdT = setTimeout(() => {
@@ -421,25 +434,130 @@ function lassoOverlay(p, layer){
   const bx = document.createElement('div'); bx.className = 'nb-lbox';
   Object.assign(bx.style, {left:b.x * z + 'px', top:b.y * z + 'px', width:b.w * z + 'px', height:b.h * z + 'px'});
   layer.appendChild(bx);
-  const cols = ['#1a1a1a', '#0033cc', '#e00000', '#0a8a3a', '#ffe600'];
-  const m = document.createElement('div'); m.className = 'nb-lmenu';
-  m.innerHTML = `<button data-act="del">削除</button><button data-act="dup">複製</button><span class="nb-sep"></span>` +
-    cols.map(c => `<button class="nb-sw sm" data-col="${c}" style="background:${c}" title="色を変える"></button>`).join('') +
-    `<span class="nb-cnt">${L.ids.length} 個</span>`;
-  const top = b.y * z - 44;
-  Object.assign(m.style, {left:Math.max(2, b.x * z) + 'px', top:(top < 2 ? (b.y + b.h) * z + 6 : top) + 'px'});
+  scaleHandle(p, layer, b, () => lassoSel(p));
+  selMenu(p, layer, lassoSel(p), b, {
+    del(){ p.anns = p.anns.filter(a => !L.ids.includes(a.id)); L.pid = null; L.ids = []; },
+    dup(sel){ const cp = sel.map(a => { const c = JSON.parse(JSON.stringify(a)); c.id = nid(); moveAnn(c, 12, 12); return c; }); p.anns.push(...cp); L.ids = cp.map(a => a.id); },
+    count: L.ids.length,
+  });
+}
+
+// ===== 選んだものの色・太さ・文字の大きさ・全体の大きさ・線種（投げ縄と、選択ツールで 1 つ選んだとき） =====
+const SEL_COLS = ['#1a1a1a', '#0033cc', '#e00000', '#0a8a3a', '#ff8c00', '#ffe600'];
+const WSTEPS = [0.25, 0.5, 0.75, 1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10, 12, 16, 20, 24, 30];
+const TXT_TYPES = ['text', 'edittext', 'stamp', 'note'];
+const hasColor = a => 'color' in a && a.type !== 'image';
+const hasWidth = a => 'width' in a && !['image', 'text', 'edittext', 'stamp', 'note'].includes(a.type);
+const fmtN = v => String(Math.round(v * 100) / 100);
+// 大きさを変える（ox, oy を中心に s 倍）。手書きは線の太さも、文字は文字の大きさも一緒に変える
+function scaleAnn(a, s, ox, oy){
+  const X = v => ox + (v - ox) * s, Y = v => oy + (v - oy) * s;
+  if (a.type === 'line' || a.type === 'arrow' || a.type === 'dim'){ a.x1 = X(a.x1); a.y1 = Y(a.y1); a.x2 = X(a.x2); a.y2 = Y(a.y2); }
+  else if (a.type === 'ink' || a.type === 'area'){
+    a.points = a.points.map(([x, y, ...r]) => [r2(X(x)), r2(Y(y)), ...r]);
+    if (a.type === 'ink') a.width = Math.max(0.25, r2((a.width || 2) * s));
+  } else if (a.type !== 'edittext'){
+    a.x = X(a.x); a.y = Y(a.y);
+    if (a.w != null){ a.w *= s; a.h *= s; }
+    if (a.size) a.size = Math.max(4, Math.round(a.size * s * 2) / 2);
+  }
+}
+function boxOf(list){
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const a of list){ const b = annBox(a); x0 = Math.min(x0, b.x); y0 = Math.min(y0, b.y); x1 = Math.max(x1, b.x + b.w); y1 = Math.max(y1, b.y + b.h); }
+  return {x:x0, y:y0, w:x1 - x0, h:y1 - y0};
+}
+const dashIcon = k => { const pat = DASH_PAT[k]; return `<svg viewBox="0 0 44 8" width="44" height="8"><line x1="3" y1="4" x2="41" y2="4" stroke="currentColor" stroke-width="2" stroke-linecap="round"${pat ? ` stroke-dasharray="${pat.map(v => v * 2).join(' ')}"` : ''}/></svg>`; };
+function selMenu(p, layer, sel, b, ops){
+  if (!sel.length) return;
+  const z = S.zoom, sep = '<span class="nb-sep"></span>';
+  const cs = sel.filter(hasColor), ws = sel.filter(hasWidth), ts = sel.filter(a => TXT_TYPES.includes(a.type)), ds = sel.filter(DASHABLE);
+  const col = cs[0] ? cs[0].color : '#000000', dash = ds[0] ? (ds[0].dash || 'solid') : 'solid';
+  const m = document.createElement('div'); m.className = 'nb-lmenu nb-smenu';
+  let h = `<button data-act="del">削除</button><button data-act="dup">複製</button>`;
+  if (cs.length) h += sep + SEL_COLS.map(c => `<button class="nb-sw sm${col.toLowerCase() === c ? ' on' : ''}" data-col="${c}" style="background:${c}" title="色を変える"></button>`).join('') +
+    `<input type="color" class="nb-cc sm" value="${/^#[0-9a-f]{6}$/i.test(col) ? col : '#000000'}" title="ほかの色">`;
+  if (ws.length) h += sep + `<span class="nb-lbl">太さ</span><button class="nb-pm" data-act="w-" title="細く">−</button><span class="nb-val">${fmtN(ws[0].width || 1)}</span><button class="nb-pm" data-act="w+" title="太く">＋</button>`;
+  if (ts.length) h += sep + `<span class="nb-lbl">文字</span><button class="nb-pm" data-act="t-" title="文字を小さく">−</button><span class="nb-val">${fmtN(ts[0].size || 12)}</span><button class="nb-pm" data-act="t+" title="文字を大きく">＋</button>`;
+  h += sep + `<span class="nb-lbl">大きさ</span><button class="nb-pm" data-act="s-" title="小さく">−</button><button class="nb-pm" data-act="s+" title="大きく">＋</button>`;
+  if (ds.length) h += sep + `<span class="nb-dashw"><button class="nb-dashb" data-act="dashmenu" title="線の種類">${dashIcon(dash)}<i>▾</i></button><span class="nb-dashl">${DASH_NAMES.map(([k, l]) => `<button data-dash="${k}"${k === dash ? ' class="on"' : ''}>${dashIcon(k)}<span>${l}</span></button>`).join('')}</span></span>`;
+  if (ops.count > 1) h += `<span class="nb-cnt">${ops.count} 個</span>`;
+  m.innerHTML = h;
+  const done = () => { renderLayer(p); renderThumbBadge(p); updateButtons(); renderProps(); };
+  const apply = f => { const cur = ops.get ? ops.get() : sel; if (!cur.length) return; pushUndo(); f(cur); done(); };
+  m.addEventListener('pointerdown', ev => ev.stopPropagation());
+  m.addEventListener('dblclick', ev => ev.stopPropagation());
   m.onclick = ev => {
+    ev.stopPropagation();
     const btn = ev.target.closest('button'); if (!btn) return;
-    const sel = lassoSel(p); if (!sel.length) return;
-    pushUndo();
-    if (btn.dataset.act === 'del'){ p.anns = p.anns.filter(a => !L.ids.includes(a.id)); L.pid = null; L.ids = []; }
-    else if (btn.dataset.act === 'dup'){
-      const cp = sel.map(a => { const c = JSON.parse(JSON.stringify(a)); c.id = nid(); moveAnn(c, 12, 12); return c; });
-      p.anns.push(...cp); L.ids = cp.map(a => a.id);
-    } else if (btn.dataset.col){ for (const a of sel) if ('color' in a && a.type !== 'image') a.color = btn.dataset.col; }
-    renderLayer(p); renderThumbBadge(p); updateButtons();
+    const act = btn.dataset.act;
+    if (act === 'dashmenu'){ m.classList.toggle('dash-open'); return; }
+    if (act === 'del') return apply(() => ops.del());
+    if (act === 'dup') return apply(cur => ops.dup(cur));
+    if (btn.dataset.col) return apply(cur => cur.forEach(a => { if (hasColor(a)) a.color = btn.dataset.col; }));
+    if (btn.dataset.dash) return apply(cur => cur.forEach(a => { if (DASHABLE(a)) a.dash = btn.dataset.dash === 'solid' ? undefined : btn.dataset.dash; if (a.dash === undefined) delete a.dash; }));
+    if (act === 'w+' || act === 'w-') return apply(cur => cur.forEach(a => {
+      if (!hasWidth(a)) return; const w = +a.width || 1;
+      a.width = act === 'w+' ? (WSTEPS.find(v => v > w + 1e-6) || w) : ([...WSTEPS].reverse().find(v => v < w - 1e-6) || w);
+    }));
+    if (act === 't+' || act === 't-') return apply(cur => cur.forEach(a => {
+      if (!TXT_TYPES.includes(a.type)) return;
+      a.size = Math.max(4, Math.min(300, Math.round((a.size || 12) * (act === 't+' ? 1.15 : 1 / 1.15) * 2) / 2));
+      if (a.type === 'stamp' || a.type === 'note') fitStamp(a);
+    }));
+    if (act === 's+' || act === 's-') return apply(cur => { const bb = boxOf(cur), k = act === 's+' ? 1.15 : 1 / 1.15; cur.forEach(a => scaleAnn(a, k, bb.x + bb.w / 2, bb.y + bb.h / 2)); });
   };
+  m.addEventListener('change', ev => {
+    if (!ev.target.classList.contains('nb-cc')) return;
+    const c = ev.target.value; apply(cur => cur.forEach(a => { if (hasColor(a)) a.color = c; }));
+  });
   layer.appendChild(m);
+  // 位置：選んだものの上（入らなければ下）、ページの幅に収める
+  const mw = m.offsetWidth, mh = m.offsetHeight || 40, W = layer.clientWidth || pageEl(p.id)?.clientWidth || 0;
+  let top = b.y * z - mh - 8; if (top < 2) top = (b.y + b.h) * z + 8;
+  const left = Math.max(2, Math.min(b.x * z, W - mw - 2));
+  Object.assign(m.style, {left:left + 'px', top:top + 'px'});
+}
+// 右下のつまみをドラッグして大きさを変える（左上を基準に縦横同じ比率）
+function scaleHandle(p, layer, b, getSel){
+  const z = S.zoom, h = document.createElement('div'); h.className = 'nb-lh'; h.title = 'ドラッグで大きさを変える';
+  Object.assign(h.style, {left:(b.x + b.w) * z + 'px', top:(b.y + b.h) * z + 'px'});
+  h.addEventListener('pointerdown', e => {
+    e.preventDefault(); e.stopPropagation();
+    const pel = pageEl(p.id), sel = getSel(); if (!sel.length) return;
+    const orig = sel.map(a => JSON.stringify(a)), ox = b.x, oy = b.y, w0 = Math.max(4, b.w), h0 = Math.max(4, b.h);
+    let pushed = false;
+    const mv = ev => {
+      if (ev.pointerId !== e.pointerId) return;
+      const [x, y] = ptFromEvent(ev, pel), k = Math.max(0.1, Math.max((x - ox) / w0, (y - oy) / h0));
+      if (!pushed){ if (Math.abs(k - 1) < 0.01) return; pushUndo(); pushed = true; }
+      orig.forEach(js => { const c = JSON.parse(js); scaleAnn(c, k, ox, oy); const i = p.anns.findIndex(a => a.id === c.id); if (i >= 0) p.anns[i] = c; });
+      renderLayer(p);
+    };
+    const up = ev => {
+      if (ev.pointerId !== e.pointerId) return;
+      removeEventListener('pointermove', mv); removeEventListener('pointerup', up); removeEventListener('pointercancel', up);
+      NB.penActive = false;
+      if (pushed){ renderThumbBadge(p); updateButtons(); renderProps(); }
+    };
+    NB.penActive = e.pointerType === 'pen';
+    addEventListener('pointermove', mv); addEventListener('pointerup', up); addEventListener('pointercancel', up);
+  });
+  layer.appendChild(h);
+}
+// 選択ツールで 1 つ選んだときも同じメニュー（手書き・文字・付箋・面積は大きさのつまみも出す）
+function singleOverlay(p, layer){
+  if (!S.sel || S.sel.pid !== p.id || S.tool !== 'select' || L.pid) return;
+  const a = p.anns.find(x => x.id === S.sel.aid); if (!a) return;
+  if (layer.querySelector('[contenteditable=true]')) return;   // 文字を入力中
+  const b = annBox(a);
+  if (['ink', 'text', 'note', 'area'].includes(a.type)) scaleHandle(p, layer, b, () => { const x = p.anns.find(q => q.id === S.sel?.aid); return x ? [x] : []; });
+  selMenu(p, layer, [a], b, {
+    get(){ const x = S.sel && p.anns.find(q => q.id === S.sel.aid); return x ? [x] : []; },
+    del(){ p.anns = p.anns.filter(x => x.id !== S.sel.aid); S.sel = null; },
+    dup(cur){ const c = JSON.parse(JSON.stringify(cur[0])); c.id = nid(); if (c.type === 'edittext'){ c.type = 'text'; delete c.ox0; } moveAnn(c, 12, 12); p.anns.push(c); S.sel = {pid:p.id, aid:c.id}; },
+    count: 1,
+  });
 }
 // 投げ縄で選んだものを Delete で消す（本体の Delete はページ削除になるので先に処理）
 document.addEventListener('keydown', e => {
@@ -470,6 +588,7 @@ function renderPenBar(){
     const st = S.styles[t];
     h += PB_COLORS[t].map(c => `<button class="nb-sw${st.color.toLowerCase() === c ? ' on' : ''}" data-c="${c}" style="background:${c}" title="${c}"></button>`).join('');
     h += `<input type="color" class="nb-cc" value="${st.color}" title="ほかの色">` + sep;
+    if (t === 'ink') h += `<select class="nb-dsel" title="線の種類">${DASH_NAMES.map(([k, l]) => `<option value="${k}"${(st.dash || 'solid') === k ? ' selected' : ''}>${l}</option>`).join('')}</select>` + sep;
     h += PB_WIDTH[t].map((w, i) => `<button class="nb-wd${+st.width === w ? ' on' : ''}" data-w="${w}" title="太さ ${w}pt"><i style="width:${[4, 7, 11][i] + (t === 'hlpen' ? 4 : 0)}px;height:${[4, 7, 11][i] + (t === 'hlpen' ? 4 : 0)}px;background:${st.color}"></i></button>`).join('');
   } else if (t === 'eraser'){
     const st = S.styles.eraser;
@@ -492,7 +611,7 @@ bar.addEventListener('click', e => {
   saveStyles(); renderPenBar(); renderProps();
 });
 bar.addEventListener('input', e => { if (e.target.classList.contains('nb-cc')){ S.styles[S.tool].color = e.target.value; saveStyles(); renderProps(); } });
-bar.addEventListener('change', e => { if (e.target.classList.contains('nb-cc')) renderPenBar(); });
+bar.addEventListener('change', e => { if (e.target.classList.contains('nb-cc')) renderPenBar(); if (e.target.classList.contains('nb-dsel')){ S.styles.ink.dash = e.target.value; saveStyles(); renderProps(); } });
 addEventListener('resize', placeBar);
 // プロパティ欄で色・太さを変えたときもペンバーに反映
 $('#props').addEventListener('input', () => { if (DRAW.has(S.tool) && !S.sel){ saveStyles(); clearTimeout(bar._t); bar._t = setTimeout(renderPenBar, 150); } });
@@ -530,6 +649,7 @@ nn.innerHTML = `<b>新しいノート</b><select id="nbNewPaper">${paperOpts(S.p
 $('#nbNew').onclick = async () => {
   if (!window.LIB_OK && S.dirty && S.pages.length && !confirm('編集中の内容は破棄されます。新しいノートを作りますか？')) return;
   if (S.pages.length) await autosave(true);
+  dispatchEvent(new Event('margin:switch'));
   resetDoc();
   const old = new Set(S.pages.map(p => p.src)); old.delete('blank'); old.forEach(src => call('close', {src}).catch(() => {}));
   const [w, h] = SIZES[$('#nbNewSize').value] || SIZES.a4p, kind = $('#nbNewPaper').value;
@@ -539,6 +659,7 @@ $('#nbNew').onclick = async () => {
   S.undo = []; S.redo = []; S.dirty = false; S.sel = null; S.handle = null; S.selPages = new Set();
   S.fileName = `ノート_${ymd}.pdf`;
   fitWidth(false); renderAll(); setTool('ink');
+  await autosave(true); dispatchEvent(new CustomEvent('margin:docopen', {detail:AS.meta}));
 };
 
 // ===== iPad での保存：共有シート（「ファイル」に保存・AirDrop など） =====
@@ -646,7 +767,7 @@ async function doSave(force){
   if (AS.off || !S.pages.length) return;
   try {
     const snap = snapshot(), sig = S.fileName + '|' + S.dirty + '|' + snap;
-    const SY = window.SYNC, shareSig = SY ? (SY.role || '') + SY.code : '';
+    const SY = window.SYNC, shareSig = SY ? (SY.role || '') + SY.code + (SY.hdoc || '') : '';
     if (sig + shareSig === AS.last && AS.docId && !force) return;
     if (!AS.docId){ AS.docId = newId(); AS.meta = {id:AS.docId, created:Date.now()}; }
     const id = AS.docId, meta = AS.meta;
@@ -664,8 +785,8 @@ async function doSave(force){
     await IDB.put('doc:' + id, {v:2, id, savedAt:Date.now(), fileName:S.fileName, dirty:S.dirty, zoom:S.zoom, cur:S.cur, state:snap, files, imgs});
     if (force || !meta.thumb || Date.now() - AS.thumbAt > 15000){ AS.thumbAt = Date.now(); meta.thumb = (await makeThumb().catch(() => '')) || meta.thumb || ''; }
     meta.title = S.fileName; meta.savedAt = Date.now(); meta.pages = S.pages.length; meta.fileKeys = [...new Set(files.map(f => f.key))];
-    if (SY && SY.role === 'host' && SY.code) meta.share = {code:SY.code, token:SY.token, on:true};
-    if (SY && SY.role === 'guest' && SY.code) meta.join = {code:SY.code, token:SY.token};
+    if (SY && SY.role === 'host' && SY.code && (!SY.hdoc || SY.hdoc === id)) meta.share = {code:SY.code, token:SY.token, on:true};
+    if (SY && SY.role === 'guest' && SY.code && SY.curShared && SY.curShared()) meta.join = {code:SY.code, token:SY.token};
     await IDB.put('meta:' + id, meta);
     if (AS.docId === id){ lss(LS_OPEN, id); AS.last = sig + shareSig; }
     const ks = meta.fileKeys.join(','); if (ks !== AS.keys){ AS.keys = ks; await gcFiles(); }
@@ -712,21 +833,26 @@ const _openFiles = window.openFiles;
 window.openFiles = async function(files, mode){
   if (mode === 'open' && S.pages.length) await autosave(true);
   const before = S.pages;
-  const r = await _openFiles(files, mode);
-  if (mode === 'open' && S.pages !== before){ resetDoc(); autosave(true); }
+  if (mode === 'open') dispatchEvent(new Event('margin:switch'));
+  let r;
+  try { r = await _openFiles(files, mode); }
+  finally {
+    if (mode === 'open'){
+      if (S.pages !== before){ resetDoc(); await autosave(true); }
+      dispatchEvent(new CustomEvent('margin:docopen', {detail:AS.meta}));
+    }
+  }
   return r;
 };
 async function openDoc(id){
   if (AS.docId === id && S.pages.length) return;
-  const SY = window.SYNC;
-  if (SY && SY.role){ if (!confirm('いまの共有をやめて開きますか？')) return; SY.stop(true); }
   if (S.pages.length) await autosave(true);
   const rec = await IDB.get('doc:' + id); if (!rec){ toast('データが見つかりません'); renderLib(); return; }
   await restoreSession(rec, id);
 }
 async function goHome(){
-  const SY = window.SYNC;
-  if (SY && SY.role){ if (!confirm('共有をやめて一覧に戻りますか？')) return; SY.stop(true); }
+  // 共有中でも接続は切らない（相手には「一覧を表示中」と伝わる）
+  dispatchEvent(new Event('margin:home'));
   if (S.pages.length) await autosave(true);
   const old = new Set(S.pages.map(p => p.src)); old.delete('blank'); old.forEach(src => _call('close', {src}).catch(() => {}));
   S.pages = []; S.marks = []; S.fileName = ''; S.undo = []; S.redo = []; S.sel = null; S.selPages = new Set(); S.handle = null; S.dirty = false; S.cur = null;
@@ -737,12 +863,13 @@ const fmtWhen = t => { const d = new Date(t), now = new Date(), hm = `${d.getHou
 async function renderLib(){
   const box = $('#welLib'); if (!box) return;
   let list = []; try { list = await listDocs(); } catch(e){ box.innerHTML = ''; return; }
+  const SY = window.SYNC, nowId = SY && SY.role && SY.sharedLocalId ? SY.sharedLocalId() : null, nLive = SY ? SY.conns.filter(c => c.ok && c.up).length : 0;
   if (!list.length){ box.innerHTML = ''; return; }
   box.innerHTML = `<div class="lib-head"><b>保存したデータ</b><span>${list.length} 件・この端末に自動で保存されます</span></div><div class="lib-grid">${list.map(m => `
     <div class="lib-item" data-id="${esc(m.id)}" title="開く">
       <div class="lib-th">${m.thumb ? `<img src="${m.thumb}" alt="">` : ''}</div>
       <div class="lib-t">${esc(String(m.title || '無題').replace(/\.pdf$/i, ''))}</div>
-      <div class="lib-d">${fmtWhen(m.savedAt)}・${m.pages || 0} ページ${m.share && m.share.on ? '<i class="lib-tag">共有</i>' : m.join ? '<i class="lib-tag g">受け取り</i>' : ''}</div>
+      <div class="lib-d">${fmtWhen(m.savedAt)}・${m.pages || 0} ページ${m.id === nowId ? `<i class="lib-tag on">${nLive ? '共有中・接続' : '共有中'}</i>` : m.share && m.share.on ? '<i class="lib-tag">共有</i>' : m.join ? '<i class="lib-tag g">受け取り</i>' : ''}</div>
       <div class="lib-ops"><button data-ren title="名前を変える"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg></button><button data-del title="削除"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg></button></div>
     </div>`).join('')}</div>`;
 }
@@ -793,6 +920,7 @@ window.NBX = {AS, IDB, NB, _call, polyD, inkOutline, LIB:{ready:LIB_READY, autos
     if (AS.docId !== id){ if (S.pages.length) await autosave(true); resetDoc(); AS.docId = id; AS.meta = (await IDB.get('meta:' + id)) || {id, created:Date.now()}; }
     if (join) AS.meta.join = join;
   },
+  openDoc,
   async ensureId(){ if (!AS.docId && S.pages.length) await autosave(true); return AS.docId; },
   async shareOff(){ if (AS.meta && AS.meta.share){ AS.meta.share.on = false; AS.last = ''; await IDB.put('meta:' + AS.docId, AS.meta).catch(() => {}); } },
 }};

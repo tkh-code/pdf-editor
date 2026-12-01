@@ -403,6 +403,33 @@ def vrect(a, derot):
     return pymupdf.Rect(a["x"], a["y"], a["x"] + a["w"], a["y"] + a["h"]) * derot
 
 
+# 線種（index.html の DASH_PAT と同じ。長さは線の太さの倍数、端は丸）
+DASH_PAT = {"dot": [0, 2], "dash": [3, 2.5], "long": [7, 3], "dashdot": [7, 2.5, 0, 2.5], "dashdotdot": [7, 2.5, 0, 2.5, 0, 2.5]}
+
+
+def dash_of(a):
+    """描画用の dashes 文字列（実線は None）"""
+    pat = DASH_PAT.get(a.get("dash") or "")
+    if not pat:
+        return None
+    u = max(float(a.get("width", 1) or 1), 0.75)
+    return "[" + " ".join(f"{v * u:.2f}" for v in pat) + "] 0"
+
+
+def dash_kw(a):
+    ds = dash_of(a)
+    return {"dashes": ds, "lineCap": 1} if ds else {}
+
+
+def dash_ints(a):
+    """PDF 注釈の枠線用（整数）"""
+    pat = DASH_PAT.get(a.get("dash") or "")
+    if not pat:
+        return None
+    u = max(float(a.get("width", 1) or 1), 0.75)
+    return [max(1, round(v * u)) for v in pat]
+
+
 # 「注釈として保存」で PDF 注釈にする種類（Acrobat・PDF-XChange で後から移動・修正・削除できる）
 NATIVE = {"text", "note", "rect", "ellipse", "line", "arrow", "ink", "highlight"}
 
@@ -426,17 +453,17 @@ def add_native(page, a, derot):
         r = pymupdf.Rect(a["x"], a["y"], a["x"] + a["w"], a["y"] + a["h"]) * derot
         an = page.add_rect_annot(r) if t == "rect" else page.add_circle_annot(r)
         an.set_colors(stroke=col, fill=hex2rgb(a["fill"]) if a.get("fill") else None)
-        an.set_border(width=w)
+        an.set_border(width=w, dashes=dash_ints(a))
     elif t in ("line", "arrow"):
         an = page.add_line_annot(pymupdf.Point(a["x1"], a["y1"]) * derot, pymupdf.Point(a["x2"], a["y2"]) * derot)
         if t == "arrow":
             an.set_line_ends(pymupdf.PDF_ANNOT_LE_NONE, pymupdf.PDF_ANNOT_LE_OPEN_ARROW)
         an.set_colors(stroke=col)
-        an.set_border(width=w)
+        an.set_border(width=w, dashes=dash_ints(a))
     elif t == "ink":
         an = page.add_ink_annot([[tuple(pymupdf.Point(x, y) * derot) for x, y in a["points"]]])
         an.set_colors(stroke=hex2rgb(a.get("color"), (0, 0, 1)))
-        an.set_border(width=w)
+        an.set_border(width=w, dashes=dash_ints(a))
         if a.get("opacity") is not None:
             an.set_opacity(float(a["opacity"]))
     elif t == "highlight":
@@ -563,11 +590,11 @@ def apply_annotations(page, anns, native=False):
         elif t == "rect":
             fill = hex2rgb(a["fill"]) if a.get("fill") else None
             page.draw_rect(vrect(a, derot), color=hex2rgb(a.get("color"), (1, 0, 0)),
-                           fill=fill, width=float(a.get("width", 2)))
+                           fill=fill, width=float(a.get("width", 2)), **dash_kw(a))
         elif t == "ellipse":
             fill = hex2rgb(a["fill"]) if a.get("fill") else None
             page.draw_oval(vrect(a, derot), color=hex2rgb(a.get("color"), (1, 0, 0)),
-                           fill=fill, width=float(a.get("width", 2)))
+                           fill=fill, width=float(a.get("width", 2)), **dash_kw(a))
         elif t == "highlight":
             page.draw_rect(vrect(a, derot), color=None, fill=hex2rgb(a.get("color"), (1, 1, 0)),
                            fill_opacity=float(a.get("opacity", 0.35)))
@@ -576,7 +603,7 @@ def apply_annotations(page, anns, native=False):
             p2 = pymupdf.Point(a["x2"], a["y2"]) * derot
             col = hex2rgb(a.get("color"), (1, 0, 0))
             w = float(a.get("width", 2))
-            page.draw_line(p1, p2, color=col, width=w)
+            page.draw_line(p1, p2, color=col, width=w, **({**dash_kw(a)} or {"lineCap": 1}))
             if t == "arrow":
                 import math
                 vx, vy = a["x2"] - a["x1"], a["y2"] - a["y1"]
@@ -600,7 +627,8 @@ def apply_annotations(page, anns, native=False):
             pts = [pymupdf.Point(x, y) * derot for x, y in a["points"]]
             if len(pts) >= 2:
                 page.draw_polyline(pts, color=col, stroke_opacity=op,
-                                   width=float(a.get("width", 2)), closePath=False)
+                                   width=float(a.get("width", 2)), closePath=False,
+                                   **(dash_kw(a) or {"lineCap": 1, "lineJoin": 1}))
         elif t == "image":
             data = IMAGES.get(a["img"])
             if data:
