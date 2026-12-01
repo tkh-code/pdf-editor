@@ -1,0 +1,13 @@
+{
+  "name": "TECFOLIO — PDF編集・手書きノート",
+  "short_name": "TECFOLIO",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#e9ecef",
+  "theme_color": "#ffffff",
+  "icons": [
+    {"src": "icon_192.png", "sizes": "192x192", "type": "image/png"},
+    {"src": "icon.png", "sizes": "512x512", "type": "image/png"}
+  ]
+}

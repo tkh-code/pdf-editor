@@ -1,0 +1,47 @@
+/* 手書きノート（notebook.js）用 */
+#viewer{touch-action:pan-x pan-y;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
+#viewer.nb-fingerdraw .page{touch-action:none}
+#viewer.nb-draw .ann{cursor:crosshair}
+.page>img{-webkit-touch-callout:none}
+.ann .txt[contenteditable=true],#viewer input,#viewer select{-webkit-user-select:text;user-select:text}
+.nb-paper{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.nb-live{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible;z-index:5}
+.nb-ecur{position:absolute;border:1.5px solid #555;border-radius:50%;background:rgba(255,255,255,.45);pointer-events:none;z-index:6;transform:translate(-50%,-50%)}
+.nb-lbox{position:absolute;border:1.5px dashed var(--sel);background:rgba(26,115,232,.05);cursor:move;touch-action:none;pointer-events:none}
+.ann.lsel{filter:drop-shadow(0 0 1.5px rgba(26,115,232,.95))}
+.nb-lmenu{position:absolute;display:flex;gap:4px;align-items:center;background:#fff;border:1px solid var(--line);border-radius:9px;box-shadow:0 2px 10px rgba(0,0,0,.2);padding:4px 6px;z-index:7;white-space:nowrap;touch-action:manipulation}
+.nb-lmenu>button:not(.nb-sw){border:1px solid var(--line);background:#fff;border-radius:6px;padding:5px 10px;cursor:pointer;font:inherit}
+.nb-cnt{color:var(--muted);font-size:11px;margin-left:2px}
+#penBar{position:fixed;left:50%;transform:translateX(-50%);z-index:40;display:none;align-items:center;gap:6px;background:#fff;border:1px solid var(--line);border-radius:14px;box-shadow:0 4px 16px rgba(0,0,0,.18);padding:6px 10px;touch-action:manipulation;max-width:96vw;flex-wrap:wrap;justify-content:center}
+#penBar.show{display:flex}
+.nb-sw{width:26px;height:26px;border-radius:50%;border:2px solid #fff;box-shadow:0 0 0 1px #bbb;cursor:pointer;padding:0;flex:none}
+.nb-sw.sm{width:20px;height:20px}
+.nb-sw.on{box-shadow:0 0 0 2.5px var(--sel)}
+.nb-cc{width:30px;height:28px;border:none;padding:0;background:none;cursor:pointer}
+.nb-wd{width:32px;height:32px;border-radius:8px;border:1px solid transparent;background:none;cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0}
+.nb-wd i{display:block;border-radius:50%}
+.nb-wd.on,.nb-tx.on{background:var(--accent-weak);border-color:var(--accent);color:var(--accent)}
+.nb-tx{border:1px solid var(--line);background:#fff;border-radius:8px;padding:5px 10px;cursor:pointer;font:inherit;white-space:nowrap}
+.nb-sep{width:1px;height:24px;background:var(--line);margin:0 2px}
+.nb-hint{color:var(--muted)}
+#app.compact{grid-template-columns:0 1fr 0}
+#app.compact #side,#app.compact #props{display:none}
+#app.compact #viewer{grid-column:2}
+#bPanels.on{background:#f1f3f5;border-color:var(--line)}
+#nbAddPage{display:flex;gap:8px;justify-content:center;align-items:center;padding:0 0 60px}
+#nbAddPage .tb{border:1px dashed #9aa4ae;background:#fff;padding:10px 22px;font-size:14px}
+#nbAddPage select{padding:6px;border-radius:6px;border:1px solid var(--line)}
+#empty select{pointer-events:auto;padding:5px;border-radius:6px;border:1px solid var(--line)}
+.nb-new{display:flex;gap:8px;align-items:center;margin-top:18px;padding:12px 16px;background:#fff;border:1px solid var(--line);border-radius:10px;color:var(--text)}
+.nb-sheet{position:fixed;inset:0;background:rgba(0,0,0,.3);z-index:120;display:flex;align-items:center;justify-content:center}
+.nb-sheet-in{background:#fff;border-radius:12px;padding:18px 20px;display:flex;flex-direction:column;gap:10px;min-width:300px;box-shadow:0 10px 40px rgba(0,0,0,.3)}
+.nb-sheet-in .tb{justify-content:center;padding:10px;font-size:15px;border-color:var(--line)}
+.nb-fn{color:var(--muted);word-break:break-all}
+#nbRestore{position:fixed;left:50%;top:12px;transform:translateX(-50%);z-index:110;display:flex;gap:8px;align-items:center;background:#fffbe6;border:1px solid #e6c34a;border-radius:10px;padding:8px 12px;box-shadow:0 4px 14px rgba(0,0,0,.15);max-width:96vw;flex-wrap:wrap}
+@media (pointer:coarse){
+  .tb{padding:8px 10px;font-size:14px}
+  #penBar{padding:8px 12px;gap:8px}
+  .nb-sw{width:34px;height:34px}.nb-sw.sm{width:28px;height:28px}
+  .nb-wd{width:40px;height:40px}.nb-tx{padding:8px 12px;font-size:14px}
+  .nb-lmenu>button:not(.nb-sw){padding:8px 12px;font-size:14px}
+}

@@ -437,6 +437,8 @@ def add_native(page, a, derot):
         an = page.add_ink_annot([[tuple(pymupdf.Point(x, y) * derot) for x, y in a["points"]]])
         an.set_colors(stroke=hex2rgb(a.get("color"), (0, 0, 1)))
         an.set_border(width=w)
+        if a.get("opacity") is not None:
+            an.set_opacity(float(a["opacity"]))
     elif t == "highlight":
         r = pymupdf.Rect(a["x"], a["y"], a["x"] + a["w"], a["y"] + a["h"]) * derot
         an = page.add_highlight_annot(r)
@@ -445,6 +447,78 @@ def add_native(page, a, derot):
         return
     an.set_info(title="PDF編集ソフト")
     an.update()
+    if t == "ink" and a.get("pen") and a.get("outline"):
+        ink_pressure_ap(page, an, a, derot)
+
+
+def ink_pressure_ap(page, an, a, derot):
+    """筆圧つきの手書き：インク注釈のまま、見た目（外観）だけ太さの変わる輪郭の塗りに差し替える。"""
+    doc = page.parent
+    try:
+        typ, val = doc.xref_get_key(an.xref, "AP/N")
+        if typ != "xref":
+            return
+        apx = int(val.split()[0])
+        mt = doc.xref_get_key(apx, "Matrix")[1].strip("[] ").split()
+        if mt and [float(v) for v in mt] != [1, 0, 0, 1, 0, 0]:
+            return
+        m = derot * ~page.transformation_matrix
+        pts = [pymupdf.Point(x, y) * m for x, y in a["outline"]]
+        col = hex2rgb(a.get("color"), (0, 0, 1))
+        s = "q %.4f %.4f %.4f rg " % col + " ".join(
+            "%.2f %.2f %s" % (q.x, q.y, "m" if i == 0 else "l") for i, q in enumerate(pts)) + " h f Q"
+        doc.update_stream(apx, s.encode())
+        xs = [q.x for q in pts]
+        ys = [q.y for q in pts]
+        bb = [min(xs) - 1, min(ys) - 1, max(xs) + 1, max(ys) + 1]
+        old = [float(v) for v in doc.xref_get_key(an.xref, "Rect")[1].strip("[] ").split()]
+        rc = [min(bb[0], old[0]), min(bb[1], old[1]), max(bb[2], old[2]), max(bb[3], old[3])]
+        doc.xref_set_key(apx, "BBox", "[%.2f %.2f %.2f %.2f]" % tuple(rc))
+        doc.xref_set_key(an.xref, "Rect", "[%.2f %.2f %.2f %.2f]" % tuple(rc))
+    except Exception:
+        pass
+
+
+MMPT = 72 / 25.4
+
+
+def draw_paper(page, kind):
+    """ノートの紙（方眼・罫線・ドット）。画面側 notebook.js の paperSVG と同じ寸法。"""
+    W, H = page.rect.width, page.rect.height
+    derot = page.derotation_matrix
+    sh = page.new_shape()
+    P = lambda x, y: pymupdf.Point(x, y) * derot
+    if kind == "grid":
+        st = 5 * MMPT
+        x = st
+        while x < W - 0.1:
+            sh.draw_line(P(x, 0), P(x, H))
+            x += st
+        y = st
+        while y < H - 0.1:
+            sh.draw_line(P(0, y), P(W, y))
+            y += st
+        sh.finish(color=hex2rgb("#cdd6e0"), width=0.35)
+    elif kind == "lined":
+        st = 7 * MMPT
+        y = 22 * MMPT
+        while y < H - 12 * MMPT:
+            sh.draw_line(P(0, y), P(W, y))
+            y += st
+        sh.finish(color=hex2rgb("#bcc9d8"), width=0.45)
+    elif kind == "dot":
+        st = 5 * MMPT
+        y = st
+        while y < H - 0.1:
+            x = st
+            while x < W - 0.1:
+                sh.draw_circle(P(x, y), 0.55)
+                x += st
+            y += st
+        sh.finish(color=None, fill=hex2rgb("#a3aebb"))
+    else:
+        return
+    sh.commit(overlay=False)
 
 
 def apply_annotations(page, anns, native=False):
@@ -516,9 +590,16 @@ def apply_annotations(page, anns, native=False):
                     q = pymupdf.Point(a["x2"] - rx * hl, a["y2"] - ry * hl) * derot
                     page.draw_line(p2, q, color=col, width=w)
         elif t == "ink":
+            col = hex2rgb(a.get("color"), (0, 0, 1))
+            op = float(a["opacity"]) if a.get("opacity") is not None else 1
+            if a.get("outline"):
+                pts = [pymupdf.Point(x, y) * derot for x, y in a["outline"]]
+                if len(pts) >= 3:
+                    page.draw_polyline(pts, color=None, fill=col, fill_opacity=op, closePath=True)
+                continue
             pts = [pymupdf.Point(x, y) * derot for x, y in a["points"]]
             if len(pts) >= 2:
-                page.draw_polyline(pts, color=hex2rgb(a.get("color"), (0, 0, 1)),
+                page.draw_polyline(pts, color=col, stroke_opacity=op,
                                    width=float(a.get("width", 2)), closePath=False)
         elif t == "image":
             data = IMAGES.get(a["img"])
@@ -614,11 +695,13 @@ def build_pdf(spec, path=None):
         i = j + 1
     for k, pg in enumerate(pages):
         rot = int(pg.get("rot", 0)) % 360
-        if not rot and not pg.get("annotations"):
+        if not rot and not pg.get("annotations") and not pg.get("paper"):
             continue
         p = out[k]
         if rot and pg["src"] != "blank":
             p.set_rotation((p.rotation + rot) % 360)
+        if pg.get("paper"):
+            draw_paper(p, pg["paper"])
         if pg.get("annotations"):
             apply_annotations(p, pg["annotations"], native)
     for k, pg in enumerate(pages):

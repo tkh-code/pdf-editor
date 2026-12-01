@@ -4,7 +4,10 @@
 <meta charset="utf-8">
 <title>TECFOLIO — PDF編集ソフト</title>
 <link rel="icon" href="favicon.ico?v=c0a2686f"><link rel="apple-touch-icon" href="icon_192.png?v=c0a2686f">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="TECFOLIO"><meta name="apple-mobile-web-app-status-bar-style" content="default"><meta name="theme-color" content="#ffffff">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="stylesheet" href="notebook.css?v=20261201a">
 <style>
 @font-face{font-family:"PE Gothic";src:url(fonts/BIZUDPGothic-Regular.ttf) format("truetype");font-weight:400;font-display:swap}
 @font-face{font-family:"PE Gothic";src:url(fonts/BIZUDPGothic-Bold.ttf) format("truetype");font-weight:700;font-display:swap}
@@ -181,6 +184,10 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
     </div>
     <div class="grp" id="tools">
       <button class="tb on" data-tool="select" title="選択・移動 (V)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m4 3 7 17 2-7 7-2z"/></svg>選択</button>
+      <button class="tb" data-tool="ink" title="ペン (P)：Apple Pencil・ペンは筆圧で太さが変わる。書き終わりで止めると直線"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 20l1-4L16 5l3 3L8 19z"/><path d="m14 7 3 3"/></svg>ペン</button>
+      <button class="tb" data-tool="hlpen" title="蛍光ペン (K)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m9 15 6-6 3 3-6 6H9z"/><path d="M4 21h8" stroke-width="3" stroke-opacity=".5"/></svg>蛍光ペン</button>
+      <button class="tb" data-tool="eraser" title="消しゴム (X)：手書きの線を消す"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m7 21-4-4L14 6l6 6-9 9z"/><path d="M7 21h13M9 11l6 6"/></svg>消しゴム</button>
+      <button class="tb" data-tool="lasso" title="投げ縄 (Q)：囲んで選んで移動・削除・複製・色変更"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="3 2"><ellipse cx="12" cy="10" rx="8" ry="6"/><path d="M8 15c-1 3 1 5 3 5" stroke-dasharray="0"/></svg>投げ縄</button>
       <button class="tb" data-tool="textsel" title="文字を囲んでコピー (C)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7V4h3M17 4h3v3M20 17v3h-3M7 20H4v-3"/><path d="M9 9h6M12 9v7"/></svg>文字コピー</button>
       <button class="tb" data-tool="text" title="文字を追加 (T)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 5h14M12 5v14M9 19h6"/></svg>文字追加</button>
       <button class="tb" data-tool="edittext" title="既存の文字を書き換え (E)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13 7 4 4"/></svg>文字修正</button>
@@ -193,7 +200,6 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
       <button class="tb" data-tool="arrow" title="矢印 (A)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 19 19 5M10 5h9v9"/></svg></button>
       <button class="tb" data-tool="dim" title="距離を測る (M)。縮尺は右の欄で設定"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 17 17 3M3 13v8h8M13 3h8v8"/></svg>距離</button>
       <button class="tb" data-tool="area" title="面積を測る (G)。クリックで頂点、ダブルクリックで確定"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 18 8 5l12 4-4 11z"/></svg>面積</button>
-      <button class="tb" data-tool="ink" title="手書き (P)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 17c3-6 5-9 7-7s-2 6 1 7 5-6 7-8 3 0 3 0"/></svg>手書き</button>
       <button class="tb" data-tool="note" title="付箋 (N)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4h16v11l-5 5H4z"/><path d="M15 20v-5h5"/></svg>付箋</button>
       <button class="tb" id="bSeal" title="日付印（部署・日付・名前の丸印）"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M4.5 9.5h15M4.5 14.5h15"/></svg>日付印</button>
       <button class="tb" id="bImage" title="画像・印鑑画像を配置"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="1"/><circle cx="9" cy="10" r="2"/><path d="m21 17-5-5-9 8"/></svg>画像</button>
@@ -205,6 +211,7 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
       <button class="tb" id="bZoomIn" title="拡大 (Ctrl++)">＋</button>
       <button class="tb" id="bFit" title="幅に合わせる">幅</button>
       <button class="tb" id="bFitPage" title="ページ全体">全体</button>
+      <button class="tb" id="bPanels" title="左右のパネル（ページ一覧・設定）の表示・非表示">パネル</button>
     </div>
   </div>
 
@@ -367,7 +374,7 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
 
 <script>
 'use strict';
-const APP_VER = '20261112b';   // 更新したら変える（古い worker.js が使われないように）
+const APP_VER = '20261201a';   // 更新したら変える（古い worker.js が使われないように）
 // ===== 状態 =====
 const FONTS = {
   'gothic':   {label:'ゴシック',       css:'"PE Gothic"', weight:400, web:true},
@@ -620,7 +627,7 @@ function annBox(a){
 }
 function moveAnn(a, dx, dy){
   if (a.type === 'line' || a.type === 'arrow' || a.type === 'dim'){ a.x1+=dx; a.x2+=dx; a.y1+=dy; a.y2+=dy; }
-  else if (a.type === 'ink' || a.type === 'area'){ a.points = a.points.map(([x,y]) => [x+dx, y+dy]); }
+  else if (a.type === 'ink' || a.type === 'area'){ a.points = a.points.map(([x,y,...r]) => [x+dx, y+dy, ...r]); }
   else { a.x += dx; a.y += dy; }
 }
 function arrowHead(a){
@@ -633,7 +640,7 @@ function renderLayer(p, el){
   const layer = el.querySelector('.layer'); layer.innerHTML = '';
   const z = S.zoom;
   // 白塗り・マーカーは下、その他は上
-  const order = a => ((a.type === 'whiteout' || a.type === 'redact') ? 0 : a.type === 'highlight' ? 1 : 2);
+  const order = a => ((a.type === 'whiteout' || a.type === 'redact') ? 0 : (a.type === 'highlight' || a.hl) ? 1 : 2);
   const list = [...p.anns].sort((a,b) => order(a) - order(b));
   // 文字修正の元文字を隠すマスク
   for (const a of p.anns) if (a.type === 'edittext'){
@@ -679,7 +686,7 @@ function renderLayer(p, el){
       case 'image': { const im = new Image(); im.src = imageURLs[a.img] || ''; d.appendChild(im); break; }
       case 'line': case 'arrow': case 'ink': {
         let inner;
-        if (a.type === 'ink') inner = `<polyline points="${a.points.map(q=>q.join(',')).join(' ')}" fill="none" stroke="${a.color}" stroke-width="${a.width}" stroke-linecap="round" stroke-linejoin="round"/>`;
+        if (a.type === 'ink') inner = inkSVG(a);
         else {
           inner = `<line x1="${a.x1}" y1="${a.y1}" x2="${a.x2}" y2="${a.y2}" stroke="${a.color}" stroke-width="${a.width}" stroke-linecap="round"/>`;
           if (a.type === 'arrow') inner += arrowHead(a).map(([x,y]) => `<line x1="${a.x2}" y1="${a.y2}" x2="${x}" y2="${y}" stroke="${a.color}" stroke-width="${a.width}" stroke-linecap="round"/>`).join('');
@@ -1163,7 +1170,7 @@ function renderProps(){
   if (S.sel){ p = pageById(S.sel.pid); a = p?.anns.find(x => x.id === S.sel.aid); if (!a) S.sel = null; }
   const target = a || S.styles[S.tool] || null;
   const kind = a ? a.type : S.tool;
-  const names = {select:'選択',text:'文字',edittext:'文字修正',whiteout:'白塗り',highlight:'マーカー',rect:'四角',ellipse:'楕円',line:'線',arrow:'矢印',ink:'手書き',image:'画像',stamp:'スタンプ',redact:'墨消し',note:'付箋',dateseal:'日付印',textsel:'文字コピー',dim:'距離',area:'面積'};
+  const names = {select:'選択',text:'文字',edittext:'文字修正',whiteout:'白塗り',highlight:'マーカー',rect:'四角',ellipse:'楕円',line:'線',arrow:'矢印',ink:'ペン',hlpen:'蛍光ペン',eraser:'消しゴム',lasso:'投げ縄',image:'画像',stamp:'スタンプ',redact:'墨消し',note:'付箋',dateseal:'日付印',textsel:'文字コピー',dim:'距離',area:'面積'};
   let h = `<h3>${a ? '選択中：' + names[kind] : 'ツール：' + names[kind]}</h3>`;
   const fields = [];
   if (target){
@@ -1371,7 +1378,7 @@ function rotatePages(delta){
     const fr = (x0,y0,x1,y1) => { const [a,b] = f([x0,y0]), [c,d] = f([x1,y1]); return [Math.min(a,c), Math.min(b,d), Math.max(a,c), Math.max(b,d)]; };
     for (const a of p.anns){
       if (a.type === 'line' || a.type === 'arrow' || a.type === 'dim'){ [a.x1,a.y1] = f([a.x1,a.y1]); [a.x2,a.y2] = f([a.x2,a.y2]); }
-      else if (a.type === 'ink' || a.type === 'area') a.points = a.points.map(f);
+      else if (a.type === 'ink' || a.type === 'area') a.points = a.points.map(q => [...f(q), ...q.slice(2)]);
       else if (a.type === 'text' || a.type === 'edittext'){
         [a.x, a.y] = f([a.x, a.y]); if (delta > 0) a.x -= measureText(a.text, a.font, a.size).h;
         if (a.ox0 != null) [a.ox0,a.oy0,a.ox1,a.oy1] = fr(a.ox0,a.oy0,a.ox1,a.oy1);
@@ -1673,7 +1680,7 @@ addEventListener('keydown', e => {
   }
   if (k === 'escape'){ if (S.sel){ const p = pageById(S.sel.pid); S.sel = null; p && renderLayer(p); renderProps(); } else setTool('select'); return; }
   if (c || e.altKey) return;
-  const map = {v:'select', t:'text', e:'edittext', w:'whiteout', h:'highlight', r:'rect', o:'ellipse', l:'line', a:'arrow', p:'ink', b:'redact', n:'note', c:'textsel', m:'dim', g:'area'};
+  const map = {k:'hlpen', x:'eraser', q:'lasso', v:'select', t:'text', e:'edittext', w:'whiteout', h:'highlight', r:'rect', o:'ellipse', l:'line', a:'arrow', p:'ink', b:'redact', n:'note', c:'textsel', m:'dim', g:'area'};
   if (map[k]) setTool(map[k]);
 });
 $('#bUndo').onclick = undo; $('#bRedo').onclick = redo;
@@ -2173,5 +2180,6 @@ setTool('select'); updateButtons();
 $('#stMsg').textContent = 'PDFエンジンを準備中…（初回は10秒ほどかかります）';
 fontReady('gothic');
 </script>
+<script src="notebook.js?v=20261201a"></script>
 </body>
 </html>
