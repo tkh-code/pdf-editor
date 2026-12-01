@@ -1,0 +1,459 @@
+// ===== つなぐ（PC と iPad のリアルタイム同期）=====
+// 端末どうしを WebRTC で直接つなぎ、PDF と書き込みをやりとりする（PeerJS。外部サーバーは接続の仲介だけ）。
+// ・片方で「コードを出す」→ もう片方でコードを入れる（または QR を読む）とつながる
+// ・つないだとき、コードを出した側（ホスト）の内容を相手に送る。ホストが空なら相手の内容を受け取る
+// ・以後の変更はページ・注釈ごとの差分で送りあう。書いている途中の線も相手に表示する
+// ・ファイル本体（PDF・画像）は一度だけ送る。元に戻すは自分の操作だけを戻す
+(() => {
+'use strict';
+const X = window.NBX;
+if (!X) return;
+const PEERJS = 'https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js';
+const QRJS = 'https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js';
+const PREFIX = 'inklink-v1-';
+const CHUNK = 64 * 1024;
+const IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const rnd = (n, abc = 'abcdefghijkmnpqrstuvwxyz23456789') => { const a = crypto.getRandomValues(new Uint8Array(n)); return [...a].map(v => abc[v % abc.length]).join(''); };
+const ss = (k, v) => { try { if (v === undefined) return sessionStorage.getItem('inklink.' + k); v === null ? sessionStorage.removeItem('inklink.' + k) : sessionStorage.setItem('inklink.' + k, v); } catch(e){} };
+const devId = (() => { try { let d = localStorage.getItem('inklink.dev'); if (!d){ d = rnd(10); localStorage.setItem('inklink.dev', d); } return d; } catch(e){ return rnd(10); } })();
+const devName = IOS ? 'iPad' : (/Android/.test(navigator.userAgent) ? 'タブレット' : 'PC');
+
+const SY = {
+  role: null, code: '', token: '', peer: null, conns: [], want: false, retryT: 0,
+  base: null, seq: 0, log: [], q: Promise.resolve(), tmr: 0, docId: null,
+  srcByWire: new Map(), imgWire: new Map(), imgLocal: new Map(), recv: new Map(),
+  allowed: new Set(), pendingRender: false, warned: false,
+};
+window.SYNC = SY;
+
+const loadScript = (src, test) => test() ? Promise.resolve() : new Promise((res, rej) => {
+  const s = document.createElement('script'); s.src = src; s.onload = () => res(); s.onerror = () => rej(new Error('読み込めません: ' + src)); document.head.appendChild(s);
+});
+const live = () => SY.conns.filter(c => c.ok && c.up);
+
+// ===== 状態の差分 =====
+const metaOf = p => { const m = {}; for (const k in p) if (k !== 'anns') m[k] = p[k]; return m; };
+// 現在の状態と基準（前回送った／受け取った状態）を比べて差分を作る。同時に新しい基準も作る
+function computeDiff(base){
+  const d = {}; let any = false;
+  const nb = {order: S.pages.map(p => p.id), pages: new Map(), marks: JSON.stringify(S.marks || []), fileName: S.fileName};
+  if (!base || nb.order.join(',') !== base.order.join(',')){ d.order = nb.order; any = true; }
+  for (const p of S.pages){
+    const b = base && base.pages.get(p.id);
+    const meta = metaOf(p), ms = JSON.stringify(meta);
+    const e = {meta: ms, anns: new Map(), aorder: ''};
+    if (!b || b.meta !== ms){ (d.pages || (d.pages = {}))[p.id] = meta; any = true; }
+    let set = null, del = null;
+    const ids = [];
+    for (const a of p.anns){
+      if (!a.id) a.id = nid();
+      if (e.anns.has(a.id)) a.id = nid();   // 複製で id が重なったとき
+      const s = JSON.stringify(a); e.anns.set(a.id, s); ids.push(a.id);
+      if (!b || b.anns.get(a.id) !== s){ (set || (set = {}))[a.id] = a; }
+    }
+    if (b) for (const id of b.anns.keys()) if (!e.anns.has(id)) (del || (del = [])).push(id);
+    e.aorder = ids.join(',');
+    const ord = (!b || b.aorder !== e.aorder) && ids.length > 1 ? ids : null;
+    if (set || del || ord){ (d.anns || (d.anns = {}))[p.id] = {set: set || undefined, del: del || undefined, order: ord || undefined}; any = true; }
+    nb.pages.set(p.id, e);
+  }
+  if (base) for (const id of base.pages.keys()) if (!nb.pages.has(id)){ (d.pages || (d.pages = {}))[id] = null; any = true; }
+  if (!base || base.marks !== nb.marks){ d.marks = S.marks || []; any = true; }
+  if (!base || base.fileName !== nb.fileName){ d.fileName = S.fileName; any = true; }
+  return {d: any ? d : null, nb};
+}
+// 差分を状態（S、または元に戻す用の写し）に当てる。ページ・注釈は id で上書き・削除するので、何度当てても同じ結果になる
+function applyDiff(st, d){
+  if (d.pages) for (const id in d.pages){
+    const m = d.pages[id], i = st.pages.findIndex(p => p.id === id);
+    if (m === null){ if (i >= 0) st.pages.splice(i, 1); continue; }
+    if (i >= 0){ const anns = st.pages[i].anns; st.pages[i] = {...m, anns}; }
+    else st.pages.push({...m, anns: []});
+  }
+  if (d.anns) for (const pid in d.anns){
+    const p = st.pages.find(q => q.id === pid); if (!p) continue;
+    const o = d.anns[pid];
+    if (o.del){ const del = new Set(o.del); p.anns = p.anns.filter(a => !del.has(a.id)); }
+    if (o.set) for (const id in o.set){
+      const a = JSON.parse(JSON.stringify(o.set[id])), i = p.anns.findIndex(q => q.id === id);
+      if (i >= 0) p.anns[i] = a; else p.anns.push(a);
+    }
+    if (o.order){ const pos = new Map(o.order.map((id, i) => [id, i])); p.anns.sort((a, b) => (pos.has(a.id) ? pos.get(a.id) : 1e9) - (pos.has(b.id) ? pos.get(b.id) : 1e9)); }
+  }
+  if (d.order){
+    const pos = new Map(d.order.map((id, i) => [id, i]));
+    st.pages.sort((a, b) => (pos.has(a.id) ? pos.get(a.id) : 1e9) - (pos.has(b.id) ? pos.get(b.id) : 1e9));
+  }
+  if (d.marks) st.marks = JSON.parse(JSON.stringify(d.marks));
+}
+
+// ===== 端末ごとに違う番号（ファイル・画像）の付け替え =====
+function wireSrc(src){
+  if (src === 'blank') return 'blank';
+  const f = X.AS.files.get(src);
+  if (!f){ if (!SY.warned){ SY.warned = true; toast('一部のページは相手に送れません（開き直すと送れます）', 4000); } return 'blank'; }
+  const w = f.key + '|' + (f.k || 0); SY.srcByWire.set(w, src); return w;
+}
+function wireImg(id){
+  if (SY.imgWire.has(id)) return SY.imgWire.get(id);
+  const w = 'I' + devId + '_' + id; SY.imgWire.set(id, w); SY.imgLocal.set(w, id); return w;
+}
+const mapAnn = (a, f) => (a && a.type === 'image' && a.img != null) ? {...a, img: f(a.img)} : a;
+function toWire(d){
+  const o = {...d};
+  if (d.pages){ o.pages = {}; for (const id in d.pages){ const m = d.pages[id]; o.pages[id] = m && {...m, src: wireSrc(m.src)}; } }
+  if (d.anns){ o.anns = {}; for (const pid in d.anns){ const e = d.anns[pid]; o.anns[pid] = {...e}; if (e.set){ o.anns[pid].set = {}; for (const id in e.set) o.anns[pid].set[id] = mapAnn(e.set[id], wireImg); } } }
+  return o;
+}
+function fromWire(d){
+  const o = {...d};
+  if (d.pages){ o.pages = {}; for (const id in d.pages){ const m = d.pages[id]; o.pages[id] = m && {...m, src: m.src === 'blank' ? 'blank' : (SY.srcByWire.get(m.src) || 'blank')}; } }
+  if (d.anns){ o.anns = {}; for (const pid in d.anns){ const e = d.anns[pid]; o.anns[pid] = {...e}; if (e.set){ o.anns[pid].set = {}; for (const id in e.set) o.anns[pid].set[id] = mapAnn(e.set[id], w => SY.imgLocal.has(w) ? SY.imgLocal.get(w) : w); } } }
+  return o;
+}
+// 差分が参照するファイル・画像で、相手にまだ送っていないものを先に送る
+async function sendAssets(c, d){
+  const srcs = new Set(), imgs = new Set();
+  if (d.pages) for (const id in d.pages){ const m = d.pages[id]; if (m && m.src !== 'blank') srcs.add(m.src); }
+  if (d.anns) for (const pid in d.anns){ const s = d.anns[pid].set; if (s) for (const id in s){ const a = s[id]; if (a.type === 'image' && a.img != null) imgs.add(a.img); } }
+  for (const src of srcs){
+    const f = X.AS.files.get(src); if (!f || c.sent.has(f.key)) continue;
+    c.sent.add(f.key);
+    const buf = await f.blob.arrayBuffer(), n = Math.max(1, Math.ceil(buf.byteLength / CHUNK));
+    c.send({t: 'file', key: f.key, name: f.name, n, size: buf.byteLength});
+    for (let i = 0; i < n; i++) c.send({t: 'chunk', key: f.key, i, d: buf.slice(i * CHUNK, (i + 1) * CHUNK)});
+  }
+  for (const id of imgs){
+    const w = wireImg(id), blob = X.AS.images.get(id); if (!blob || c.sent.has(w)) continue;
+    c.sent.add(w);
+    c.send({t: 'img', w, type: blob.type || '', d: await blob.arrayBuffer()});
+  }
+}
+async function sendDiff(c, d){ await sendAssets(c, d); c.send({t: 'diff', d: toWire(d)}); }
+
+// ===== 送る =====
+function schedule(){ if (SY.tmr || !live().length) return; SY.tmr = setTimeout(() => { SY.tmr = 0; flush(); }, 60); }
+function flush(){
+  const cs = live(); if (!cs.length || !SY.base) return;
+  const {d, nb} = computeDiff(SY.base); if (!d) return;
+  SY.base = nb;
+  for (const c of cs) SY.q = SY.q.then(() => sendDiff(c, d)).catch(err => console.warn(err));
+}
+function fullOf(){ return {order: S.pages.map(p => p.id), pages: Object.fromEntries(S.pages.map(p => [p.id, metaOf(p)])), anns: Object.fromEntries(S.pages.map(p => [p.id, {set: Object.fromEntries(p.anns.map(a => [a.id || (a.id = nid()), a])), order: p.anns.map(a => a.id)}])), marks: S.marks || [], fileName: S.fileName}; }
+async function sendFull(c){
+  flush();
+  if (!SY.docId) SY.docId = rnd(12);
+  const d = fullOf();
+  await sendAssets(c, d);
+  c.send({t: 'full', docId: SY.docId, d: toWire(d)});
+  SY.base = computeDiff(null).nb;
+}
+
+// ===== 受け取る =====
+const structural = d => !!(d.order || d.pages || d.marks);
+function rerender(d){
+  if (window.NBX.NB.stroke && structural(d)){ SY.pendingRender = true; return; }   // 書いている途中はページを作り直さない
+  if (structural(d) || SY.pendingRender){ SY.pendingRender = false; renderAll(); return; }
+  for (const pid in (d.anns || {})){ const p = pageById(pid); if (p){ clearRemoteLive(pid); renderLayer(p); renderThumbBadge(p); } }
+  renderProps(); updateButtons();
+}
+function fixSelection(){
+  if (S.sel){ const p = pageById(S.sel.pid); if (!p || !p.anns.some(a => a.id === S.sel.aid)) S.sel = null; }
+  S.selPages = new Set([...S.selPages].filter(id => pageById(id)));
+  if (S.cur && !pageById(S.cur)) S.cur = S.pages[0]?.id || null;
+}
+function applyRemote(d, from){
+  flush();   // 自分の未送信の変更を先に送る
+  applyDiff(S, d);
+  if (d.fileName != null) S.fileName = d.fileName;
+  SY.log.push({seq: ++SY.seq, d}); if (SY.log.length > 4000) SY.log.splice(0, 1000);
+  fixSelection();
+  S.dirty = true;
+  SY.base = computeDiff(null).nb;
+  rerender(d);
+  for (const c of live()) if (c !== from) SY.q = SY.q.then(() => sendDiff(c, d)).catch(err => console.warn(err));   // ホストは他の端末へ中継
+}
+function applyFull(m){
+  const d = fromWire(m.d);
+  const old = new Set(S.pages.map(p => p.src)); old.delete('blank');
+  const keep = new Set(Object.values(d.pages).map(p => p.src));
+  old.forEach(src => { if (!keep.has(src)){ X.AS.files.delete(src); call('close', {src}).catch(() => {}); } });
+  const empty = !S.pages.length;
+  S.pages = []; S.marks = [];
+  applyDiff(S, d);
+  S.fileName = d.fileName || '共有.pdf';
+  S.undo = []; S.redo = []; S.sel = null; S.selPages = new Set(); S.handle = null; S.dirty = true;
+  S.cur = S.pages[0]?.id || null;
+  SY.docId = m.docId; SY.log = [];
+  SY.base = computeDiff(null).nb;
+  if (empty && S.pages.length) fitWidth(false);
+  renderAll();
+}
+async function onData(m, c){
+  if (!m || typeof m !== 'object') return;
+  if (!c.ok && m.t !== 'hello' && m.t !== 'welcome' && m.t !== 'deny') return;
+  switch (m.t){
+    case 'hello': return onHello(m, c);
+    case 'welcome':
+      c.ok = true; c.who = m.name; SY.status = ''; ui();
+      if (m.wantPending){ flush(); SY.q = SY.q.then(() => c.send({t: 'pdone'})); }   // つなぎ直し：切れている間の変更を先に送る
+      return;
+    case 'pdone': return startDoc(c);
+    case 'deny': toast('相手が接続を許可しませんでした', 4000); stop(); return;
+    case 'need': return sendFull(c);
+    case 'full': applyFull(m); toast(`${c.who || '相手'}の内容を受け取りました`); ui(); return;
+    case 'diff': return applyRemote(fromWire(m.d), c);
+    case 'file': SY.recv.set(m.key, {name: m.name, n: m.n, size: m.size, parts: [], got: 0}); progress(m.key); return;
+    case 'chunk': {
+      const r = SY.recv.get(m.key); if (!r) return;
+      r.parts[m.i] = m.d; r.got++; progress(m.key);
+      if (r.got < r.n) return;
+      SY.recv.delete(m.key);
+      const file = new File(r.parts, r.name);
+      const s = await X._call('open', {file, name: r.name});
+      const srcs = [...new Set((s.pages || []).map(pg => pg.src))];
+      srcs.forEach((src, k) => { SY.srcByWire.set(m.key + '|' + k, src); X.AS.files.set(src, {key: m.key, k, name: r.name, blob: file}); });
+      progress(null);
+      return;
+    }
+    case 'img': {
+      const blob = new Blob([m.d], {type: m.type || ''});
+      const info = await X._call('image', {data: new Uint8Array(m.d)});
+      imageURLs[info.id] = URL.createObjectURL(blob); X.AS.images.set(info.id, blob);
+      SY.imgLocal.set(m.w, info.id); SY.imgWire.set(info.id, m.w);
+      return;
+    }
+    case 'live': return showRemoteLive(c, m);
+  }
+}
+function startDoc(c){ if (S.pages.length || !c.hasDoc) return sendFull(c); c.send({t: 'need'}); }
+function onHello(m, c){
+  if (SY.role !== 'host') return;
+  const ok = m.token === SY.token || SY.allowed.has(m.dev);
+  const accept = () => {
+    SY.allowed.add(m.dev); c.ok = true; c.who = m.name; c.hasDoc = m.hasDoc;
+    const wantPending = !!(m.pending && m.docId && m.docId === SY.docId);
+    c.send({t: 'welcome', name: devName, wantPending});
+    if (!wantPending) startDoc(c);
+    toast(`${c.who}とつながりました`); ui();
+  };
+  if (ok) return accept();
+  askAllow(m.name, yes => { if (yes) accept(); else { c.send({t: 'deny'}); setTimeout(() => c.close(), 300); } });
+}
+
+// ===== 書いている途中の線 =====
+const SVGNS = 'http://www.w3.org/2000/svg';
+let liveLast = 0, liveT = 0, livePend = null;
+X.onLive = (pid, a) => {
+  if (!live().length) return;
+  livePend = {pid, a: a && {color: a.color, width: a.width, pen: a.pen, hl: a.hl, opacity: a.opacity, v: 2, type: 'ink', points: a.points}};
+  const now = performance.now();
+  const go = () => { liveT = 0; liveLast = performance.now(); const m = {t: 'live', ...livePend}; for (const c of live()) c.send(m); };
+  if (!a){ clearTimeout(liveT); go(); return; }
+  if (now - liveLast > 50) go(); else if (!liveT) liveT = setTimeout(go, 50);
+};
+const remoteLive = new Map();   // pid → {el, t}
+function clearRemoteLive(pid){ const r = remoteLive.get(pid); if (r){ clearTimeout(r.t); r.el.remove(); remoteLive.delete(pid); } }
+function showRemoteLive(c, m){
+  const p = pageById(m.pid), pel = p && pageEl(p.id); if (!pel) return;
+  let r = remoteLive.get(m.pid);
+  if (!m.a){ if (r){ clearTimeout(r.t); r.t = setTimeout(() => clearRemoteLive(m.pid), 1200); } return; }
+  if (!r || !r.el.isConnected){
+    const [W, H] = vis(p), sv = document.createElementNS(SVGNS, 'svg');
+    sv.setAttribute('class', 'nb-live sy-rlive'); sv.setAttribute('viewBox', `0 0 ${W} ${H}`); sv.setAttribute('preserveAspectRatio', 'none');
+    sv.appendChild(document.createElementNS(SVGNS, 'path')); pel.appendChild(sv);
+    r = {el: sv, t: 0}; remoteLive.set(m.pid, r);
+  }
+  clearTimeout(r.t); r.t = setTimeout(() => clearRemoteLive(m.pid), 5000);
+  const path = r.el.firstChild;
+  path.setAttribute('fill', m.a.color); if (m.a.hl) path.setAttribute('fill-opacity', m.a.opacity || 0.4); else path.removeAttribute('fill-opacity');
+  path.setAttribute('d', X.polyD(X.inkOutline(m.a)));
+}
+
+// ===== 元に戻す：自分の操作だけを戻す（相手の変更は写しにも当てる） =====
+window.snapshot = () => JSON.stringify({pages: S.pages, marks: S.marks, rseq: SY.seq});
+const _restore = window.restore;
+window.restore = json => {
+  const o = JSON.parse(json), from = o.rseq || 0;
+  if (SY.log.length && SY.log[SY.log.length - 1].seq > from){ for (const e of SY.log) if (e.seq > from) applyDiff(o, e.d); json = JSON.stringify(o); }
+  _restore(json);
+};
+
+// 変更を見張る（描き直しのたびに差分を確認）
+for (const fn of ['renderLayer', 'renderAll', 'updateButtons']){
+  const orig = window[fn];
+  window[fn] = function(){ const r = orig.apply(this, arguments); schedule(); return r; };
+}
+setInterval(flush, 1500);
+
+// ===== 接続 =====
+const peerOpts = {debug: 1};
+function conn(c){
+  c.sent = new Set(); c.ok = false; c.up = false;
+  c.on('open', () => {
+    c.up = true; SY.conns.push(c); ui();
+    if (SY.role === 'guest') c.send({t: 'hello', dev: devId, name: devName, token: SY.token, docId: SY.docId, hasDoc: S.pages.length > 0, pending: !!(SY.docId && SY.base && computeDiff(SY.base).d)});
+  });
+  c.on('data', m => { SY.q = SY.q.then(() => onData(m, c)).catch(err => { console.warn(err); toast('受け取りでエラー: ' + err.message, 4000); }); });
+  const gone = () => {
+    if (!c.up && !SY.conns.includes(c)) return;
+    c.up = false; SY.conns = SY.conns.filter(x => x !== c);
+    if (c.ok) toast(`${c.who || '相手'}との接続が切れました`);
+    ui();
+    if (SY.role === 'guest' && SY.want) retry();
+  };
+  c.on('close', gone); c.on('error', gone);
+}
+async function newPeer(id){
+  await loadScript(PEERJS, () => window.Peer);
+  return new Promise((res, rej) => {
+    const p = id ? new Peer(id, peerOpts) : new Peer(peerOpts);
+    let done = false;
+    p.on('open', () => { done = true; res(p); });
+    p.on('error', e => { if (!done){ done = true; rej(e); } else onPeerError(e); });
+    p.on('disconnected', () => { if (SY.want && !p.destroyed) setTimeout(() => { try { p.reconnect(); } catch(e){} }, 1500); });
+  });
+}
+function onPeerError(e){
+  console.warn('peer', e.type, e);
+  if (SY.role === 'guest' && e.type === 'peer-unavailable'){ SY.status = '相手が見つかりません。コードを確かめてください（再試行中）'; ui(); retry(); }
+}
+async function host(){
+  stop(true);
+  SY.role = 'host'; SY.want = true; SY.status = '準備中…'; ui();
+  for (let tries = 0; tries < 5; tries++){
+    const code = (tries === 0 && ss('host')) || String(100000 + (crypto.getRandomValues(new Uint32Array(1))[0] % 900000));
+    try {
+      SY.peer = await newPeer(PREFIX + code);
+      SY.code = code; SY.token = ss('token') || rnd(10); ss('host', code); ss('token', SY.token); SY.status = '';
+      SY.peer.on('connection', c => { if (SY.role === 'host') conn(c); });
+      ui(); return;
+    } catch(e){
+      if (e.type !== 'unavailable-id'){ SY.status = '接続サーバーにつながりません（ネット接続を確認してください）'; SY.role = null; SY.want = false; ui(); return; }
+      ss('host', null);
+    }
+  }
+}
+async function join(code, token){
+  code = String(code || '').replace(/\D/g, '');
+  if (code.length !== 6){ toast('6 桁のコードを入れてください'); return; }
+  if (SY.role !== 'guest' || SY.code !== code) stop(true);
+  SY.role = 'guest'; SY.want = true; SY.code = code; SY.token = token || ''; ss('join', code); ss('jtoken', SY.token);
+  SY.status = 'つないでいます…'; ui();
+  try {
+    if (!SY.peer || SY.peer.destroyed) SY.peer = await newPeer();
+    if (SY.peer.disconnected) SY.peer.reconnect();
+    conn(SY.peer.connect(PREFIX + code, {reliable: true, serialization: 'binary'}));
+  } catch(e){ console.warn('join', e); SY.status = '接続サーバーにつながりません（再試行中）' + (e && e.type ? '：' + e.type : ''); ui(); retry(); }
+}
+function retry(){
+  clearTimeout(SY.retryT);
+  SY.retryT = setTimeout(() => { if (SY.want && SY.role === 'guest' && !live().length && document.visibilityState === 'visible') join(SY.code, SY.token); }, 3000);
+}
+function stop(quiet){
+  SY.want = false; clearTimeout(SY.retryT);
+  SY.conns.forEach(c => { try { c.close(); } catch(e){} }); SY.conns = [];
+  try { SY.peer && SY.peer.destroy(); } catch(e){}
+  SY.peer = null; SY.role = null; SY.code = ''; SY.status = '';
+  if (!quiet){ ss('host', null); ss('join', null); ss('token', null); ss('jtoken', null); }
+  ui();
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible' || !SY.want) return;
+  if (SY.peer && SY.peer.disconnected && !SY.peer.destroyed){ try { SY.peer.reconnect(); } catch(e){} }
+  if (SY.role === 'guest' && !live().length) join(SY.code, SY.token);
+});
+
+// ===== 画面 =====
+const btn = $('#bSync');
+const pop = document.createElement('div'); pop.id = 'syncPop'; document.body.appendChild(pop);
+let popOpen = false;
+function joinURL(){ return location.origin + location.pathname + `?join=${SY.code}&t=${SY.token}`; }
+async function qrSVG(text){
+  try { await loadScript(QRJS, () => window.qrcode); } catch(e){ return ''; }
+  const q = qrcode(0, 'M'); q.addData(text); q.make();
+  return q.createSvgTag({cellSize: 4, margin: 2, scalable: true});
+}
+function ui(){
+  const n = live().length, on = n > 0;
+  btn.classList.toggle('sy-on', on); btn.classList.toggle('sy-wait', !!SY.role && !on);
+  const lbl = btn.querySelector('.lbl');
+  if (lbl) lbl.textContent = on ? (live()[0].who || '接続中') : SY.role === 'host' ? 'コード ' + SY.code : SY.role === 'guest' ? '接続中…' : 'つなぐ';
+  btn.title = on ? `${live().map(c => c.who).join('・')}とつながっています` : 'PC と iPad をつないで同時に編集する';
+  if (popOpen) renderPop();
+}
+async function renderPop(){
+  const n = live().length;
+  let h = `<div class="sy-head"><b>つなぐ</b><button class="sy-x" data-x title="閉じる">×</button></div>`;
+  if (n){
+    h += `<div class="sy-state on"><i></i>${live().map(c => esc(c.who || '相手')).join('・')}とつながっています</div>
+      <p class="sy-note">どちらの書き込みもすぐ相手に反映されます。保存はどちらの端末からでもできます。</p>`;
+    if (SY.role === 'host') h += `<div class="sy-code sm">コード <b>${SY.code}</b></div>`;
+    h += `<div class="sy-btns"><button class="tb" data-stop>切断する</button></div>`;
+  } else if (SY.role === 'host'){
+    h += `<p class="sy-note">もう一方の端末（iPad など）で INKLINK を開き、「つなぐ」でこのコードを入れてください。カメラで QR を読んでも開けます。</p>
+      <div class="sy-code">${SY.code ? SY.code.replace(/(\d{3})(\d{3})/, '$1 $2') : '……'}</div>
+      <div class="sy-qr" id="syQR"></div>
+      <div class="sy-state wait"><i></i>${esc(SY.status || '相手を待っています')}</div>
+      <div class="sy-btns"><button class="tb" data-stop>やめる</button></div>`;
+  } else if (SY.role === 'guest'){
+    h += `<div class="sy-state wait"><i></i>${esc(SY.status || 'つないでいます…')}</div>
+      <div class="sy-btns"><button class="tb" data-stop>やめる</button></div>`;
+  } else {
+    h += `<p class="sy-note">PC で開いた PDF に iPad で書き込み、書いた線を PC にすぐ表示できます。端末どうしを直接つなぐので、PDF は外部のサーバーに保存されません。</p>
+      <div class="sy-card"><div class="sy-t">この端末の内容を共有する</div><div class="sy-d">コードと QR を表示します。</div><button class="tb primary" data-host>コードを表示</button></div>
+      <div class="sy-card"><div class="sy-t">コードを入れてつなぐ</div><div class="sy-d">相手の画面に出ている 6 桁の数字。${S.pages.length ? 'いま開いている内容は相手の内容に置き換わります。' : ''}</div>
+        <div class="sy-row"><input id="syCode" inputmode="numeric" maxlength="7" placeholder="123 456" autocomplete="off"><button class="tb primary" data-join>つなぐ</button></div></div>`;
+    if (SY.status) h += `<div class="sy-state err">${esc(SY.status)}</div>`;
+  }
+  pop.innerHTML = h;
+  if (SY.role === 'host' && !n && SY.code){ const svg = await qrSVG(joinURL()); const el = pop.querySelector('#syQR'); if (el) el.innerHTML = svg; }
+}
+function openPop(){
+  popOpen = true; pop.classList.add('show');
+  const r = btn.getBoundingClientRect();
+  pop.style.top = (r.bottom + 8) + 'px';
+  pop.style.left = Math.max(8, Math.min(innerWidth - 348, r.right - 340)) + 'px';
+  renderPop().then(() => pop.querySelector('#syCode')?.focus());
+}
+function closePop(){ popOpen = false; pop.classList.remove('show'); }
+btn.onclick = e => { e.stopPropagation(); popOpen ? closePop() : openPop(); };
+pop.addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if ('x' in b.dataset) closePop();
+  else if ('host' in b.dataset) host();
+  else if ('join' in b.dataset) join(pop.querySelector('#syCode').value);
+  else if ('stop' in b.dataset){ stop(); toast('接続をやめました'); }
+});
+pop.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'syCode') join(e.target.value); e.stopPropagation(); });
+addEventListener('pointerdown', e => { if (popOpen && !e.target.closest('#syncPop,#bSync,.sy-ask')) closePop(); });
+
+function askAllow(name, cb){
+  const d = document.createElement('div'); d.className = 'sy-ask';
+  d.innerHTML = `<span><b>${esc(name)}</b> がつなごうとしています</span><button class="tb primary" data-y>許可</button><button class="tb" data-n>拒否</button>`;
+  document.body.appendChild(d);
+  d.querySelector('[data-y]').onclick = () => { d.remove(); cb(true); };
+  d.querySelector('[data-n]').onclick = () => { d.remove(); cb(false); };
+}
+let progT = 0;
+function progress(key){
+  let el = $('#syProg');
+  if (!key){ el && el.remove(); return; }
+  const r = SY.recv.get(key); if (!r) return;
+  if (!el){ el = document.createElement('div'); el.id = 'syProg'; document.body.appendChild(el); }
+  const now = performance.now(); if (now - progT < 100 && r.got < r.n) return; progT = now;
+  el.innerHTML = `<span>「${esc(r.name)}」を受け取り中</span><div class="bar"><i style="width:${Math.round(r.got / r.n * 100)}%"></i></div>`;
+}
+
+// 起動時：URL の ?join= または、再読み込み前の接続を続ける
+(() => {
+  const q = new URLSearchParams(location.search);
+  if (q.get('join')){
+    ss('join', q.get('join')); ss('jtoken', q.get('t') || '');
+    history.replaceState(null, '', location.pathname);
+  }
+  if (ss('join')) setTimeout(() => join(ss('join'), ss('jtoken') || ''), 300);
+  else if (ss('host')) setTimeout(host, 300);
+  ui();
+})();
+})();

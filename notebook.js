@@ -231,7 +231,7 @@ function startStroke(e, pel, p, tool){
   // 書き終わりでペンを止めると直線になる（Shift でも直線）
   let straight = null, holdT = 0, armAt = null, raf = 0;
   const shape = () => straight ? {...a, points:[a.points[0], straight]} : a;
-  const draw = () => { raf = 0; path.setAttribute('d', polyD(inkOutline(shape()))); };
+  const draw = () => { raf = 0; const sh = shape(); path.setAttribute('d', polyD(inkOutline(sh))); window.NBX?.onLive?.(p.id, sh); };
   const arm = (x, y) => {
     armAt = [x, y]; clearTimeout(holdT);
     holdT = setTimeout(() => {
@@ -260,6 +260,7 @@ function startStroke(e, pel, p, tool){
   const finish = cancel => {
     removeEventListener('pointermove', mv); removeEventListener('pointerup', up); removeEventListener('pointercancel', cc);
     clearTimeout(holdT); cancelAnimationFrame(raf); sv.remove(); NB.penActive = false; NB.stroke = null;
+    window.NBX?.onLive?.(p.id, null);
     if (cancel || !a.points.length) return;
     if (straight) a.points = [a.points[0], straight];
     if (a.points.length === 1){ const q = a.points[0]; a.points.push([q[0] + 0.01, q[1], q[2]]); }   // 点
@@ -525,7 +526,7 @@ $('#nbAddBtn').onclick = () => {
 const SIZES = {a4p:[595.28, 841.89], a4l:[841.89, 595.28], a3l:[1190.55, 841.89], b5p:[515.91, 728.5]};
 const nn = document.createElement('div'); nn.className = 'nb-new';
 nn.innerHTML = `<b>新しいノート</b><select id="nbNewPaper">${paperOpts(S.paper)}</select><select id="nbNewSize"><option value="a4p">A4 縦</option><option value="a4l">A4 横</option><option value="b5p">B5 縦</option><option value="a3l">A3 横</option></select><button class="tb primary" id="nbNew">作成</button>`;
-$('#empty').appendChild(nn);
+($('#welNote') || $('#empty')).appendChild(nn);
 $('#nbNew').onclick = () => {
   if (S.dirty && S.pages.length && !confirm('編集中の内容は破棄されます。新しいノートを作りますか？')) return;
   const old = new Set(S.pages.map(p => p.src)); old.delete('blank'); old.forEach(src => call('close', {src}).catch(() => {}));
@@ -670,6 +671,9 @@ addEventListener('pagehide', autosave);
   d.querySelector('[data-d]').onclick = async () => { d.remove(); try { await IDB.del('session'); for (const k of await IDB.keys()) if (String(k).startsWith('file:')) await IDB.del(k); } catch(e){} AS.off = false; };
   d.querySelector('[data-x]').onclick = () => { d.remove(); toast('前回の作業は残してあります（再読み込みで再度表示）'); };
 })();
+
+// sync.js から使う
+window.NBX = {AS, IDB, NB, _call, polyD, inkOutline};
 
 // ===== 起動時 =====
 syncViewer();
