@@ -7,7 +7,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="very goodnote"><meta name="apple-mobile-web-app-status-bar-style" content="default"><meta name="theme-color" content="#ffffff">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="notebook.css?v=20261202f">
+<link rel="stylesheet" href="notebook.css?v=20261202g">
 <style>
 @font-face{font-family:"PE Gothic";src:url(fonts/BIZUDPGothic-Regular.ttf) format("truetype");font-weight:400;font-display:swap}
 @font-face{font-family:"PE Gothic";src:url(fonts/BIZUDPGothic-Bold.ttf) format("truetype");font-weight:700;font-display:swap}
@@ -184,7 +184,7 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
 #dwSetup summary{cursor:pointer;color:var(--sel)}
 #dwSetup ol{margin:6px 0 0;padding-left:20px;line-height:1.7}
 </style>
-<link rel="stylesheet" href="app.css?v=20261202f">
+<link rel="stylesheet" href="app.css?v=20261202g">
 </head>
 <body>
 <div id="app">
@@ -283,7 +283,7 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
 
   <div id="props"></div>
 
-  <div id="status"><span id="stFile">ファイルなし</span><span id="stNav"><button id="navFirst" title="最初のページ (Home)">⏮</button><button id="navPrev" title="前のページ (PageUp)">◀</button><input id="navPage" type="number" min="1"> / <span id="navTotal">0</span><button id="navNext" title="次のページ (PageDown)">▶</button><button id="navLast" title="最後のページ (End)">⏭</button></span><span id="stPage"></span><span id="stMsg"></span></div>
+  <div id="status"><span id="stFile">ファイルなし</span><span id="stNav"><button id="navFirst" title="最初のページ (Home)">⏮</button><button id="navPrev" title="前のページ (PageUp)">◀</button><input id="navPage" type="number" min="1"> / <span id="navTotal">0</span><button id="navNext" title="次のページ (PageDown)">▶</button><button id="navLast" title="最後のページ (End)">⏭</button></span><span id="stPage"></span><span id="stMsg"></span><label id="uiSizeL" title="ボタンやパネルの大きさ（この端末だけ）">画面の大きさ <select id="uiSize"><option value="0.75">小</option><option value="0.85">中</option><option value="1">大</option></select></label></div>
   <div id="findBar"><input id="findQ" placeholder="文字を検索（Enter で次へ）"><span id="findCnt"></span><button id="findPrev" title="前 (Shift+Enter)">▲</button><button id="findNext" title="次 (Enter)">▼</button><button id="findClose" title="閉じる (Esc)">×</button></div>
   <div id="cmp"><div id="cmpBar"><b id="cmpTitle">比較</b>
     <button id="cmpPrev">◀</button><span id="cmpPage"></span><button id="cmpNext">▶</button>
@@ -423,7 +423,14 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
 
 <script>
 'use strict';
-const APP_VER = '20261202f';   // 更新したら変える（古い worker.js が使われないように）
+const APP_VER = '20261202g';
+// ボタン・パネルの大きさ（端末ごと）。PC は既定で少し小さく
+(function(){ const def = matchMedia('(pointer:coarse)').matches ? '1' : '0.85';
+  const set = v => { document.documentElement.style.setProperty('--ui', v); try{ localStorage.setItem('margin.ui', v); }catch(e){} };
+  let v = localStorage.getItem('margin.ui') || def; set(v);
+  addEventListener('DOMContentLoaded', () => { const el = document.getElementById('uiSize'); if (!el) return; el.value = v;
+    el.onchange = () => { set(el.value); dispatchEvent(new Event('resize')); }; });
+})();   // 更新したら変える（古い worker.js が使われないように）
 // ===== 状態 =====
 const FONTS = {
   'gothic':   {label:'ゴシック',       css:'"PE Gothic"', weight:400, web:true},
@@ -2562,7 +2569,7 @@ setTool('select'); updateButtons();
 $('#stMsg').textContent = 'PDFエンジンを準備中…（初回は10秒ほどかかります）';
 fontReady('gothic');
 </script>
-<script src="notebook.js?v=20261202f"></script>
-<script src="sync.js?v=20261202f"></script>
+<script src="notebook.js?v=20261202g"></script>
+<script src="sync.js?v=20261202g"></script>
 </body>
 </html>
