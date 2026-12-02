@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""ZuNotes のアイコン（favicon.ico・icon.png・icon_192.png）を作る。py -3.12 make_icon.py
+"""Penpal のアイコン（favicon.ico・icon.png・icon_192.png）を作る。py -3.12 make_icon.py
 
 形（2026-12-01）：藍から空色へのグラデーションの角丸に、紙を 2 枚（後ろは半透明＝相手、前は白＝自分）。
 前の紙に手書きの線を書き、その先に琥珀色の万年筆のペン先。2 倍で描いて縮小し、縁をなめらかにする。

@@ -432,7 +432,7 @@ let popOpen = false;
 function joinURL(){ return location.origin + location.pathname + `?join=${SY.code}&t=${SY.token}`; }
 const linkBox = () => `<div class="sy-link"><div class="sy-t">共有リンク</div>
   <div class="sy-row"><input id="syLink" readonly value="${esc(joinURL())}"><button class="tb primary" data-copy>コピー</button>${navigator.share ? '<button class="tb" data-share>送る</button>' : ''}</div>
-  <div class="sy-d">メールやチャットで送ると、開いた人はすぐ参加して一緒に書き込めます。あなたが ZuNotes を開いている間はつながったままです（一覧に戻っても切れません。開いたデータが相手にも表示されます）。</div></div>`;
+  <div class="sy-d">メールやチャットで送ると、開いた人はすぐ参加して一緒に書き込めます。あなたが Penpal を開いている間はつながったままです（一覧に戻っても切れません。開いたデータが相手にも表示されます）。</div></div>`;
 const nameBox = () => `<div class="sy-name"><span>あなたの名前</span><input id="syName" maxlength="20" placeholder="${esc(devKind)}" value="${esc((() => { try { return localStorage.getItem('inklink.name') || ''; } catch(e){ return ''; } })())}"></div>`;
 async function qrSVG(text){
   try { await loadScript(QRJS, () => window.qrcode); } catch(e){ return ''; }
@@ -466,7 +466,7 @@ async function renderPop(){
     if (SY.role === 'host') h += linkBox() + `<div class="sy-code sm">コード <b>${SY.code}</b></div>`;
     h += `<div class="sy-btns"><button class="tb" data-stop>切断する</button></div>`;
   } else if (SY.role === 'host'){
-    h += `<p class="sy-note">もう一方の端末（iPad など）で ZuNotes を開き、「つなぐ」でこのコードを入れてください。カメラで QR を読んでも開けます。</p>
+    h += `<p class="sy-note">もう一方の端末（iPad など）で Penpal を開き、「つなぐ」でこのコードを入れてください。カメラで QR を読んでも開けます。</p>
       <div class="sy-code">${SY.code ? SY.code.replace(/(\d{3})(\d{3})/, '$1 $2') : '……'}</div>
       <div class="sy-qr" id="syQR"></div>
       ${SY.code ? linkBox() : ''}
@@ -503,7 +503,7 @@ pop.addEventListener('click', e => {
   else if ('host' in b.dataset) host(X.AS.meta && X.AS.meta.share);
   else if ('rejoin' in b.dataset){ const mj = X.AS.meta && X.AS.meta.join; if (mj) join(mj.code, mj.token); }
   else if ('copy' in b.dataset){ copyLink(); }
-  else if ('share' in b.dataset){ navigator.share({title: 'ZuNotes：' + String(S.fileName || '').replace(/\.pdf$/i, ''), text: '一緒に書き込めます（ZuNotes）', url: joinURL()}).catch(() => {}); }
+  else if ('share' in b.dataset){ navigator.share({title: 'Penpal：' + String(S.fileName || '').replace(/\.pdf$/i, ''), text: '一緒に書き込めます（Penpal）', url: joinURL()}).catch(() => {}); }
   else if ('join' in b.dataset) join(pop.querySelector('#syCode').value);
   else if ('goshared' in b.dataset){ const id = SY.sharedLocalId(); if (id) X.LIB.openDoc(id); closePop(); }
   else if ('stop' in b.dataset){ stop(); toast('接続をやめました'); }
