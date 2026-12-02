@@ -1,4 +1,4 @@
-/* Penpal の見た目（index.html の基本スタイルの上に重ねる） */
+/* ZuNotes の見た目（index.html の基本スタイルの上に重ねる） */
 :root{
   --bg:#eef0f4; --panel:#ffffff; --line:#e4e7ec; --line2:#d3d8e0; --text:#1c2230; --muted:#6b7385;
   --accent:#4a50d8; --accent-2:#2f9bd6; --accent-weak:#eceeff; --sel:#3b6cf0;

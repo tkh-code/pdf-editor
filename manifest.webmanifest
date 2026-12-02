@@ -1,6 +1,6 @@
 {
-  "name": "Penpal — PDF 書き込み・PC と iPad で同時編集",
-  "short_name": "Penpal",
+  "name": "ZuNotes — PDF 書き込み・PC と iPad で同時編集",
+  "short_name": "ZuNotes",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
