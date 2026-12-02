@@ -562,6 +562,7 @@ addEventListener('margin:docopen', e => {
 // 起動時：URL の ?join= または、再読み込み前の接続を続ける（保存したデータを開き終えてから）
 (async () => {
   const q = new URLSearchParams(location.search);
+  if (q.has('new')) for (const k of ['join', 'jtoken', 'host', 'token', 'hdoc']) ss(k, null);   // ?new：前の共有も続けない
   if (q.get('join')){
     ss('join', q.get('join')); ss('jtoken', q.get('t') || '');
     history.replaceState(null, '', location.pathname);
