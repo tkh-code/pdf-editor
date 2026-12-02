@@ -907,7 +907,9 @@ const LIB_READY = (async () => {
       await IDB.del('session');
     }
     window.LIB_OK = true;
-    const last = lsg(LS_OPEN), rec2 = last && !S.pages.length && await IDB.get('doc:' + last);
+    const fresh = new URLSearchParams(location.search).has('new');   // ?new：前回のデータを開かず最初の画面
+    if (fresh) history.replaceState(null, '', location.pathname);
+    const last = !fresh && lsg(LS_OPEN), rec2 = last && !S.pages.length && await IDB.get('doc:' + last);
     if (rec2) await restoreSession(rec2, last);
   } catch(e){ console.warn('保存したデータを読めません', e); }
   renderLib();

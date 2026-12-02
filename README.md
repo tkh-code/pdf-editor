@@ -3,6 +3,7 @@
 Penpal（ペンパル）＝ ペン友だち。2026-12-01 に TECFOLIO → INKLINK → Penpal → Penpal と改名（同期の内部 ID・保存キーは inklink のまま）。
 ロゴは藍〜空色の角丸に、余白線のある白い紙とペン（`make_icon.py` で `favicon.ico`・`icon.png`・`icon_192.png` を作る）。
 見た目は `app.css`（index.html の基本スタイルの上に重ねる）。
+起動すると前回開いていたデータを開く。何も読み込まない最初の画面は https://tkh-code.github.io/pdf-editor/?new 。
 
 Acrobat の有料機能（文字の追加・書き換え、ページの追加・並べ替え・削除など）を、
 ブラウザだけで使えるようにした PDF 編集ツールです。インストール不要・無料。
