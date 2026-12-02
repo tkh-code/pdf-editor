@@ -453,7 +453,8 @@ const fmtN = v => String(Math.round(v * 100) / 100);
 function scaleAnn(a, s, ox, oy){
   const X = v => ox + (v - ox) * s, Y = v => oy + (v - oy) * s;
   if (a.type === 'line' || a.type === 'arrow' || a.type === 'dim'){ a.x1 = X(a.x1); a.y1 = Y(a.y1); a.x2 = X(a.x2); a.y2 = Y(a.y2); }
-  else if (a.type === 'ink' || a.type === 'area'){
+  else if (a.type === 'callout'){ a.x1 = X(a.x1); a.y1 = Y(a.y1); a.x = X(a.x); a.y = Y(a.y); if (a.size) a.size = Math.max(4, Math.round(a.size * s * 2) / 2); fitStamp(a); a.w = Math.max(a.w, a.size * 3); }
+  else if (a.type === 'ink' || a.type === 'area' || a.type === 'angle'){
     a.points = a.points.map(([x, y, ...r]) => [r2(X(x)), r2(Y(y)), ...r]);
     if (a.type === 'ink') a.width = Math.max(0.25, r2((a.width || 2) * s));
   } else if (a.type !== 'edittext'){
@@ -503,7 +504,7 @@ function selMenu(p, layer, sel, b, ops){
     if (act === 't+' || act === 't-') return apply(cur => cur.forEach(a => {
       if (!TXT_TYPES.includes(a.type)) return;
       a.size = Math.max(4, Math.min(300, Math.round((a.size || 12) * (act === 't+' ? 1.15 : 1 / 1.15) * 2) / 2));
-      if (a.type === 'stamp' || a.type === 'note') fitStamp(a);
+      if (a.type === 'stamp' || a.type === 'note' || a.type === 'callout'){ fitStamp(a); if (a.type === 'callout') a.w = Math.max(a.w, a.size * 3); }
     }));
     if (act === 's+' || act === 's-') return apply(cur => { const bb = boxOf(cur), k = act === 's+' ? 1.15 : 1 / 1.15; cur.forEach(a => scaleAnn(a, k, bb.x + bb.w / 2, bb.y + bb.h / 2)); });
   };

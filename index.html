@@ -7,7 +7,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Penpal"><meta name="apple-mobile-web-app-status-bar-style" content="default"><meta name="theme-color" content="#ffffff">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="notebook.css?v=20261201f">
+<link rel="stylesheet" href="notebook.css?v=20261202a">
 <style>
 @font-face{font-family:"PE Gothic";src:url(fonts/BIZUDPGothic-Regular.ttf) format("truetype");font-weight:400;font-display:swap}
 @font-face{font-family:"PE Gothic";src:url(fonts/BIZUDPGothic-Bold.ttf) format("truetype");font-weight:700;font-display:swap}
@@ -135,6 +135,30 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
 .tool-textsel .layer,.tool-dim .layer,.tool-area .layer{cursor:crosshair}
 .ann.dim, .ann.area{cursor:move}
 .ann.dim svg, .ann.area svg{overflow:visible}
+.tool-angle .layer,.tool-cloud .layer,.tool-callout .layer,.tool-issue .layer{cursor:crosshair}
+.tool-laser .layer,.tool-laser .ann{cursor:none}
+#viewer.tool-laser .page{touch-action:none}
+.ann.callout{pointer-events:none}
+.ann.callout .cbox,.ann.callout .h{pointer-events:auto}
+.ann .cbox{position:absolute;box-sizing:border-box;display:flex;align-items:center;justify-content:center;cursor:move}
+.ann.issue .ibub{position:absolute;left:0;top:0;border-radius:50%;color:#fff;font-weight:700;display:flex;align-items:center;justify-content:center;font-family:"PE Gothic",sans-serif;box-shadow:0 1px 2px rgba(0,0,0,.3)}
+.ann.issue .itx{position:absolute;white-space:pre;font-family:"PE Gothic",sans-serif;pointer-events:none}
+.ghostsvg{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none}
+.laser{position:absolute;width:12px;height:12px;margin:-6px 0 0 -6px;border-radius:50%;pointer-events:none;z-index:30;transition:opacity .6s,transform .6s;opacity:.95}
+.laser.fade{opacity:0;transform:scale(.4)}
+.laser-who{position:absolute;z-index:31;pointer-events:none;background:#ff1a1a;color:#fff;font-size:11px;padding:1px 6px;border-radius:8px;white-space:nowrap}
+#dIssues{width:min(860px,96vw)}
+#isTable{width:100%;border-collapse:collapse;font-size:13px}
+#isTable th,#isTable td{border-bottom:1px solid var(--line);padding:5px 6px;text-align:left;vertical-align:top}
+#isTable th{color:var(--muted);font-weight:600;position:sticky;top:0;background:#fff}
+#isTable tr.done td{color:#999}
+#isTable tr.done td.tx{text-decoration:line-through}
+#isTable td.no b{display:inline-flex;min-width:22px;height:22px;border-radius:11px;align-items:center;justify-content:center;color:#fff;font-size:12px;padding:0 4px}
+#isTable tbody tr{cursor:pointer}
+#isTable tbody tr:hover{background:rgba(26,115,232,.06)}
+#isWrap{max-height:56vh;overflow:auto;border:1px solid var(--line);border-radius:6px}
+.props-auth label{display:flex;align-items:center;gap:6px;margin:3px 0}
+.props-auth i{display:inline-block;width:10px;height:10px;border-radius:50%}
 #cmp{position:fixed;inset:0;z-index:80;background:#3a3f45;display:none;flex-direction:column}
 #cmp.show{display:flex}
 #cmpBar{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:6px 10px;background:var(--panel);border-bottom:1px solid var(--line)}
@@ -159,7 +183,7 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
 #dwSetup summary{cursor:pointer;color:var(--sel)}
 #dwSetup ol{margin:6px 0 0;padding-left:20px;line-height:1.7}
 </style>
-<link rel="stylesheet" href="app.css?v=20261201f">
+<link rel="stylesheet" href="app.css?v=20261202a">
 </head>
 <body>
 <div id="app">
@@ -179,6 +203,7 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
       <button class="tb" id="bConvert" title="画像・テキストへの変換など"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h13l-3-3M20 16H7l3 3"/></svg><span class="lbl">変換 ▾</span></button>
       <button class="tb" id="bCompare" title="2つのPDF（図面の改訂前後など）の違いを色分けして表示"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="7" height="16" rx="1"/><rect x="14" y="4" width="7" height="16" rx="1"/><path d="M12 2v20"/></svg><span class="lbl">比較</span></button>
       <button class="tb" id="bFind" title="文字を検索 (Ctrl+F)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><span class="lbl">検索</span></button>
+      <button class="tb" id="bIssues" title="指摘の一覧（番号・ページ・内容・対応済み）。Excel 用に書き出せます"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 6h11M9 12h11M9 18h11"/><path d="m3 6 1 1 2-2M3 12l1 1 2-2M3 18l1 1 2-2"/></svg><span class="lbl">指摘一覧</span></button>
       <button class="tb accent" id="bNumber" title="ページ番号・ヘッダー/フッターを一括で付ける"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8z"/><path d="M10 17h4M12 13v4"/></svg><span class="lbl">ページ番号</span></button>
     </div>
     <span class="flex"></span>
@@ -214,6 +239,11 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
       <button class="tb tool" data-tool="arrow" title="矢印 (A)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 19 19 5M10 5h9v9"/></svg><span class="lbl">矢印</span></button>
       <button class="tb tool" data-tool="dim" title="距離を測る (M)。縮尺は右の欄で設定"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 17 17 3M3 13v8h8M13 3h8v8"/></svg><span class="lbl">距離</span></button>
       <button class="tb tool" data-tool="area" title="面積を測る (G)。クリックで頂点、ダブルクリックで確定"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 18 8 5l12 4-4 11z"/></svg><span class="lbl">面積</span></button>
+      <button class="tb tool" data-tool="angle" title="角度を測る (U)：1点目→角の頂点→2点目の順にクリック"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 19H4L15 5"/><path d="M10 19a6 6 0 0 0-1.6-4.2"/></svg><span class="lbl">角度</span></button>
+      <button class="tb tool" data-tool="cloud" title="雲マーク (D)：ドラッグで囲む"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 9a2 2 0 0 1 3-2 2 2 0 0 1 4-1 2 2 0 0 1 4 1 2 2 0 0 1 3 2 2 2 0 0 1 0 4 2 2 0 0 1-3 3 2 2 0 0 1-4 1 2 2 0 0 1-4-1 2 2 0 0 1-3-3 2 2 0 0 1 0-4z"/></svg><span class="lbl">雲マーク</span></button>
+      <button class="tb tool" data-tool="callout" title="引出線付きの文字 (J)：指したい所からドラッグして文字を置く"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="11" y="3" width="10" height="7" rx="1"/><path d="M11 9 4 19"/><circle cx="4" cy="19" r="1.2" fill="currentColor"/></svg><span class="lbl">引出線</span></button>
+      <button class="tb tool" data-tool="issue" title="指摘番号 (I)：クリックで番号を置き、内容を書く。一覧は「指摘一覧」"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="9" cy="10" r="6"/><path d="M8 8l1.5-1v6"/><path d="M15 15l5 5"/></svg><span class="lbl">指摘</span></button>
+      <button class="tb tool" data-tool="laser" title="レーザーポインター (Z)：押している間、指した所が赤く光る（共有中は相手の画面にも出る）"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="17" cy="7" r="3" fill="currentColor" stroke="none" opacity=".8"/><path d="M3 21l10-10"/><path d="M17 1v2M23 7h-2M21.2 2.8l-1.4 1.4"/></svg><span class="lbl">レーザー</span></button>
       <button class="tb tool" data-tool="note" title="付箋 (N)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4h16v11l-5 5H4z"/><path d="M15 20v-5h5"/></svg><span class="lbl">付箋</span></button>
       <button class="tb tool" id="bSeal" title="日付印（部署・日付・名前の丸印）"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M4.5 9.5h15M4.5 14.5h15"/></svg><span class="lbl">日付印</span></button>
       <button class="tb tool" id="bImage" title="画像・印鑑画像を配置"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="1"/><circle cx="9" cy="10" r="2"/><path d="m21 17-5-5-9 8"/></svg><span class="lbl">画像</span></button>
@@ -268,6 +298,7 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
 <input type="file" id="fInsert" accept=".pdf,application/pdf,image/*,.svg,.xps,.oxps,.txt,.epub,.tif,.tiff,.xdw,.xbd" multiple hidden>
 <input type="file" id="fReplace" accept=".pdf,application/pdf,image/*,.svg,.xps,.oxps,.txt,.epub,.tif,.tiff" multiple hidden>
 <input type="file" id="fImage" accept="image/*" hidden>
+<input type="file" id="fCamera" accept="image/*" capture="environment" hidden>
 <input type="file" id="fCompare" accept=".pdf,application/pdf" hidden>
 
 <dialog id="dSave"><form method="dialog">
@@ -379,12 +410,19 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
   <div class="btns"><button value="cancel">キャンセル</button><button class="ok" value="ok" id="cvOk">変換して保存</button></div>
 </form></dialog>
 
+<dialog id="dIssues"><form method="dialog">
+  <h2>指摘の一覧</h2>
+  <div class="r"><label><input type="checkbox" id="isOpenOnly"> 未対応だけ表示</label><span id="isCount" style="color:var(--muted)"></span></div>
+  <div id="isWrap"><table id="isTable"><thead><tr><th>No.</th><th>ページ</th><th>内容</th><th>対応済</th><th>書いた人</th></tr></thead><tbody></tbody></table></div>
+  <p class="note2">行をクリックするとその場所へ移動します。番号はページ上の「指摘」ツールで置き、内容は右の欄で書きます。</p>
+  <div class="btns"><button type="button" id="isRenum">番号を振り直す（ページ順）</button><button type="button" id="isCsv">Excel 用に書き出す（CSV）</button><button class="ok" value="ok">閉じる</button></div>
+</form></dialog>
 <div id="toast"></div>
 <div id="busy">処理中…</div>
 
 <script>
 'use strict';
-const APP_VER = '20261201f';   // 更新したら変える（古い worker.js が使われないように）
+const APP_VER = '20261202a';   // 更新したら変える（古い worker.js が使われないように）
 // ===== 状態 =====
 const FONTS = {
   'gothic':   {label:'ゴシック',       css:'"PE Gothic"', weight:400, web:true},
@@ -412,6 +450,10 @@ const S = {
     note:     {font:'gothic', size:10, color:'#000000', fill:'#fff59d'},
     dim:      {color:'#0066cc', width:1, size:9},
     area:     {color:'#0066cc', width:1, size:9, fill:'#0066cc'},
+    angle:    {color:'#0066cc', width:1, size:9},
+    cloud:    {color:'#e00000', width:1.5},
+    callout:  {font:'gothic', size:10, color:'#e00000', width:1, fill:'#ffffff'},
+    issue:    {color:'#e00000', size:10},
   },
 };
 const spanCache = new Map();
@@ -614,8 +656,13 @@ function renderPages(){
 function pageEl(pid){ return pagesEl.querySelector(`.page[data-pid="${pid}"]`); }
 
 function annBox(a){
-  if (a.type === 'area'){
-    const xs = a.points.map(p=>p[0]), ys = a.points.map(p=>p[1]); const pad = 4;
+  if (a.type === 'callout'){
+    const pad = 6, x0 = Math.min(a.x, a.x1) - pad, y0 = Math.min(a.y, a.y1) - pad;
+    return {x:x0, y:y0, w:Math.max(a.x + a.w, a.x1) + pad - x0, h:Math.max(a.y + a.h, a.y1) + pad - y0};
+  }
+  if (a.type === 'issue'){ const g = issueGeom(a); return {x:a.x, y:a.y, w:g.w, h:g.h}; }
+  if (a.type === 'area' || a.type === 'angle'){
+    const xs = a.points.map(p=>p[0]), ys = a.points.map(p=>p[1]); const pad = a.type === 'angle' ? (a.size || 9) * 2.4 : 4;
     const x0 = Math.min(...xs)-pad, y0 = Math.min(...ys)-pad;
     return {x:x0, y:y0, w:Math.max(...xs)-x0+pad, h:Math.max(...ys)-y0+pad};
   }
@@ -637,7 +684,8 @@ function annBox(a){
 }
 function moveAnn(a, dx, dy){
   if (a.type === 'line' || a.type === 'arrow' || a.type === 'dim'){ a.x1+=dx; a.x2+=dx; a.y1+=dy; a.y2+=dy; }
-  else if (a.type === 'ink' || a.type === 'area'){ a.points = a.points.map(([x,y,...r]) => [x+dx, y+dy, ...r]); }
+  else if (a.type === 'ink' || a.type === 'area' || a.type === 'angle'){ a.points = a.points.map(([x,y,...r]) => [x+dx, y+dy, ...r]); }
+  else if (a.type === 'callout'){ a.x += dx; a.y += dy; a.x1 += dx; a.y1 += dy; }
   else { a.x += dx; a.y += dy; }
 }
 // 線種（実線・点線・破線・一点鎖線など）。長さは線の太さの倍数（端が丸いので 0 は点になる）。pdfcore.py の DASH_PAT と同じ
@@ -669,10 +717,13 @@ function renderLayer(p, el){
   }
   if (S.tool === 'edittext') drawSpans(p, layer);
   for (const a of list){
+    if (a.by === undefined) a.by = myAuthor();   // 書いた人（共有中の色分け・表示の切り替えに使う）
+    if (a.by && S.hideBy.has(a.by) && !(S.sel && S.sel.aid === a.id)) continue;
     const b = annBox(a);
     const d = document.createElement('div');
     d.className = 'ann ' + a.type + (S.sel && S.sel.aid === a.id ? ' sel' : '');
     d.dataset.aid = a.id; d.dataset.pid = p.id;
+    if (a.by){ d.title = '書いた人：' + a.by; if (S.byColor) d.style.filter = `drop-shadow(0 0 1.5px ${authorColor(a.by)}) drop-shadow(0 0 1.5px ${authorColor(a.by)})`; }
     Object.assign(d.style, {left:b.x*z+'px', top:b.y*z+'px', width:b.w*z+'px', height:b.h*z+'px'});
     const font = FONTS[a.font] || FONTS.gothic;
     switch (a.type){
@@ -697,7 +748,33 @@ function renderLayer(p, el){
         d.appendChild(t); break;
       }
       case 'dateseal': d.innerHTML = sealSVG(a); break;
-      case 'dim': case 'area': d.innerHTML = measureSVG(a, b); break;
+      case 'dim': case 'area': case 'angle': d.innerHTML = measureSVG(a, b); break;
+      case 'cloud':
+        d.innerHTML = `<svg viewBox="${a.x} ${a.y} ${Math.max(a.w, .1)} ${Math.max(a.h, .1)}" preserveAspectRatio="none"><polygon points="${ptsAttr(cloudPts(a))}" fill="none" stroke="${a.color}" stroke-width="${a.width || 1.5}" stroke-linejoin="round"/></svg>`;
+        break;
+      case 'callout': {
+        const q = calloutAnchor(a), w = a.width || 1;
+        d.innerHTML = `<svg viewBox="${b.x} ${b.y} ${b.w} ${b.h}" preserveAspectRatio="none"><line x1="${a.x1}" y1="${a.y1}" x2="${q[0]}" y2="${q[1]}" stroke="${a.color}" stroke-width="${w}"/><circle cx="${a.x1}" cy="${a.y1}" r="${Math.max(1.2, w*1.3)}" fill="${a.color}"/></svg>`;
+        const bx = document.createElement('div'); bx.className = 'cbox';
+        Object.assign(bx.style, {left:(a.x-b.x)*z+'px', top:(a.y-b.y)*z+'px', width:a.w*z+'px', height:a.h*z+'px', border:`${Math.max(1, w*z)}px solid ${a.color}`, background:a.fill || 'transparent'});
+        const t = document.createElement('div'); t.className = 'txt'; t.textContent = a.text;
+        Object.assign(t.style, {fontFamily:font.css, fontWeight:font.weight, fontSize:a.size*z+'px', lineHeight:LH, color:a.color});
+        bx.appendChild(t); d.appendChild(bx);
+        break;
+      }
+      case 'issue': {
+        const g = issueGeom(a), c = issueColor(a), num = String(a.n || '');
+        const bub = document.createElement('div'); bub.className = 'ibub'; bub.textContent = num;
+        Object.assign(bub.style, {width:2*g.r*z+'px', height:2*g.r*z+'px', background:c, fontSize:g.size*(num.length >= 3 ? .75 : 1)*z+'px'});
+        d.appendChild(bub);
+        if (a.text){
+          const t = document.createElement('div'); t.className = 'itx'; t.textContent = a.text;
+          Object.assign(t.style, {left:(g.tx-a.x)*z+'px', top:(g.ty-a.y)*z+'px', fontSize:g.ts*z+'px', lineHeight:LH, color:c, textDecoration:a.done ? 'line-through' : ''});
+          d.appendChild(t);
+        }
+        if (a.done) d.classList.add('done');
+        break;
+      }
       case 'highlight': d.style.background = a.color; d.style.opacity = a.opacity ?? .35; break;
       case 'rect': case 'ellipse':
         if (dashAttr(a)){   // 点線・鎖線は SVG で描く
@@ -723,10 +800,13 @@ function renderLayer(p, el){
       }
     }
     if (S.sel && S.sel.aid === a.id){
-      if (a.type === 'line' || a.type === 'arrow' || a.type === 'dim'){
+      if (a.type === 'callout'){
+        const h = document.createElement('div'); h.className = 'h pt'; h.dataset.h = 'p1';
+        h.style.left = (a.x1-b.x)*z+'px'; h.style.top = (a.y1-b.y)*z+'px'; d.appendChild(h);
+      } else if (a.type === 'line' || a.type === 'arrow' || a.type === 'dim'){
         for (const k of ['1','2']){ const h = document.createElement('div'); h.className = 'h pt'; h.dataset.h = 'p'+k;
           h.style.left = (a['x'+k]-b.x)*z+'px'; h.style.top = (a['y'+k]-b.y)*z+'px'; d.appendChild(h); }
-      } else if (!['text','edittext','ink','note','area'].includes(a.type)){
+      } else if (!['text','edittext','ink','note','area','angle','issue'].includes(a.type)){
         const h = document.createElement('div'); h.className = 'h se'; h.dataset.h = 'se'; d.appendChild(h);
       }
     }
@@ -740,7 +820,16 @@ function renderLayer(p, el){
     layer.appendChild(m);
   }
   // 面積の作図中
-  if (AR.pid === p.id && AR.pts.length){
+  if (AR.pid === p.id && AR.pts.length && AR.tool === 'angle'){
+    const pts = [...AR.pts, ...(AR.hover ? [AR.hover] : [])].slice(0, 3);
+    const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    Object.assign(s.style, {position:'absolute', inset:0, width:'100%', height:'100%', overflow:'visible', pointerEvents:'none'});
+    const [Wv, Hv] = vis(p); s.setAttribute('viewBox', `0 0 ${Wv} ${Hv}`);
+    let h = `<polyline points="${ptsAttr(pts)}" fill="none" stroke="#0066cc" stroke-width="${1/z}" stroke-dasharray="${4/z} ${3/z}"/>` + AR.pts.map(q => `<circle cx="${q[0]}" cy="${q[1]}" r="${3/z}" fill="#0066cc"/>`).join('');
+    if (pts.length === 3){ const inf = angleInfo({points: pts, size: 11/z}); h += `<polyline points="${ptsAttr(inf.arc)}" fill="none" stroke="#0066cc" stroke-width="${1/z}"/><text x="${inf.lx}" y="${inf.ly}" font-size="${11/z}" text-anchor="middle" fill="#0066cc">${fmtDeg(inf.deg)}</text>`; }
+    s.innerHTML = h; layer.appendChild(s);
+  }
+  if (AR.pid === p.id && AR.pts.length && AR.tool !== 'angle'){
     const pts = [...AR.pts, ...(AR.hover ? [AR.hover] : [])];
     const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     Object.assign(s.style, {position:'absolute', inset:0, width:'100%', height:'100%', overflow:'visible', pointerEvents:'none'});
@@ -779,6 +868,7 @@ function measureLabel(a){
     let nx = vy, ny = -vx; if (ny > 0 || (ny === 0 && nx < 0)){ nx = -nx; ny = -ny; }   // 線の上側に置く
     return {text: fmtLen(L, a.ratio), x:(a.x1+a.x2)/2 + nx*size*0.6, y:(a.y1+a.y2)/2 + ny*size*0.6 + size*0.35};
   }
+  if (a.type === 'angle'){ const inf = angleInfo(a); return {text: fmtDeg(inf.deg), x: inf.lx, y: inf.ly}; }
   const n = a.points.length, cx = a.points.reduce((s,q)=>s+q[0],0)/n, cy = a.points.reduce((s,q)=>s+q[1],0)/n;
   return {text: fmtArea(polyArea(a.points), a.ratio), x:cx, y:cy + (a.size||9)*0.35};
 }
@@ -789,26 +879,170 @@ function measureSVG(a, b){
     const L = Math.hypot(a.x2-a.x1, a.y2-a.y1) || 1, nx = -(a.y2-a.y1)/L*4, ny = (a.x2-a.x1)/L*4;
     inner = `<line x1="${a.x1}" y1="${a.y1}" x2="${a.x2}" y2="${a.y2}" stroke="${c}" stroke-width="${w}"/>` +
       [[a.x1,a.y1],[a.x2,a.y2]].map(([x,y]) => `<line x1="${x-nx}" y1="${y-ny}" x2="${x+nx}" y2="${y+ny}" stroke="${c}" stroke-width="${w}"/>`).join('');
+  } else if (a.type === 'angle'){
+    inner = `<polyline points="${ptsAttr(a.points)}" fill="none" stroke="${c}" stroke-width="${w}" stroke-linejoin="round"/><polyline points="${ptsAttr(angleInfo(a).arc)}" fill="none" stroke="${c}" stroke-width="${w}"/>`;
   } else {
     inner = `<polygon points="${a.points.map(q=>q.join(',')).join(' ')}" fill="${a.fill || c}" fill-opacity=".15" stroke="${c}" stroke-width="${w}"/>`;
   }
   inner += `<text x="${lb.x}" y="${lb.y}" font-family='"PE Gothic"' font-size="${size}" text-anchor="middle" fill="${c}" paint-order="stroke" stroke="#fff" stroke-width="${size*0.25}">${esc(lb.text)}</text>`;
   return `<svg viewBox="${b.x} ${b.y} ${b.w} ${b.h}" preserveAspectRatio="none">${inner}</svg>`;
 }
-const AR = {pid:null, pts:[], hover:null};   // 面積の作図中の頂点
+const AR = {pid:null, pts:[], hover:null, tool:'area'};   // 面積・角度の作図中の頂点
 function finishArea(){
   const p = pageById(AR.pid);
-  if (p && AR.pts.length >= 3){
+  if (p && AR.pts.length >= 3 && AR.tool === 'angle'){
+    pushUndo();
+    const st = S.styles.angle;
+    const a = {id:nid(), type:'angle', points:AR.pts.slice(0, 3).map(q => [...q]), color:st.color, width:st.width, size:st.size};
+    p.anns.push(a); S.sel = {pid:p.id, aid:a.id};
+  } else if (p && AR.pts.length >= 3){
     pushUndo();
     const st = S.styles.area;
     const a = {id:nid(), type:'area', points:AR.pts.map(q => [...q]), color:st.color, fill:st.fill, width:st.width, size:st.size, ratio:S.scale.ratio};
     p.anns.push(a); S.sel = {pid:p.id, aid:a.id};
-  } else if (AR.pts.length) toast('面積は3点以上クリックしてください');
+  } else if (AR.pts.length) toast(AR.tool === 'angle' ? '角度は 1点目→頂点→2点目 の 3 点をクリックしてください' : '面積は3点以上クリックしてください');
   const op = AR.pid; AR.pid = null; AR.pts = []; AR.hover = null;
   if (op){ const pp = pageById(op); pp && (renderLayer(pp), renderThumbBadge(pp)); }
   renderProps();
 }
 function cancelArea(){ const op = AR.pid; AR.pid = null; AR.pts = []; AR.hover = null; if (op){ const pp = pageById(op); pp && renderLayer(pp); } }
+
+// ===== 図面チェック：角度・雲マーク・引出線付きの文字・指摘番号 =====
+function angleInfo(a){
+  const [A, O, B] = a.points;
+  const a1 = Math.atan2(A[1]-O[1], A[0]-O[0]), a2 = Math.atan2(B[1]-O[1], B[0]-O[0]);
+  let d = a2 - a1; while (d > Math.PI) d -= 2*Math.PI; while (d < -Math.PI) d += 2*Math.PI;
+  const r = Math.max(6, Math.min(24, 0.4 * Math.min(Math.hypot(A[0]-O[0], A[1]-O[1]), Math.hypot(B[0]-O[0], B[1]-O[1]))));
+  const arc = [], n = Math.max(6, Math.ceil(Math.abs(d) * 12));
+  for (let i = 0; i <= n; i++){ const t = a1 + d*i/n; arc.push([O[0] + r*Math.cos(t), O[1] + r*Math.sin(t)]); }
+  const mid = a1 + d/2, size = a.size || 9, lr = r + size*1.9;
+  return {deg: Math.abs(d) * 180 / Math.PI, arc, lx: O[0] + lr*Math.cos(mid), ly: O[1] + lr*Math.sin(mid) + size*0.35};
+}
+// 雲マーク：四角の周りに外向きの半円を並べた折れ線（画面と PDF で同じ点を使う）
+function cloudPts(a){
+  const {x, y, w, h} = a, r0 = Math.max(4, Math.min(14, Math.min(w, h) / 4));
+  const C = [[x, y], [x+w, y], [x+w, y+h], [x, y+h]], out = [];
+  for (let k = 0; k < 4; k++){
+    const P = C[k], Q = C[(k+1) % 4], L = Math.hypot(Q[0]-P[0], Q[1]-P[1]) || 1, n = Math.max(1, Math.round(L / (2*r0)));
+    const ux = (Q[0]-P[0])/L, uy = (Q[1]-P[1])/L, nx = uy, ny = -ux, r = L/n/2;
+    for (let i = 0; i < n; i++){
+      const M = [P[0] + ux*(2*i+1)*r, P[1] + uy*(2*i+1)*r];
+      for (let j = out.length ? 1 : 0; j <= 8; j++){ const t = Math.PI*j/8; out.push([M[0] - ux*r*Math.cos(t) + nx*r*Math.sin(t), M[1] - uy*r*Math.cos(t) + ny*r*Math.sin(t)]); }
+    }
+  }
+  return out;
+}
+const ptsAttr = pts => pts.map(q => q[0].toFixed(2) + ',' + q[1].toFixed(2)).join(' ');
+// 引出線：箱の 4 辺の中点のうち、先端に近い所につなぐ
+function calloutAnchor(a){
+  const c = [[a.x + a.w/2, a.y], [a.x + a.w/2, a.y + a.h], [a.x, a.y + a.h/2], [a.x + a.w, a.y + a.h/2]];
+  return c.reduce((b, q) => Math.hypot(q[0]-a.x1, q[1]-a.y1) < Math.hypot(b[0]-a.x1, b[1]-a.y1) ? q : b);
+}
+// 指摘番号：丸の半径と、横に書く内容の大きさ
+function issueGeom(a){
+  const size = a.size || 10, r = size * 0.95;
+  const m = a.text ? measureText(a.text, 'gothic', size*0.9) : {w:0, h:0};
+  const gap = a.text ? size*0.45 : 0;
+  return {r, size, ts: size*0.9, tx: a.x + 2*r + gap, ty: a.y + r - (size*0.9*LH)/2, tw: m.w, th: m.h, w: 2*r + gap + m.w, h: Math.max(2*r, r - (size*0.9*LH)/2 + m.h)};
+}
+const issueColor = a => a.done ? '#9e9e9e' : (a.color || '#e00000');
+function allIssues(){
+  const out = [];
+  S.pages.forEach((p, i) => p.anns.forEach(a => { if (a.type === 'issue') out.push({p, a, page: i + 1}); }));
+  return out.sort((x, y) => (x.a.n || 0) - (y.a.n || 0) || x.page - y.page);
+}
+const nextIssueNo = () => allIssues().reduce((m, o) => Math.max(m, o.a.n || 0), 0) + 1;
+
+// PDF に書き出すときの図形（pdfcore.py の draw_prims が描く）
+function primsOf(a){
+  const P = [];
+  if (a.type === 'cloud') P.push({k:'poly', pts: cloudPts(a), close: true, color: a.color, width: a.width || 1.5});
+  else if (a.type === 'callout'){
+    const q = calloutAnchor(a);
+    P.push({k:'poly', pts: [[a.x1, a.y1], q], color: a.color, width: a.width || 1});
+    P.push({k:'circle', cx: a.x1, cy: a.y1, r: Math.max(1.2, (a.width || 1) * 1.3), fill: a.color});
+    P.push({k:'rect', x: a.x, y: a.y, w: a.w, h: a.h, color: a.color, width: a.width || 1, fill: a.fill || null});
+    const pad = a.size * 0.35, base = baselineRatio(a.font);
+    String(a.text || '').split('\n').forEach((t, i) => t && P.push({k:'text', x: a.x + pad, y: a.y + pad + a.size*base + i*a.size*LH, text: t, size: a.size, color: a.color, font: a.font}));
+  } else if (a.type === 'issue'){
+    const g = issueGeom(a), c = issueColor(a), num = String(a.n || '');
+    const ns = g.size * (num.length >= 3 ? 0.75 : 1);
+    P.push({k:'circle', cx: a.x + g.r, cy: a.y + g.r, r: g.r, fill: c});
+    P.push({k:'text', x: a.x + g.r, y: a.y + g.r + ns*0.36, text: num, size: ns, color: '#ffffff', font: 'gothic-b', anchor: 'middle'});
+    const base = baselineRatio('gothic');
+    String(a.text || '').split('\n').forEach((t, i) => t && P.push({k:'text', x: g.tx, y: g.ty + g.ts*base + i*g.ts*LH, text: t, size: g.ts, color: c, font: 'gothic'}));
+  } else if (a.type === 'angle'){
+    const inf = angleInfo(a);
+    P.push({k:'poly', pts: a.points, color: a.color, width: a.width || 1});
+    P.push({k:'poly', pts: inf.arc, color: a.color, width: a.width || 1});
+    P.push({k:'text', x: inf.lx, y: inf.ly, text: fmtDeg(inf.deg), size: a.size || 9, color: a.color, font: 'gothic', anchor: 'middle'});
+  }
+  return P;
+}
+const fmtDeg = v => v.toFixed(1) + '°';
+const PRIM_TYPES = new Set(['cloud', 'callout', 'issue', 'angle']);
+
+// ===== 画像を置く（ファイル・カメラ・スクショの貼り付け） =====
+async function placeImageFile(f, at){
+  if (!S.pages.length) return toast('先にPDFを開くか、新しいノートを作ってください');
+  try {
+    busy(true);
+    const data = new Uint8Array(await f.arrayBuffer());
+    const info = await call('image', {data});
+    imageURLs[info.id] = URL.createObjectURL(f);
+    const p = (at && pageById(at.pid)) || pageById(S.cur) || S.pages[0]; const [W, H] = vis(p);
+    let w = Math.min(W*0.5, info.w*0.75), h = w * info.h / info.w;
+    if (h > H*0.6){ h = H*0.6; w = h * info.w / info.h; }
+    pushUndo();
+    const c = (at && at.pt) || visibleCenter(p);
+    const a = {id:nid(), type:'image', img:info.id, x:c[0]-w/2, y:c[1]-h/2, w, h, ratio:info.w/info.h};
+    p.anns.push(a); S.sel = {pid:p.id, aid:a.id}; setTool('select'); renderLayer(p); renderProps(); renderThumbBadge(p);
+    return true;
+  } catch(err){ alert('画像を読み込めません: ' + err.message); }
+  finally { busy(false); }
+}
+function clipImage(dt){
+  for (const it of (dt?.items || [])) if (it.kind === 'file' && /^image\//.test(it.type)){ const f = it.getAsFile(); if (f) return new File([f], f.name || 'スクリーンショット.png', {type: f.type}); }
+  return null;
+}
+async function pasteFromClipboard(){
+  try {
+    const items = await navigator.clipboard.read();
+    for (const it of items){
+      const t = it.types.find(t => t.startsWith('image/'));
+      if (t){ const b = await it.getType(t); return placeImageFile(new File([b], 'スクリーンショット.' + (t.split('/')[1] || 'png'), {type: t})); }
+    }
+    toast('クリップボードに画像がありません（スクショを撮ってから押してください）', 3500);
+  } catch(err){ toast('クリップボードを読めません。Ctrl+V（iPad は長押し→ペースト）で貼ってください', 4000); }
+}
+document.addEventListener('paste', e => {
+  if (e.target.isContentEditable || /INPUT|TEXTAREA|SELECT/.test(e.target.tagName) || document.querySelector('dialog[open]')) return;
+  const f = clipImage(e.clipboardData);
+  if (f){ e.preventDefault(); placeImageFile(f); return; }
+  if (S.clip){ e.preventDefault(); pasteAnn(); }
+});
+
+// ===== レーザーポインター =====
+function laserDot(pid, x, y, color, who){
+  const pel = pageEl(pid); if (!pel) return;
+  const z = S.zoom, d = document.createElement('div'); d.className = 'laser';
+  Object.assign(d.style, {left: x*z + 'px', top: y*z + 'px', background: color || '#ff1a1a', boxShadow: `0 0 10px 3px ${color || '#ff1a1a'}`});
+  pel.appendChild(d);
+  setTimeout(() => d.classList.add('fade'), 30);
+  setTimeout(() => d.remove(), 700);
+  if (who){
+    let t = pel.querySelector('.laser-who');
+    if (!t){ t = document.createElement('div'); t.className = 'laser-who'; pel.appendChild(t); }
+    t.textContent = who; Object.assign(t.style, {left: x*z + 12 + 'px', top: y*z + 8 + 'px'});
+    clearTimeout(t._h); t._h = setTimeout(() => t.remove(), 900);
+  }
+}
+
+// ===== 書いた人 =====
+const myAuthor = () => { try { return (localStorage.getItem('inklink.name') || '').trim() || (/iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1) ? 'iPad' : 'PC'); } catch(e){ return 'PC'; } };
+S.hideBy = new Set(); S.byColor = false;
+function authorColor(name){ let h = 0; for (const c of String(name)) h = (h * 31 + c.codePointAt(0)) % 360; return `hsl(${h},75%,45%)`; }
+function authorsInDoc(){ const m = new Map(); for (const p of S.pages) for (const a of p.anns) if (a.by) m.set(a.by, (m.get(a.by) || 0) + 1); return m; }
 
 // ===== 文字検索 =====
 const F = {q:'', hits:[], idx:-1, run:0, byPage:new Map(), done:true};
@@ -1000,7 +1234,7 @@ function beginEdit(p, a){
   // 入力のたびに反映（確定操作を忘れても保存に含まれるように）
   const sync = () => {
     a.text = el.innerText.replace(/\n$/, ''); S.dirty = true;
-    if (a.type === 'stamp' || a.type === 'note'){ fitStamp(a); Object.assign(el.parentElement.style, {width:a.w*S.zoom+'px', height:a.h*S.zoom+'px'}); }
+    if (a.type === 'stamp' || a.type === 'note' || a.type === 'callout'){ fitStamp(a); if (a.type === 'callout') a.w = Math.max(a.w, a.size*3); Object.assign(el.parentElement.style, {width:a.w*S.zoom+'px', height:a.h*S.zoom+'px'}); }
   };
   el.oninput = sync;
   el.onkeydown = e => { if (e.key === 'Escape'){ el.blur(); } e.stopPropagation(); };
@@ -1024,6 +1258,14 @@ pagesEl.addEventListener('pointerdown', e => {
   const [x0, y0] = ptFromEvent(e, pel);
 
   // 既存の注釈：選択・移動・変形
+  if (S.tool === 'laser'){
+    e.preventDefault();
+    const go = ev => { const [x, y] = ptFromEvent(ev, pel); laserDot(p.id, x, y); window.onLaser?.(p.id, x, y); };
+    go(e);
+    const up = () => { removeEventListener('pointermove', go); removeEventListener('pointerup', up); window.onLaser?.(p.id, null); };
+    addEventListener('pointermove', go); addEventListener('pointerup', up);
+    return;
+  }
   if (annEl && !['ink','highlight'].includes(S.tool)){
     const a = p.anns.find(a => a.id === annEl.dataset.aid); if (!a) return;
     e.preventDefault();
@@ -1037,6 +1279,7 @@ pagesEl.addEventListener('pointerdown', e => {
         if (a.type === 'image' && !ev.shiftKey && a.ratio){ a.h = a.w / a.ratio; }
         if (a.type === 'dateseal'){ a.h = a.w; } }
       else if (handle === 'p1'){ a.x1 = x; a.y1 = y; }
+      else if (a.type === 'callout' && e.target.closest('.cbox') && !ev.shiftKey){ a.x += x-lx; a.y += y-ly; }   // 箱だけ動かす（Shift で先端ごと）
       else if (handle === 'p2'){ a.x2 = x; a.y2 = y; }
       else moveAnn(a, x-lx, y-ly);
       lx = x; ly = y;
@@ -1056,13 +1299,44 @@ pagesEl.addEventListener('pointerdown', e => {
   }
   if (S.tool === 'select'){ if (S.sel){ const op = pageById(S.sel.pid); S.sel = null; op && renderLayer(op); renderProps(); } return; }
 
-  if (S.tool === 'area'){
+  if (S.tool === 'area' || S.tool === 'angle'){
     e.preventDefault();
-    if (AR.pid && AR.pid !== p.id) cancelArea();
-    AR.pid = p.id;
+    if (AR.pid && (AR.pid !== p.id || AR.tool !== S.tool)) cancelArea();
+    AR.pid = p.id; AR.tool = S.tool;
     const last = AR.pts[AR.pts.length-1];
     if (!last || Math.hypot(last[0]-x0, last[1]-y0)*S.zoom > 3) AR.pts.push([x0, y0]);
-    renderLayer(p);
+    if (S.tool === 'angle' && AR.pts.length >= 3) finishArea(); else renderLayer(p);
+    return;
+  }
+  if (S.tool === 'issue'){
+    e.preventDefault();
+    pushUndo();
+    const st = S.styles.issue, sz = st.size, r = sz*0.95;
+    const a = {id:nid(), type:'issue', n:nextIssueNo(), text:'', done:false, color:st.color, size:sz, x:x0 - r, y:y0 - r};
+    p.anns.push(a); S.sel = {pid:p.id, aid:a.id};
+    renderLayer(p); renderProps(); renderThumbBadge(p);
+    setTimeout(() => $('#isText')?.focus(), 50);
+    return;
+  }
+  if (S.tool === 'callout'){
+    e.preventDefault();
+    const st = S.styles.callout, layer = pel.querySelector('.layer'), z = S.zoom;
+    const ghost = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); ghost.setAttribute('class', 'ghostsvg');
+    const [Wv, Hv] = vis(p); ghost.setAttribute('viewBox', `0 0 ${Wv} ${Hv}`); layer.appendChild(ghost);
+    let x1 = x0 + 36, y1 = y0 - 28, moved = false;
+    const mv = ev => { const [x, y] = ptFromEvent(ev, pel); if (Math.hypot(x-x0, y-y0)*z > 4) moved = true; if (!moved) return; x1 = x; y1 = y;
+      ghost.innerHTML = `<line x1="${x0}" y1="${y0}" x2="${x}" y2="${y}" stroke="${st.color}" stroke-width="${1/z}" stroke-dasharray="${4/z} ${3/z}"/>`; };
+    const up = () => {
+      removeEventListener('pointermove', mv); removeEventListener('pointerup', up); ghost.remove();
+      pushUndo();
+      const a = {id:nid(), type:'callout', text:'', font:st.font, size:st.size, color:st.color, width:st.width, fill:st.fill, x1:x0, y1:y0, x:0, y:0, w:0, h:0};
+      fitStamp(a); a.w = Math.max(a.w, st.size*3);
+      a.x = x1 >= x0 ? x1 : x1 - a.w; a.y = y1 - a.h/2;
+      p.anns.push(a); S.sel = {pid:p.id, aid:a.id};
+      renderLayer(p); renderProps();
+      setTimeout(() => beginEdit(p, a), 30);
+    };
+    addEventListener('pointermove', mv); addEventListener('pointerup', up);
     return;
   }
   if (S.tool === 'textsel'){
@@ -1148,6 +1422,7 @@ pagesEl.addEventListener('pointerdown', e => {
       else { p.anns = p.anns.filter(x => x !== a); S.undo.pop(); }
     }
     else if (!['ink','highlight','whiteout','redact'].includes(tool)) S.sel = {pid:p.id, aid:a.id};
+    if (tool === 'cloud') delete a.fill;
     renderLayer(p); renderProps(); renderThumbBadge(p); updateButtons();
   };
   addEventListener('pointermove', mv); addEventListener('pointerup', up);
@@ -1155,15 +1430,16 @@ pagesEl.addEventListener('pointerdown', e => {
 // 距離は水平・垂直に吸着（Alt で自由、Shift で45°単位）
 function snapOrtho(dx, dy){ const ang = Math.abs(Math.atan2(dy, dx) * 180 / Math.PI) % 90; return ang < 3 || ang > 87; }
 pagesEl.addEventListener('pointermove', e => {
-  if (S.tool !== 'area' || !AR.pid) return;
+  if ((S.tool !== 'area' && S.tool !== 'angle') || !AR.pid) return;
   const pel = e.target.closest('.page'); if (!pel || pel.dataset.pid !== AR.pid) return;
   AR.hover = ptFromEvent(e, pel); renderLayer(pageById(AR.pid));
 });
 pagesEl.addEventListener('dblclick', e => {
-  if (S.tool === 'area' && AR.pid){ e.preventDefault(); finishArea(); return; }
+  if ((S.tool === 'area' || S.tool === 'angle') && AR.pid){ e.preventDefault(); if (S.tool === 'area') finishArea(); return; }
   const annEl = e.target.closest('.ann'); if (!annEl) return;
   const p = pageById(annEl.dataset.pid), a = p?.anns.find(a => a.id === annEl.dataset.aid);
-  if (a && ['text','edittext','stamp','note'].includes(a.type)){ pushUndo(); beginEdit(p, a); }
+  if (a && ['text','edittext','stamp','note','callout'].includes(a.type)){ pushUndo(); beginEdit(p, a); }
+  if (a && a.type === 'issue'){ $('#isText')?.focus(); }
   if (a && a.type === 'dateseal') openSeal(p, a);
 });
 function renderThumbBadge(p){
@@ -1175,7 +1451,7 @@ function renderThumbBadge(p){
 
 // ===== ツール切替 =====
 function setTool(t){
-  if (AR.pid && t !== 'area') cancelArea();
+  if (AR.pid && t !== AR.tool) cancelArea();
   S.tool = t;
   document.querySelectorAll('#tools [data-tool]').forEach(b => b.classList.toggle('on', b.dataset.tool === t));
   viewer.className = 'tool-' + t;
@@ -1197,7 +1473,7 @@ function renderProps(){
   if (S.sel){ p = pageById(S.sel.pid); a = p?.anns.find(x => x.id === S.sel.aid); if (!a) S.sel = null; }
   const target = a || S.styles[S.tool] || null;
   const kind = a ? a.type : S.tool;
-  const names = {select:'選択',text:'文字',edittext:'文字修正',whiteout:'白塗り',highlight:'マーカー',rect:'四角',ellipse:'楕円',line:'線',arrow:'矢印',ink:'ペン',hlpen:'蛍光ペン',eraser:'消しゴム',lasso:'投げ縄',image:'画像',stamp:'スタンプ',redact:'墨消し',note:'付箋',dateseal:'日付印',textsel:'文字コピー',dim:'距離',area:'面積'};
+  const names = {select:'選択',text:'文字',edittext:'文字修正',whiteout:'白塗り',highlight:'マーカー',rect:'四角',ellipse:'楕円',line:'線',arrow:'矢印',ink:'ペン',hlpen:'蛍光ペン',eraser:'消しゴム',lasso:'投げ縄',image:'画像',stamp:'スタンプ',redact:'墨消し',note:'付箋',dateseal:'日付印',textsel:'文字コピー',dim:'距離',area:'面積',angle:'角度',cloud:'雲マーク',callout:'引出線付きの文字',issue:'指摘番号',laser:'レーザーポインター'};
   let h = `<h3>${a ? '選択中：' + names[kind] : 'ツール：' + names[kind]}</h3>`;
   const fields = [];
   if (target){
@@ -1211,6 +1487,23 @@ function renderProps(){
     if ('opacity' in target) fields.push(['opacity', '濃さ', `<input type="range" data-k="opacity" min="0.1" max="1" step="0.05" value="${target.opacity}">`]);
   }
   h += fields.map(([k, l, inp]) => `<div class="row"><label>${l}</label><span>${inp}</span></div>`).join('');
+  if (a && a.type === 'issue'){
+    h += `<div class="row"><label>番号</label><span><input type="number" id="isNo" min="1" step="1" value="${a.n || 1}" style="width:70px"></span></div>
+      <div class="row" style="display:block"><label style="display:block;margin-bottom:4px">指摘の内容</label><textarea id="isText" rows="4" style="width:100%;box-sizing:border-box;font:inherit" placeholder="例：梁符号 G2 → G3 ではないか">${esc(a.text || '')}</textarea></div>
+      <div class="row"><label><input type="checkbox" id="isDone" ${a.done ? 'checked' : ''}> 対応済</label></div>
+      <div class="row"><button class="tb" id="isList">指摘一覧を開く</button></div>`;
+  }
+  if (a && a.type === 'angle') h += `<div class="row"><label>測った値</label><b>${esc(measureLabel(a).text)}</b></div>`;
+  if (a && a.by) h += `<div class="row"><label>書いた人</label><span>${esc(a.by)}</span></div>`;
+  if (!a && kind === 'select'){
+    const au = authorsInDoc();
+    if (au.size >= 2 || S.hideBy.size || S.byColor){
+      h += `<div class="props-auth"><h3 style="margin-top:14px">書いた人</h3>` +
+        [...au].map(([n, c]) => `<label><input type="checkbox" data-by="${esc(n)}" ${S.hideBy.has(n) ? '' : 'checked'}><i style="background:${authorColor(n)}"></i>${esc(n)}（${c}）</label>`).join('') +
+        `<label style="margin-top:6px"><input type="checkbox" id="byColor" ${S.byColor ? 'checked' : ''}> 書いた人ごとに色で縁取り</label>
+        <div class="hint" style="margin-top:4px">チェックを外した人の書き込みを隠します（保存する PDF には全員分が入ります）。</div></div>`;
+    }
+  }
   if (kind === 'dim' || kind === 'area'){
     const ratio = a ? a.ratio : S.scale.ratio;
     h += `<div class="row"><label>縮尺</label><span>1 / <input type="number" id="msRatio" min="1" step="any" value="${+ratio.toFixed(3)}" style="width:80px"></span></div>`;
@@ -1243,7 +1536,7 @@ function renderProps(){
       else if (k === 'fill' && kind !== 'whiteout'){ box.querySelector('[data-k=fillOn]').checked = true; t.fill = v; }
       else t[k] = v;
       if (a){
-        if (a.type === 'stamp' || a.type === 'note') fitStamp(a);
+        if (a.type === 'stamp' || a.type === 'note' || a.type === 'callout'){ fitStamp(a); if (a.type === 'callout') a.w = Math.max(a.w, a.size*3); }
         renderLayer(p);
       }
     });
@@ -1258,6 +1551,17 @@ function renderProps(){
   $('#msUnit') && ($('#msUnit').onchange = e => { S.scale.unit = e.target.value; saveScale(); S.pages.forEach(pp => renderLayer(pp)); });
   $('#msCal') && ($('#msCal').onclick = () => { setTool('dim'); S.calibrating = true; toast('図面の中で長さがわかる線（通り芯間など）をなぞってください', 5000); });
   $('#aSeal') && ($('#aSeal').onclick = () => openSeal(p, a));
+  if (a && a.type === 'issue'){
+    let pushedT = false;
+    $('#isText').oninput = e => { if (!pushedT){ pushUndo(); pushedT = true; } a.text = e.target.value; renderLayer(p); };
+    $('#isText').onkeydown = e => e.stopPropagation();
+    $('#isText').onblur = () => { pushedT = false; renderThumbBadge(p); };
+    $('#isNo').onchange = e => { const v = Math.round(+e.target.value); if (v > 0){ pushUndo(); a.n = v; renderLayer(p); } };
+    $('#isDone').onchange = e => { pushUndo(); a.done = e.target.checked; renderLayer(p); };
+    $('#isList').onclick = openIssues;
+  }
+  box.querySelectorAll('[data-by]').forEach(cb => cb.onchange = () => { cb.checked ? S.hideBy.delete(cb.dataset.by) : S.hideBy.add(cb.dataset.by); S.pages.forEach(pp => renderLayer(pp)); });
+  $('#byColor') && ($('#byColor').onchange = e => { S.byColor = e.target.checked; S.pages.forEach(pp => renderLayer(pp)); });
   $('#aDup') && ($('#aDup').onclick = () => { copyAnn(); pasteAnn(); });
 }
 function hintFor(k){
@@ -1277,6 +1581,11 @@ function hintFor(k){
     textsel: 'コピーしたい文字をドラッグで囲むと、クリップボードにコピーします。Ctrl+V で Excel や Word に貼れます。',
     dim: 'ドラッグで距離を測ります（水平・垂直に吸着、Alt で自由、Shift で45°単位）。縮尺は図面の縮尺（1/100 なら 100）。わからないときは「寸法がわかる線で縮尺を合わせる」。',
     area: 'クリックで頂点を置き、ダブルクリック（または Enter）で確定します。Esc で取り消し。',
+    angle: '1点目 → 角の頂点 → 2点目 の順にクリックすると角度を書き込みます。Esc で取り消し。',
+    cloud: 'ドラッグで囲むと雲マークになります。角のハンドルで大きさを変更。',
+    callout: '指したい所からドラッグして、文字を置きたい所で離します（クリックだけなら右上に置きます）。文字はダブルクリックで書き換え。先端の丸で指す所を変更、箱をドラッグで箱だけ移動（Shift で全体）。',
+    issue: 'クリックで番号付きの丸を置きます（番号は自動で続き）。内容と「対応済」はこの欄で。上の「指摘一覧」で一覧・Excel 用の書き出し。',
+    laser: '押している間、指した所が赤く光ります。共有中は相手の画面にも出ます（書き込みには残りません）。',
   }[k] || '';
 }
 function fitStamp(a){ const m = measureText(a.text, a.font, a.size); const pad = a.size*0.35; a.w = m.w + pad*2; a.h = m.h + pad*2; }
@@ -1296,24 +1605,15 @@ function pasteAnn(){
 }
 
 // ===== 画像・スタンプ =====
-$('#bImage').onclick = () => { if (!S.pages.length) return toast('先にPDFを開いてください'); $('#fImage').click(); };
-$('#fImage').onchange = async e => {
-  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
-  try {
-    busy(true);
-    const data = new Uint8Array(await f.arrayBuffer());
-    const info = await call('image', {data});
-    imageURLs[info.id] = URL.createObjectURL(f);
-    const p = pageById(S.cur) || S.pages[0]; const [W,H] = vis(p);
-    let w = Math.min(W*0.4, info.w*0.75), h = w * info.h / info.w;
-    if (h > H*0.5){ h = H*0.5; w = h * info.w / info.h; }
-    pushUndo();
-    const c = visibleCenter(p);
-    const a = {id:nid(), type:'image', img:info.id, x:c[0]-w/2, y:c[1]-h/2, w, h, ratio:info.w/info.h};
-    p.anns.push(a); S.sel = {pid:p.id, aid:a.id}; setTool('select'); renderLayer(p); renderProps(); renderThumbBadge(p);
-  } catch(err){ alert('画像を読み込めません: ' + err.message); }
-  finally { busy(false); }
+$('#bImage').onclick = e => {
+  if (!S.pages.length) return toast('先にPDFを開いてください');
+  showMenu(e.currentTarget, [
+    ['画像ファイルを選ぶ…', () => $('#fImage').click()],
+    ['写真を撮る（iPad のカメラ）', () => $('#fCamera').click()],
+    ['スクショ・コピーした画像を貼る（Ctrl+V）', pasteFromClipboard],
+  ]);
 };
+$('#fImage').onchange = $('#fCamera').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) placeImageFile(f); };
 function visibleCenter(p){
   const el = pageEl(p.id), r = el.getBoundingClientRect(), v = viewer.getBoundingClientRect();
   const [W,H] = vis(p);
@@ -1325,7 +1625,7 @@ function today(){ const d = new Date(); return `${d.getFullYear()}.${String(d.ge
 function wareki(){ const d = new Date(); return `令和${d.getFullYear()-2018}年${d.getMonth()+1}月${d.getDate()}日`; }
 $('#bStamp').onclick = e => {
   if (!S.pages.length) return toast('先にPDFを開いてください');
-  const items = [['承認'],['確認済'],['済'],['受領'],['社外秘'],['控'],['DRAFT'],['日付 '+today(), today()],[wareki()],['チェック ✓','✓']];
+  const items = [['確認済'],['NG'],['要確認'],['修正'],['保留'],['承認'],['済'],['受領'],['社外秘'],['控'],['DRAFT'],['日付 '+today(), today()],[wareki()],['チェック ✓','✓']];
   showMenu(e.currentTarget, [
     ...items.map(([l, t]) => [l, () => placeStamp(t || l)]), '-',
     ['文字を入力…', () => { const t = prompt('スタンプの文字'); if (t) placeStamp(t); }],
@@ -1339,6 +1639,41 @@ function placeStamp(text){
   fitStamp(a); const c = visibleCenter(p); a.x = c[0]-a.w/2; a.y = c[1]-a.h/2;
   p.anns.push(a); S.sel = {pid:p.id, aid:a.id}; setTool('select'); renderLayer(p); renderProps(); renderThumbBadge(p);
 }
+
+// ===== 指摘の一覧 =====
+function openIssues(){ renderIssues(); $('#dIssues').showModal(); }
+function renderIssues(){
+  const only = $('#isOpenOnly').checked, all = allIssues(), list = only ? all.filter(o => !o.a.done) : all;
+  $('#isCount').textContent = `全 ${all.length} 件・未対応 ${all.filter(o => !o.a.done).length} 件`;
+  $('#isTable tbody').innerHTML = list.length ? list.map(o => `<tr data-pid="${o.p.id}" data-aid="${o.a.id}" class="${o.a.done ? 'done' : ''}">
+    <td class="no"><b style="background:${issueColor(o.a)}">${o.a.n || ''}</b></td><td>${o.page}</td><td class="tx">${esc(o.a.text || '（内容なし）').replace(/\n/g, '<br>')}</td>
+    <td><input type="checkbox" data-done ${o.a.done ? 'checked' : ''}></td><td>${esc(o.a.by || '')}</td></tr>`).join('')
+    : `<tr><td colspan="5" style="color:var(--muted);padding:16px">指摘はまだありません。ツールバーの「指摘」でページをクリックすると番号を置けます。</td></tr>`;
+}
+$('#bIssues').onclick = () => { if (!S.pages.length) return toast('先にPDFを開いてください'); openIssues(); };
+$('#isOpenOnly').onchange = renderIssues;
+$('#isTable').addEventListener('click', e => {
+  const tr = e.target.closest('tr[data-aid]'); if (!tr) return;
+  const p = pageById(tr.dataset.pid), a = p?.anns.find(x => x.id === tr.dataset.aid); if (!a) return;
+  if (e.target.matches('[data-done]')){ pushUndo(); a.done = e.target.checked; renderLayer(p); renderIssues(); renderProps(); return; }
+  $('#dIssues').close();
+  S.sel = {pid:p.id, aid:a.id}; setCurrent(p.id);
+  const el = pageEl(p.id); if (el) viewer.scrollTo({top: el.offsetTop + a.y*S.zoom - viewer.clientHeight/3, left: Math.max(0, el.offsetLeft + a.x*S.zoom - viewer.clientWidth/2), behavior:'smooth'});
+  renderLayer(p); renderProps();
+});
+$('#isRenum').onclick = () => {
+  const list = []; S.pages.forEach(p => p.anns.filter(a => a.type === 'issue').sort((a, b) => a.y - b.y || a.x - b.x).forEach(a => list.push({p, a})));
+  if (!list.length) return;
+  pushUndo(); list.forEach((o, i) => o.a.n = i + 1);
+  new Set(list.map(o => o.p)).forEach(p => renderLayer(p)); renderIssues(); renderProps();
+};
+$('#isCsv').onclick = async () => {
+  const q = v => '"' + String(v ?? '').replace(/"/g, '""') + '"';
+  const rows = [['No.', 'ページ', '内容', '状態', '書いた人'], ...allIssues().map(o => [o.a.n, o.page, o.a.text || '', o.a.done ? '対応済' : '未対応', o.a.by || ''])];
+  const csv = '\ufeff' + rows.map(r => r.map(q).join(',')).join('\r\n');
+  const base = String(S.fileName || '指摘').replace(/\.pdf$/i, '');
+  await saveBlob(base + '_指摘一覧.csv', async () => new Blob([csv], {type:'text/csv'}), {description:'CSV（Excel で開けます）', accept:{'text/csv':['.csv']}});
+};
 
 // ===== メニュー =====
 function showMenu(anchor, items){
@@ -1539,17 +1874,19 @@ viewer.addEventListener('wheel', e => { if (e.ctrlKey){ e.preventDefault(); setZ
 // ===== 保存 =====
 async function exportSpec(pages, opts){
   const used = new Set(pages.flatMap(p => p.anns.filter(a => a.font).map(a => a.font)));
+  if (pages.some(p => p.anns.some(a => PRIM_TYPES.has(a.type)))){ used.add('gothic'); used.add('gothic-b'); }
   await Promise.all([...used].filter(k => FONTS[k]?.web).map(fontReady));
   const marks = pages.map(p => pageMarks(S.pages.indexOf(p)));
   await Promise.all([...new Set(marks.flat().map(m => m.font))].filter(k => FONTS[k]?.web).map(fontReady));
   opts = {...opts, marks};
   return {pages: pages.map(p => ({src:p.src, index:p.index, rot:p.rot, w:p.bw, h:p.bh, bookmark:p.bookmark || '', ocr:ocrLines(p),
-    annotations: p.anns.filter(a => !((a.type === 'text' || a.type === 'note') && !a.text.trim())).map(a => {
+    annotations: p.anns.filter(a => !((a.type === 'text' || a.type === 'note' || a.type === 'callout') && !String(a.text || '').trim())).map(a => {
       const o = {...a};
       if (a.type === 'text' || a.type === 'edittext'){ o.baseline = baselineRatio(a.font); o.lineHeight = LH; }
       if (a.type === 'stamp' || a.type === 'note'){ o.baseline = baselineRatio(a.font); o.lineHeight = LH; o.pad = a.size*0.35; }
       if (a.type === 'text' || a.type === 'note'){ const m = measureText(a.text || ' ', a.font, a.size); o.bw = m.w; o.bh = m.h; }
       if (a.type === 'dim' || a.type === 'area'){ const lb = measureLabel(a); o.label = lb.text; o.lx = lb.x; o.ly = lb.y; }
+      if (PRIM_TYPES.has(a.type)) o.prims = primsOf(a);
       return o;
     })})), options: opts};
 }
@@ -1685,12 +2022,12 @@ addEventListener('keydown', e => {
   if (c && k === 'f'){ e.preventDefault(); openFind(); return; }
   if (k === 'f3'){ e.preventDefault(); F.hits.length ? gotoHit(F.idx + (e.shiftKey ? -1 : 1)) : openFind(); return; }
   if (S.tool === 'area' && AR.pid && k === 'enter'){ e.preventDefault(); finishArea(); return; }
-  if (S.tool === 'area' && AR.pid && k === 'escape'){ e.preventDefault(); cancelArea(); return; }
+  if (AR.pid && k === 'escape'){ e.preventDefault(); cancelArea(); return; }
   if (!S.sel && (k === 'pagedown' || k === 'pageup')){ e.preventDefault(); gotoIndex(curIndex() + (k === 'pagedown' ? 1 : -1)); return; }
   if (!S.sel && (k === 'home' || k === 'end')){ e.preventDefault(); gotoIndex(k === 'home' ? 0 : S.pages.length - 1); return; }
   if (c && k === 'p'){ e.preventDefault(); printPDF(); return; }
   if (c && k === 'c'){ copyAnn(); return; }
-  if (c && k === 'v'){ e.preventDefault(); pasteAnn(); return; }
+  if (c && k === 'v') return;   // paste イベントで処理（スクショの画像・コピーした注釈）
   if (c && (k === '+' || k === '=' || k === ';')){ e.preventDefault(); setZoom(S.zoom*1.2); return; }
   if (c && k === '-'){ e.preventDefault(); setZoom(S.zoom/1.2); return; }
   if (c && k === 'a' && document.activeElement === thumbsEl){ e.preventDefault(); S.selPages = new Set(S.pages.map(p => p.id)); renderThumbs(); return; }
@@ -1708,7 +2045,7 @@ addEventListener('keydown', e => {
   }
   if (k === 'escape'){ if (S.sel){ const p = pageById(S.sel.pid); S.sel = null; p && renderLayer(p); renderProps(); } else setTool('select'); return; }
   if (c || e.altKey) return;
-  const map = {k:'hlpen', x:'eraser', q:'lasso', v:'select', t:'text', e:'edittext', w:'whiteout', h:'highlight', r:'rect', o:'ellipse', l:'line', a:'arrow', p:'ink', b:'redact', n:'note', c:'textsel', m:'dim', g:'area'};
+  const map = {k:'hlpen', x:'eraser', q:'lasso', v:'select', t:'text', e:'edittext', w:'whiteout', h:'highlight', r:'rect', o:'ellipse', l:'line', a:'arrow', p:'ink', b:'redact', n:'note', c:'textsel', m:'dim', g:'area', u:'angle', d:'cloud', j:'callout', i:'issue', z:'laser'};
   if (map[k]) setTool(map[k]);
 });
 $('#bUndo').onclick = undo; $('#bRedo').onclick = redo;
@@ -2209,7 +2546,7 @@ setTool('select'); updateButtons();
 $('#stMsg').textContent = 'PDFエンジンを準備中…（初回は10秒ほどかかります）';
 fontReady('gothic');
 </script>
-<script src="notebook.js?v=20261201f"></script>
-<script src="sync.js?v=20261201f"></script>
+<script src="notebook.js?v=20261202a"></script>
+<script src="sync.js?v=20261202a"></script>
 </body>
 </html>

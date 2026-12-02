@@ -212,7 +212,7 @@ async function onData(m, c){
   switch (m.t){
     case 'hello': return onHello(m, c);
     case 'welcome':
-      c.ok = true; c.who = m.name; SY.status = ''; ui();
+      c.ok = true; c.who = m.name; SY.status = ''; ui(); sendView(true);
       if (m.wantPending){ flush(); SY.q = SY.q.then(() => c.send({t: 'pdone'})); }   // つなぎ直し：切れている間の変更を先に送る
       return;
     case 'pdone': return startDoc(c);
@@ -220,7 +220,7 @@ async function onData(m, c){
     case 'need': if (SY.role === 'host' && !S.pages.length && SY.hdoc){ c.send({t: 'away'}); return; } return sendFull(c);
     case 'away': SY.hostAway = true; ui(); return;
     case 'back': SY.hostAway = false; if (m.docId === SY.docId && localShared()) flush(); else if (localShared()) c.send({t: 'need'}); ui(); return;
-    case 'full': await applyFull(m); toast(`${c.who || '相手'}の内容を受け取りました`); ui(); return;
+    case 'full': await applyFull(m); toast(`${c.who || '相手'}の内容を受け取りました`); ui(); sendView(true); return;
     case 'diff': return applyRemote(fromWire(m.d), c);
     case 'file': SY.recv.set(m.key, {name: m.name, n: m.n, size: m.size, parts: [], got: 0}); progress(m.key); return;
     case 'chunk': {
@@ -243,6 +243,10 @@ async function onData(m, c){
       return;
     }
     case 'live': return showRemoteLive(c, m);
+    case 'laser':
+      if (localShared() && m.x != null && pageById(m.pid)) laserDot(m.pid, m.x, m.y, '#ff1a1a', m.who);
+      relay(m, c); return;
+    case 'view': onView(m); relay(m, c); return;
   }
 }
 function startDoc(c){
@@ -259,7 +263,7 @@ function onHello(m, c){
     const wantPending = !!(m.pending && m.docId && m.docId === SY.docId && localShared());
     c.send({t: 'welcome', name: myName(), wantPending});
     if (!wantPending) startDoc(c);
-    toast(`${c.who}とつながりました`); ui();
+    toast(`${c.who}とつながりました`); ui(); sendView(true);
   };
   if (ok) return accept();
   askAllow(m.name, yes => { if (yes) accept(); else { c.send({t: 'deny'}); setTimeout(() => c.close(), 300); } });
@@ -292,6 +296,39 @@ function showRemoteLive(c, m){
   r.el.innerHTML = window.inkSVG(m.a);
 }
 
+// ===== レーザーポインター・相手が見ているページ =====
+function relay(m, from){ if (SY.role === 'host') for (const c of live()) if (c !== from) c.send(m); }   // ホストは他の端末へ中継
+let laserLast = 0;
+window.onLaser = (pid, x, y) => {
+  if (!live().length || !localShared()) return;
+  const now = performance.now(); if (x != null && now - laserLast < 30) return; laserLast = now;
+  const m = {t: 'laser', pid, x, y, who: myName()}; for (const c of live()) c.send(m);
+};
+SY.follow = ss('follow') === '1';
+SY.where = new Map();   // 名前 → 見ているページ id
+let viewSent = null, viewT = 0;
+function sendView(force){
+  clearTimeout(viewT);
+  viewT = setTimeout(() => {
+    if (!live().length || !localShared() || !S.cur || (!force && S.cur === viewSent)) return;
+    viewSent = S.cur; const m = {t: 'view', pid: S.cur, who: myName()}; for (const c of live()) c.send(m);
+  }, 250);
+}
+function onView(m){
+  if (!m.who) return;
+  SY.where.set(m.who, m.pid); markThumbs();
+  if (popOpen) renderPop();
+  if (SY.follow && localShared() && m.pid !== S.cur && pageById(m.pid)) scrollToPage(m.pid);
+}
+function markThumbs(){
+  thumbsEl.querySelectorAll('.sy-there').forEach(el => el.remove());
+  if (!live().length) return;
+  const by = new Map(); for (const [who, pid] of SY.where) by.set(pid, [...(by.get(pid) || []), who]);
+  for (const [pid, names] of by){ const tw = thumbsEl.querySelector(`.thumb[data-pid="${pid}"] .tw`); if (tw) tw.insertAdjacentHTML('beforeend', `<span class="sy-there" title="${esc(names.join('・'))}が見ています">${esc(names.join('・'))}</span>`); }
+}
+{ const o = window.setCurrent; window.setCurrent = function(){ const r = o.apply(this, arguments); sendView(); return r; }; }
+{ const o = window.renderThumbs; window.renderThumbs = function(){ const r = o.apply(this, arguments); markThumbs(); return r; }; }
+
 // ===== 元に戻す：自分の操作だけを戻す（相手の変更は写しにも当てる） =====
 window.snapshot = () => JSON.stringify({pages: S.pages, marks: S.marks, rseq: SY.seq});
 const _restore = window.restore;
@@ -321,6 +358,7 @@ function conn(c){
     if (!c.up && !SY.conns.includes(c)) return;
     c.up = false; SY.conns = SY.conns.filter(x => x !== c);
     if (c.ok) toast(`${c.who || '相手'}との接続が切れました`);
+    if (c.who) SY.where.delete(c.who); if (!SY.conns.length) SY.where.clear(); markThumbs();
     ui();
     if (SY.role === 'guest' && SY.want) retry();
   };
@@ -419,6 +457,12 @@ async function renderPop(){
     if (SY.role === 'guest' && SY.hostAway) h += `<div class="sy-state wait"><i></i>共有元は一覧を表示しています。データを開くと再開します</div>`;
     else if (SY.role === 'host' && !localShared()) h += `<div class="sy-state wait"><i></i>一覧を表示中です。データを開くと、相手にもそのデータが表示されます</div>`;
     else if (SY.role === 'guest' && !localShared()) h += `<div class="sy-state wait"><i></i>共有中のデータを開いていません</div><div class="sy-btns"><button class="tb primary" data-goshared>共有中のデータを開く</button></div>`;
+    if (localShared()){
+      const wh = [...SY.where].filter(([, pid]) => pageById(pid)).map(([who, pid]) => `${esc(who)}：${S.pages.findIndex(p => p.id === pid) + 1} ページ目`);
+      h += `<div class="sy-follow"><label><input type="checkbox" id="syFollow" ${SY.follow ? 'checked' : ''}> 相手がめくったページに付いていく</label>
+        ${wh.length ? `<div class="sy-d">いま見ているページ　${wh.join('　')}</div>` : ''}
+        <div class="sy-d">「レーザー」ツールで指した所は相手の画面にも出ます。</div></div>`;
+    }
     if (SY.role === 'host') h += linkBox() + `<div class="sy-code sm">コード <b>${SY.code}</b></div>`;
     h += `<div class="sy-btns"><button class="tb" data-stop>切断する</button></div>`;
   } else if (SY.role === 'host'){
@@ -469,6 +513,11 @@ async function copyLink(){
   try { await navigator.clipboard.writeText(t); toast('共有リンクをコピーしました'); }
   catch(e){ const el = pop.querySelector('#syLink'); if (el){ el.select(); document.execCommand('copy'); toast('共有リンクをコピーしました'); } }
 }
+pop.addEventListener('change', e => {
+  if (e.target.id !== 'syFollow') return;
+  SY.follow = e.target.checked; ss('follow', SY.follow ? '1' : null);
+  if (SY.follow){ const last = [...SY.where.values()].pop(); if (last && pageById(last) && last !== S.cur) scrollToPage(last); }
+});
 pop.addEventListener('input', e => { if (e.target.id === 'syName'){ try { localStorage.setItem('inklink.name', e.target.value.trim()); } catch(err){} } });
 pop.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'syCode') join(e.target.value); e.stopPropagation(); });
 addEventListener('pointerdown', e => { if (popOpen && !e.target.closest('#syncPop,#bSync,.sy-ask')) closePop(); });

@@ -380,6 +380,37 @@ def draw_measure(page, a, derot):
                          rotate=page.rotation, **page_font(page, font))
 
 
+def draw_prims(page, a, derot):
+    """雲マーク・引出線付きの文字・指摘番号・角度：画面側（primsOf）で計算した線・丸・四角・文字を描く。"""
+    for q in a.get("prims") or []:
+        k = q.get("k")
+        col = hex2rgb(q["color"]) if q.get("color") else None
+        fill = hex2rgb(q["fill"]) if q.get("fill") else None
+        w = float(q.get("width", 1) or 1)
+        if k == "poly":
+            pts = [pymupdf.Point(x, y) * derot for x, y in q["pts"]]
+            if len(pts) >= 2:
+                page.draw_polyline(pts, color=col, fill=fill, width=w, closePath=bool(q.get("close")),
+                                   lineCap=1, lineJoin=1)
+        elif k == "circle":
+            page.draw_circle(pymupdf.Point(q["cx"], q["cy"]) * derot, float(q["r"]), color=col, fill=fill,
+                             width=w if col else 0)
+        elif k == "rect":
+            r = pymupdf.Rect(q["x"], q["y"], q["x"] + q["w"], q["y"] + q["h"]) * derot
+            page.draw_rect(r, color=col, fill=fill, width=w)
+        elif k == "text":
+            text = str(q.get("text", ""))
+            if not text:
+                continue
+            size = float(q.get("size", 10))
+            font = q.get("font", "gothic")
+            x = float(q["x"])
+            if q.get("anchor") == "middle":
+                x -= text_width(text, font, size) / 2
+            page.insert_text(pymupdf.Point(x, float(q["y"])) * derot, text, fontsize=size,
+                             color=hex2rgb(q.get("color")), rotate=page.rotation, **page_font(page, font))
+
+
 def draw_ocr(page, lines):
     """文字認識（OCR）の結果を見えない文字として重ねる（検索・コピーできるPDFになる）。"""
     derot = page.derotation_matrix
@@ -585,6 +616,8 @@ def apply_annotations(page, anns, native=False):
             draw_seal(page, a, derot)
         elif t in ("dim", "area"):
             draw_measure(page, a, derot)
+        elif a.get("prims"):
+            draw_prims(page, a, derot)
         elif t == "whiteout":
             page.draw_rect(vrect(a, derot), color=None, fill=hex2rgb(a.get("fill"), (1, 1, 1)))
         elif t == "rect":
@@ -785,6 +818,9 @@ def fonts_needed(spec):
                 keys.add(a.get("font", "gothic"))
             if a.get("type") in ("dim", "area") and a.get("label"):
                 keys.add("gothic")
+            for q in a.get("prims") or []:
+                if q.get("k") == "text":
+                    keys.add(q.get("font", "gothic"))
     if any(pg.get("ocr") for pg in spec["pages"]):
         keys.add("gothic")
     o = spec.get("options") or {}

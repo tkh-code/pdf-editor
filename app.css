@@ -210,3 +210,8 @@ dialog .btns .ok{background:var(--accent);border-color:var(--accent)}
 .sy-name{display:flex;align-items:center;gap:8px;margin:0 0 10px;font-size:12.5px;color:var(--muted)}
 .sy-name input{flex:1;min-width:0;padding:6px 8px;border:1px solid var(--line2);border-radius:8px;font-size:13px}
 #syncPop{max-height:calc(100vh - 80px);overflow-y:auto}
+/* 相手が見ているページ・付いていく */
+.thumb .tw{position:relative}
+.sy-there{position:absolute;left:2px;bottom:2px;max-width:calc(100% - 4px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;background:#ff5a1f;color:#fff;font-size:10px;line-height:15px;padding:0 5px;border-radius:8px;pointer-events:none}
+.sy-follow{margin:10px 0;padding:8px 10px;border:1px solid var(--line,#ddd);border-radius:8px}
+.sy-follow label{display:flex;align-items:center;gap:6px;font-weight:600}
