@@ -7,7 +7,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="very goodnote"><meta name="apple-mobile-web-app-status-bar-style" content="default"><meta name="theme-color" content="#ffffff">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="notebook.css?v=20261202e">
+<link rel="stylesheet" href="notebook.css?v=20261202f">
 <style>
 @font-face{font-family:"PE Gothic";src:url(fonts/BIZUDPGothic-Regular.ttf) format("truetype");font-weight:400;font-display:swap}
 @font-face{font-family:"PE Gothic";src:url(fonts/BIZUDPGothic-Bold.ttf) format("truetype");font-weight:700;font-display:swap}
@@ -65,6 +65,7 @@ button,select,input{font:inherit}
 .ann.whiteout.sel{outline:1.5px solid var(--sel)}
 .ann.stamp{display:flex;align-items:center;justify-content:center;border-style:solid}
 .ann img{width:100%;height:100%;display:block;pointer-events:none}
+.ann.hlflat{mix-blend-mode:darken}
 .ann svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none}
 .mask{position:absolute;background:#fff;pointer-events:none}
 .h{position:absolute;width:10px;height:10px;background:#fff;border:1.5px solid var(--sel);border-radius:2px;z-index:5}
@@ -183,7 +184,7 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
 #dwSetup summary{cursor:pointer;color:var(--sel)}
 #dwSetup ol{margin:6px 0 0;padding-left:20px;line-height:1.7}
 </style>
-<link rel="stylesheet" href="app.css?v=20261202e">
+<link rel="stylesheet" href="app.css?v=20261202f">
 </head>
 <body>
 <div id="app">
@@ -422,7 +423,7 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
 
 <script>
 'use strict';
-const APP_VER = '20261202e';   // 更新したら変える（古い worker.js が使われないように）
+const APP_VER = '20261202f';   // 更新したら変える（古い worker.js が使われないように）
 // ===== 状態 =====
 const FONTS = {
   'gothic':   {label:'ゴシック',       css:'"PE Gothic"', weight:400, web:true},
@@ -708,7 +709,9 @@ function renderLayer(p, el){
   const z = S.zoom;
   // 白塗り・マーカーは下、その他は上
   const order = a => ((a.type === 'whiteout' || a.type === 'redact') ? 0 : (a.type === 'highlight' || a.hl) ? 1 : 2);
-  const list = [...p.anns].sort((a,b) => order(a) - order(b));
+  for (const a of p.anns) if (a.layer === undefined) a.layer = S.layer || '';   // レイヤー（新しく書いたものは今のレイヤーへ）
+  const lyi = window.layerIndex || (() => 0);
+  const list = [...p.anns].sort((a,b) => order(a) - order(b) || lyi(a.layer) - lyi(b.layer));
   // 文字修正の元文字を隠すマスク
   for (const a of p.anns) if (a.type === 'edittext'){
     const m = document.createElement('div'); m.className = 'mask';
@@ -719,6 +722,7 @@ function renderLayer(p, el){
   for (const a of list){
     if (a.by === undefined) a.by = myAuthor();   // 書いた人（共有中の色分け・表示の切り替えに使う）
     if (a.by && S.hideBy.has(a.by) && !(S.sel && S.sel.aid === a.id)) continue;
+    if (S.hideLayers.has(a.layer || '') && !(S.sel && S.sel.aid === a.id)) continue;
     const b = annBox(a);
     const d = document.createElement('div');
     d.className = 'ann ' + a.type + (S.sel && S.sel.aid === a.id ? ' sel' : '');
@@ -775,7 +779,10 @@ function renderLayer(p, el){
         if (a.done) d.classList.add('done');
         break;
       }
-      case 'highlight': d.style.background = a.color; d.style.opacity = a.opacity ?? .35; break;
+      case 'highlight':   // 重ね塗りでなければ、重なっても濃くならない（不透明の色を「比較（暗）」で重ねる）
+        if (a.stack){ d.style.background = a.color; d.style.opacity = a.opacity ?? .35; }
+        else { d.style.background = flatColor(a.color, a.opacity ?? .35); d.classList.add('hlflat'); }
+        break;
       case 'rect': case 'ellipse':
         if (dashAttr(a)){   // 点線・鎖線は SVG で描く
           const w = +a.width || 1, i = w / 2;
@@ -790,7 +797,7 @@ function renderLayer(p, el){
       case 'image': { const im = new Image(); im.src = imageURLs[a.img] || ''; d.appendChild(im); break; }
       case 'line': case 'arrow': case 'ink': {
         let inner;
-        if (a.type === 'ink') inner = inkSVG(a);
+        if (a.type === 'ink'){ inner = inkSVG(a); if (a.hl && !a.stack) d.classList.add('hlflat'); }
         else {
           inner = `<line x1="${a.x1}" y1="${a.y1}" x2="${a.x2}" y2="${a.y2}" stroke="${a.color}" stroke-width="${a.width}" stroke-linecap="round"${dashAttr(a)}/>`;
           if (a.type === 'arrow') inner += arrowHead(a).map(([x,y]) => `<line x1="${a.x2}" y1="${a.y2}" x2="${x}" y2="${y}" stroke="${a.color}" stroke-width="${a.width}" stroke-linecap="round"/>`).join('');
@@ -1041,6 +1048,13 @@ function laserDot(pid, x, y, color, who){
 // ===== 書いた人 =====
 const myAuthor = () => { try { return (localStorage.getItem('inklink.name') || '').trim() || (/iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1) ? 'iPad' : 'PC'); } catch(e){ return 'PC'; } };
 S.hideBy = new Set(); S.byColor = false;
+S.layer = ''; S.hideLayers = new Set(); S.layerExtra = [];   // レイヤー：今書くレイヤー・隠すレイヤー・まだ空のレイヤー
+// 不透明度 op の色を白地に置いたときの色（蛍光ペンの重なりを均一にする）
+function flatColor(c, op){
+  const m = /^#?([0-9a-f]{6})$/i.exec(c || ''); if (!m) return c;
+  const n = parseInt(m[1], 16), f = v => Math.round(255 - (op ?? .35) * (255 - v)).toString(16).padStart(2, '0');
+  return '#' + f(n >> 16 & 255) + f(n >> 8 & 255) + f(n & 255);
+}
 function authorColor(name){ let h = 0; for (const c of String(name)) h = (h * 31 + c.codePointAt(0)) % 360; return `hsl(${h},75%,45%)`; }
 function authorsInDoc(){ const m = new Map(); for (const p of S.pages) for (const a of p.anns) if (a.by) m.set(a.by, (m.get(a.by) || 0) + 1); return m; }
 
@@ -1485,6 +1499,7 @@ function renderProps(){
     if ('fill' in target && !['whiteout','redact','note','area'].includes(kind)) fields.push(['fill', '塗りつぶし', `<label><input type="checkbox" data-k="fillOn" ${target.fill?'checked':''}> </label><input type="color" data-k="fill" value="${target.fill || '#ffffff'}">`]);
     if (['whiteout','redact','note','area'].includes(kind)) fields.push(['fill', kind === 'note' ? '付箋の色' : '塗る色', `<input type="color" data-k="fill" value="${target.fill || '#ffffff'}">`]);
     if ('opacity' in target) fields.push(['opacity', '濃さ', `<input type="range" data-k="opacity" min="0.1" max="1" step="0.05" value="${target.opacity}">`]);
+    if (kind === 'hlpen' || kind === 'highlight' || (a && (a.hl || a.type === 'highlight'))) fields.push(['stack', '重ね塗り', `<label title="オン：重なった所が濃くなる　オフ：重なっても同じ濃さ"><input type="checkbox" data-k="stack" ${target.stack ? 'checked' : ''}> 重なりを濃くする</label>`]);
   }
   h += fields.map(([k, l, inp]) => `<div class="row"><label>${l}</label><span>${inp}</span></div>`).join('');
   if (a && a.type === 'issue'){
@@ -1532,7 +1547,8 @@ function renderProps(){
       let v = inp.type === 'number' || inp.type === 'range' ? parseFloat(inp.value) : inp.value;
       if (a && !pushed){ pushUndo(); pushed = true; }
       const t = a || target;
-      if (k === 'fillOn'){ t.fill = inp.checked ? (box.querySelector('[data-k=fill]').value) : ''; }
+      if (k === 'stack'){ if (inp.checked) t.stack = true; else delete t.stack; }
+      else if (k === 'fillOn'){ t.fill = inp.checked ? (box.querySelector('[data-k=fill]').value) : ''; }
       else if (k === 'fill' && kind !== 'whiteout'){ box.querySelector('[data-k=fillOn]').checked = true; t.fill = v; }
       else t[k] = v;
       if (a){
@@ -2546,7 +2562,7 @@ setTool('select'); updateButtons();
 $('#stMsg').textContent = 'PDFエンジンを準備中…（初回は10秒ほどかかります）';
 fontReady('gothic');
 </script>
-<script src="notebook.js?v=20261202e"></script>
-<script src="sync.js?v=20261202e"></script>
+<script src="notebook.js?v=20261202f"></script>
+<script src="sync.js?v=20261202f"></script>
 </body>
 </html>

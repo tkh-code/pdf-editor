@@ -579,13 +579,71 @@ def draw_paper(page, kind):
     sh.commit(overlay=False)
 
 
+def flat_key(a):
+    return (a["type"], str(a.get("color", "")).lower(), float(a.get("opacity", 0.35) or 0.35),
+            float(a.get("width", 10) or 10) if a["type"] == "ink" else 0)
+
+
+def draw_flat_group(page, group, derot):
+    """重ね塗りでない蛍光ペン・マーカー：同じ色・濃さ・太さを 1 つの図形にまとめて描く（重なっても濃くならない）。"""
+    a0 = group[0]
+    col = hex2rgb(a0.get("color"), (1, 0.9, 0))
+    op = float(a0.get("opacity", 0.35) or 0.35)
+    sh = page.new_shape()
+    if a0["type"] == "ink":
+        for a in group:
+            pts = [pymupdf.Point(x, y) * derot for x, y in a["points"]]
+            if len(pts) >= 2:
+                sh.draw_polyline(pts)
+        sh.finish(color=col, fill=None, width=float(a0.get("width", 10) or 10), stroke_opacity=op,
+                  lineCap=1, lineJoin=1, closePath=False)
+    else:
+        for a in group:
+            sh.draw_rect(vrect(a, derot))
+        sh.finish(color=None, fill=col, fill_opacity=op)
+    sh.commit()
+
+
+def add_flat_native(page, group, derot):
+    """注釈で保存するとき：重ね塗りでない蛍光ペンは 1 つのインク注釈（複数の線）にまとめる。"""
+    a0 = group[0]
+    an = page.add_ink_annot([[tuple(pymupdf.Point(x, y) * derot) for x, y in a["points"]] for a in group])
+    an.set_colors(stroke=hex2rgb(a0.get("color"), (1, 0.9, 0)))
+    an.set_border(width=float(a0.get("width", 10) or 10))
+    an.set_opacity(float(a0.get("opacity", 0.35) or 0.35))
+    an.set_info(title="PDF編集ソフト")
+    an.update()
+
+
+def group_flat(anns):
+    """重ね塗りでない蛍光ペン・マーカーを、最初に出てきた位置で 1 つにまとめる。"""
+    out, groups = [], {}
+    for a in anns:
+        if a.get("flat") and a["type"] in ("ink", "highlight"):
+            k = flat_key(a)
+            if k in groups:
+                groups[k].append(a)
+                continue
+            groups[k] = [a]
+            out.append({"type": "flatgroup", "items": groups[k]})
+        else:
+            out.append(a)
+    return out
+
+
 def apply_annotations(page, anns, native=False):
     derot = page.derotation_matrix
+    anns = group_flat(anns)
     if native:
         for a in anns:
-            if a["type"] in NATIVE:
+            if a["type"] == "flatgroup" and a["items"][0]["type"] == "ink":
+                add_flat_native(page, a["items"], derot)
+            elif a["type"] == "flatgroup":
+                for x in a["items"]:
+                    add_native(page, x, derot)
+            elif a["type"] in NATIVE:
                 add_native(page, a, derot)
-        anns = [a for a in anns if a["type"] not in NATIVE]
+        anns = [a for a in anns if a["type"] != "flatgroup" and a["type"] not in NATIVE]
     # 1) 既存テキストの置換：先に墨消し（文字だけ除去）
     redacts = [a for a in anns if a["type"] == "edittext"]
     if redacts:
@@ -603,6 +661,9 @@ def apply_annotations(page, anns, native=False):
                               graphics=pymupdf.PDF_REDACT_LINE_ART_REMOVE_IF_TOUCHED)
     for a in anns:
         t = a["type"]
+        if t == "flatgroup":
+            draw_flat_group(page, a["items"], derot)
+            continue
         if t in ("text", "edittext", "stamp", "note"):
             if t == "stamp":
                 r = vrect(a, derot)

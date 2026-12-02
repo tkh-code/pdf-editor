@@ -63,7 +63,9 @@ function polyD(pts){
   return d + 'Z';
 }
 // 本体の renderLayer から呼ばれる（手書きの SVG 中身）
-window.inkSVG = a => inkDashed(a)   // 点線・鎖線は太さ一定の線で描く
+const hlCenterD = a => { const c = inkCenter(a); return 'M' + c.map(q => f2(q[0]) + ' ' + f2(q[1])).join('L') + (c.length === 1 ? 'h0.01' : ''); };
+const hlSVG = a => `<path d="${hlCenterD(a)}" fill="none" stroke="${a.stack ? a.color : flatColor(a.color, a.opacity)}" stroke-width="${a.width || 10}" stroke-linecap="round" stroke-linejoin="round"${a.stack ? ` stroke-opacity="${a.opacity ?? .4}"` : ''}/>`;
+window.inkSVG = a => a.hl ? hlSVG(a) : inkDashed(a)   // 点線・鎖線は太さ一定の線で描く
   ? `<path d="M${inkCenter(a).map(q => f2(q[0]) + ' ' + f2(q[1])).join('L')}" fill="none" stroke="${a.color}" stroke-width="${a.width || 2}" stroke-linecap="round" stroke-linejoin="round"${dashAttr(a)}${a.opacity != null ? ` stroke-opacity="${a.opacity}"` : ''}/>`
   : a.v === 2
   ? `<path d="${polyD(inkOutline(a))}" fill="${a.color}"${a.opacity != null ? ` fill-opacity="${a.opacity}"` : ''}/>`
@@ -118,7 +120,10 @@ window.exportSpec = async function(pages, opts){
   spec.pages.forEach((sp, k) => {
     const p = pages[k];
     if (p && p.paper && p.paper !== 'plain') sp.paper = p.paper;
+    sp.annotations = sp.annotations.filter(o => !S.hideLayers.has(o.layer || ''));
     for (const o of sp.annotations){
+      if (o.type === 'ink' && o.hl){ o.points = inkCenter(o).map(q => [r2(q[0]), r2(q[1])]); if (o.points.length === 1) o.points.push([o.points[0][0] + 0.01, o.points[0][1]]); delete o.pen; if (!o.stack) o.flat = true; continue; }
+      if (o.type === 'highlight' && !o.stack){ o.flat = true; continue; }
       if (o.type === 'ink' && inkDashed(o)){ o.points = inkCenter(o).map(q => [r2(q[0]), r2(q[1])]); continue; }
       if (o.type === 'ink' && o.v === 2){ o.outline = inkOutline(o).map(q => [r2(q[0]), r2(q[1])]); o.points = o.points.map(q => [q[0], q[1]]); }
     }
@@ -230,9 +235,14 @@ function startStroke(e, pel, p, tool){
   const st = S.styles[tool], hl = tool === 'hlpen', pen = e.pointerType === 'pen';
   const a = {type:'ink', v:2, points:[], color:st.color, width:st.width, pen: pen && !hl};
   if (!hl && st.dash && st.dash !== 'solid') a.dash = st.dash;
-  if (hl){ a.opacity = st.opacity; a.hl = true; }
+  if (hl){ a.opacity = st.opacity; a.hl = true; if (st.stack) a.stack = true; }
+  if (a.layer === undefined) a.layer = S.layer || '';
   const sv = liveSVG(pel, p), path = document.createElementNS(SVGNS, 'path');
-  if (inkDashed(a)){ path.setAttribute('fill', 'none'); path.setAttribute('stroke', a.color); path.setAttribute('stroke-width', a.width || 2); path.setAttribute('stroke-linecap', 'round'); path.setAttribute('stroke-linejoin', 'round'); const da = dashAttr(a).match(/"([^"]+)"/); if (da) path.setAttribute('stroke-dasharray', da[1]); }
+  if (hl){
+    path.setAttribute('fill', 'none'); path.setAttribute('stroke-width', a.width || 10); path.setAttribute('stroke-linecap', 'round'); path.setAttribute('stroke-linejoin', 'round');
+    if (a.stack){ path.setAttribute('stroke', a.color); path.setAttribute('stroke-opacity', a.opacity); }
+    else { path.setAttribute('stroke', flatColor(a.color, a.opacity)); sv.style.mixBlendMode = 'darken'; }
+  } else if (inkDashed(a)){ path.setAttribute('fill', 'none'); path.setAttribute('stroke', a.color); path.setAttribute('stroke-width', a.width || 2); path.setAttribute('stroke-linecap', 'round'); path.setAttribute('stroke-linejoin', 'round'); const da = dashAttr(a).match(/"([^"]+)"/); if (da) path.setAttribute('stroke-dasharray', da[1]); }
   else { path.setAttribute('fill', a.color); if (hl) path.setAttribute('fill-opacity', a.opacity); }
   sv.appendChild(path);
   const minD = 0.6 / S.zoom;
@@ -244,7 +254,7 @@ function startStroke(e, pel, p, tool){
   // 書き終わりでペンを止めると直線になる（Shift でも直線）
   let straight = null, holdT = 0, armAt = null, raf = 0;
   const shape = () => straight ? {...a, points:[a.points[0], straight]} : a;
-  const draw = () => { raf = 0; const sh = shape(); path.setAttribute('d', inkDashed(sh) ? 'M' + inkCenter(sh).map(q => f2(q[0]) + ' ' + f2(q[1])).join('L') : polyD(inkOutline(sh))); window.NBX?.onLive?.(p.id, sh); };
+  const draw = () => { raf = 0; const sh = shape(); path.setAttribute('d', hl ? hlCenterD(sh) : inkDashed(sh) ? 'M' + inkCenter(sh).map(q => f2(q[0]) + ' ' + f2(q[1])).join('L') : polyD(inkOutline(sh))); window.NBX?.onLive?.(p.id, sh); };
   const arm = (x, y) => {
     armAt = [x, y]; clearTimeout(holdT);
     holdT = setTimeout(() => {
@@ -304,7 +314,7 @@ function resample(pts, step){
 function eraseAt(p, x, y, r, mode, before){
   let changed = false;
   for (const a of [...p.anns]){
-    if (a.type !== 'ink' || !a.points.length) continue;
+    if (a.type !== 'ink' || !a.points.length || hiddenAnn(a)) continue;
     const b = annBox(a);
     if (x < b.x - r || x > b.x + b.w + r || y < b.y - r || y > b.y + b.h + r) continue;
     const lim = r + (a.width || 2) / 2 * (a.pen ? 1.2 : 1);
@@ -400,7 +410,7 @@ function startLasso(e, pel, p){
     removeEventListener('pointermove', mv); removeEventListener('pointerup', up); removeEventListener('pointercancel', up);
     sv.remove(); NB.penActive = false; NB.stroke = null;
     if (pts.length < 3) return;
-    const sel = p.anns.filter(a => lassoHit(a, pts));
+    const sel = p.anns.filter(a => !hiddenAnn(a) && lassoHit(a, pts));
     if (!sel.length) return;
     L.pid = p.id; L.ids = sel.map(a => a.id); renderLayer(p);
   };
@@ -482,6 +492,8 @@ function selMenu(p, layer, sel, b, ops){
   if (ts.length) h += sep + `<span class="nb-lbl">文字</span><button class="nb-pm" data-act="t-" title="文字を小さく">−</button><span class="nb-val">${fmtN(ts[0].size || 12)}</span><button class="nb-pm" data-act="t+" title="文字を大きく">＋</button>`;
   h += sep + `<span class="nb-lbl">大きさ</span><button class="nb-pm" data-act="s-" title="小さく">−</button><button class="nb-pm" data-act="s+" title="大きく">＋</button>`;
   if (ds.length) h += sep + `<span class="nb-dashw"><button class="nb-dashb" data-act="dashmenu" title="線の種類">${dashIcon(dash)}<i>▾</i></button><span class="nb-dashl">${DASH_NAMES.map(([k, l]) => `<button data-dash="${k}"${k === dash ? ' class="on"' : ''}>${dashIcon(k)}<span>${l}</span></button>`).join('')}</span></span>`;
+  const lys = layerList();
+  if (lys.length > 1){ const cur = sel[0].layer || ''; h += sep + `<select class="nb-lysel" title="レイヤーを移す">${lys.map(n => `<option value="${esc(n)}"${n === cur ? ' selected' : ''}>${esc(layerLabel(n))}</option>`).join('')}</select>`; }
   if (ops.count > 1) h += `<span class="nb-cnt">${ops.count} 個</span>`;
   m.innerHTML = h;
   const done = () => { renderLayer(p); renderThumbBadge(p); updateButtons(); renderProps(); };
@@ -509,6 +521,7 @@ function selMenu(p, layer, sel, b, ops){
     if (act === 's+' || act === 's-') return apply(cur => { const bb = boxOf(cur), k = act === 's+' ? 1.15 : 1 / 1.15; cur.forEach(a => scaleAnn(a, k, bb.x + bb.w / 2, bb.y + bb.h / 2)); });
   };
   m.addEventListener('change', ev => {
+    if (ev.target.classList.contains('nb-lysel')){ const v = ev.target.value; return apply(cur => cur.forEach(a => { a.layer = v; })); }
     if (!ev.target.classList.contains('nb-cc')) return;
     const c = ev.target.value; apply(cur => cur.forEach(a => { if (hasColor(a)) a.color = c; }));
   });
@@ -591,6 +604,7 @@ function renderPenBar(){
     h += `<input type="color" class="nb-cc" value="${st.color}" title="ほかの色">` + sep;
     if (t === 'ink') h += `<select class="nb-dsel" title="線の種類">${DASH_NAMES.map(([k, l]) => `<option value="${k}"${(st.dash || 'solid') === k ? ' selected' : ''}>${l}</option>`).join('')}</select>` + sep;
     h += PB_WIDTH[t].map((w, i) => `<button class="nb-wd${+st.width === w ? ' on' : ''}" data-w="${w}" title="太さ ${w}pt"><i style="width:${[4, 7, 11][i] + (t === 'hlpen' ? 4 : 0)}px;height:${[4, 7, 11][i] + (t === 'hlpen' ? 4 : 0)}px;background:${st.color}"></i></button>`).join('');
+    if (t === 'hlpen') h += sep + `<button class="nb-tx${st.stack ? ' on' : ''}" data-stack title="オン：重なった所が濃くなる　オフ：重なっても同じ濃さ">重ね塗り</button>`;
   } else if (t === 'eraser'){
     const st = S.styles.eraser;
     h += `<button class="nb-tx${st.mode !== 'part' ? ' on' : ''}" data-em="stroke" title="触れた線を1本まるごと消す">線ごと</button><button class="nb-tx${st.mode === 'part' ? ' on' : ''}" data-em="part" title="なぞった所だけ消す">部分</button>` + sep;
@@ -598,6 +612,8 @@ function renderPenBar(){
   } else if (t === 'lasso'){
     h += '<span class="nb-hint">囲んで選択 → 中をドラッグで移動</span>';
   }
+  const lys = layerList();
+  if (lys.length > 1) h += sep + `<select class="nb-lsel" title="書くレイヤー">${lys.map(n => `<option value="${esc(n)}"${n === (S.layer || '') ? ' selected' : ''}>${esc(layerLabel(n))}</option>`).join('')}</select>`;
   h += sep + `<button class="nb-tx nb-pencil${NB.pencilOnly ? ' on' : ''}" data-pencil title="オン：ペンで書き、指はスクロール・2本指で拡大（手のひらで線が引かれません）&#10;オフ：指でも書けます（2本指で拡大・移動）">✎ ペンだけで書く</button>`;
   bar.innerHTML = h; placeBar(); bar.classList.add('show');
 }
@@ -608,14 +624,95 @@ bar.addEventListener('click', e => {
   else if (b.dataset.w){ st.width = +b.dataset.w; }
   else if (b.dataset.em){ st.mode = b.dataset.em; }
   else if (b.dataset.er){ st.r = +b.dataset.er; }
+  else if ('stack' in b.dataset){ st.stack = !st.stack; if (!st.stack) delete st.stack; }
   else if ('pencil' in b.dataset){ setPencilOnly(!NB.pencilOnly); toast(NB.pencilOnly ? 'ペンで書き、指はスクロール・拡大' : '指でも書けます（2本指で拡大・移動）'); return; }
   saveStyles(); renderPenBar(); renderProps();
 });
 bar.addEventListener('input', e => { if (e.target.classList.contains('nb-cc')){ S.styles[S.tool].color = e.target.value; saveStyles(); renderProps(); } });
+bar.addEventListener('change', e => { if (e.target.classList.contains('nb-lsel')) setLayer(e.target.value); });
 bar.addEventListener('change', e => { if (e.target.classList.contains('nb-cc')) renderPenBar(); if (e.target.classList.contains('nb-dsel')){ S.styles.ink.dash = e.target.value; saveStyles(); renderProps(); } });
 addEventListener('resize', placeBar);
 // プロパティ欄で色・太さを変えたときもペンバーに反映
 $('#props').addEventListener('input', () => { if (DRAW.has(S.tool) && !S.sel){ saveStyles(); clearTimeout(bar._t); bar._t = setTimeout(renderPenBar, 150); } });
+
+// ===== レイヤー：書き込みを分けて、表示・非表示を切り替える =====
+// 書き込みごとに a.layer（名前、'' は「レイヤー 1」）。名前は書き込みと一緒に保存・共有され、表示・非表示はこの端末だけ。
+// 隠したレイヤーは画面にも保存する PDF にも出ない。並びは「レイヤー 1」→名前順で、後ろほど上に描く。
+const LY0 = 'レイヤー 1';
+const layerLabel = n => n || LY0;
+const hiddenAnn = a => S.hideLayers.has(a.layer || '') || !!(a.by && S.hideBy.has(a.by));
+function layerCounts(){ const m = new Map(); for (const p of S.pages) for (const a of p.anns){ const k = a.layer || ''; m.set(k, (m.get(k) || 0) + 1); } return m; }
+function layerList(){
+  const set = new Set(['', ...layerCounts().keys(), ...S.layerExtra, S.layer || '']);
+  return [...set].sort((x, y) => (x === '' ? -1 : y === '' ? 1 : x.localeCompare(y, 'ja', {numeric:true})));
+}
+window.layerList = layerList;
+let lyIdx = null, lyIdxAt = 0;
+window.layerIndex = n => { if (!lyIdx || performance.now() - lyIdxAt > 500){ lyIdx = new Map(layerList().map((k, i) => [k, i])); lyIdxAt = performance.now(); } return lyIdx.get(n || '') ?? 0; };
+const reLayer = () => { lyIdx = null; S.pages.forEach(pp => renderLayer(pp)); renderProps(); renderPenBar(); };
+function setLayer(n){ S.layer = n || ''; S.hideLayers.delete(S.layer); reLayer(); }
+function addLayer(){
+  const have = new Set(layerList()); let k = 2; while (have.has('レイヤー ' + k)) k++;
+  const n = (prompt('新しいレイヤーの名前', 'レイヤー ' + k) || '').trim(); if (!n) return;
+  if (n === LY0 || have.has(n)){ toast('同じ名前のレイヤーがあります'); return; }
+  S.layerExtra.push(n); setLayer(n);
+}
+function renameLayer(o){
+  const n = (prompt('レイヤーの名前', o) || '').trim(); if (!n || n === o) return;
+  if (n === LY0 || layerList().includes(n)){ toast('同じ名前のレイヤーがあります'); return; }
+  pushUndo();
+  for (const p of S.pages) for (const a of p.anns) if ((a.layer || '') === o) a.layer = n;
+  S.layerExtra = S.layerExtra.map(x => x === o ? n : x);
+  if (S.hideLayers.delete(o)) S.hideLayers.add(n);
+  if (S.layer === o) S.layer = n;
+  updateButtons(); reLayer();
+}
+function deleteLayer(o){
+  const c = layerCounts().get(o) || 0;
+  if (c && !confirm(`「${o}」の書き込み ${c} 個も消します。よろしいですか？`)) return;
+  if (c){ pushUndo(); for (const p of S.pages) p.anns = p.anns.filter(a => (a.layer || '') !== o); S.pages.forEach(p => renderThumbBadge(p)); }
+  S.layerExtra = S.layerExtra.filter(x => x !== o); S.hideLayers.delete(o);
+  if (S.layer === o) S.layer = '';
+  if (S.sel && !pageById(S.sel.pid)?.anns.some(a => a.id === S.sel.aid)) S.sel = null;
+  L.ids = []; L.pid = null;
+  updateButtons(); reLayer();
+}
+function layerPanel(){
+  if (!S.pages.length) return '';
+  const cnt = layerCounts(), cur = S.layer || '';
+  return `<div class="props-layer"><h3 style="margin-top:14px">レイヤー</h3>` + layerList().map(n => `<div class="ly-row${n === cur ? ' cur' : ''}" data-ly="${esc(n)}">
+      <input type="checkbox" data-lyvis title="${n === cur ? '書いているレイヤーは隠せません' : '表示する'}" ${S.hideLayers.has(n) ? '' : 'checked'} ${n === cur ? 'disabled' : ''}>
+      <button class="ly-name" data-lycur title="このレイヤーに書く">${n === cur ? '✎ ' : ''}${esc(layerLabel(n))}<small>${cnt.get(n) || 0}</small></button>
+      ${n ? `<button class="ly-b" data-lyren title="名前を変える">名前</button><button class="ly-b" data-lydel title="レイヤーを消す">×</button>` : ''}</div>`).join('') +
+    `<button class="tb ly-add" data-lyadd>＋ レイヤーを追加</button>
+    <div class="hint" style="margin-top:4px">✎ のレイヤーに書きます。チェックを外したレイヤーは隠れ、保存する PDF にも入りません。選んだものはメニューでレイヤーを移せます。</div></div>`;
+}
+const _renderProps = window.renderProps;
+window.renderProps = function(){
+  _renderProps.apply(this, arguments);
+  const box = $('#props'), html = layerPanel(); if (!html) return;
+  const hint = [...box.children].reverse().find(el => el.classList && el.classList.contains('hint') && el.querySelector('kbd'));
+  if (hint) hint.insertAdjacentHTML('beforebegin', html); else box.insertAdjacentHTML('beforeend', html);
+};
+$('#props').addEventListener('click', e => {
+  if (e.target.closest('[data-lyadd]')) return addLayer();
+  const row = e.target.closest('.ly-row'); if (!row) return;
+  const n = row.dataset.ly;
+  if (e.target.closest('[data-lycur]')) setLayer(n);
+  else if (e.target.closest('[data-lyren]')) renameLayer(n);
+  else if (e.target.closest('[data-lydel]')) deleteLayer(n);
+});
+$('#props').addEventListener('change', e => {
+  if (!e.target.matches('[data-lyvis]')) return;
+  const n = e.target.closest('.ly-row').dataset.ly;
+  e.target.checked ? S.hideLayers.delete(n) : S.hideLayers.add(n);
+  if (L.pid) clearLasso();
+  if (S.sel && S.hideLayers.has(n)){ const sa = pageById(S.sel.pid)?.anns.find(a => a.id === S.sel.aid); if (sa && (sa.layer || '') === n) S.sel = null; }
+  reLayer();
+});
+const resetLayers = () => { S.layer = ''; S.hideLayers.clear(); S.layerExtra = []; lyIdx = null; };
+addEventListener('margin:docopen', () => { resetLayers(); renderProps(); renderPenBar(); });
+addEventListener('margin:home', resetLayers);
 
 // ===== 左右のパネルを隠す（iPad で紙を広く） =====
 const app = $('#app');
