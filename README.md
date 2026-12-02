@@ -1,6 +1,6 @@
-# Penpal（PDF 書き込み・PC と iPad で同時編集）
+# very goodnote（PDF 書き込み・PC と iPad で同時編集）
 
-Penpal（ペンパル）＝ ペン友だち。2026-12-01 に TECFOLIO → INKLINK → Penpal → Penpal と改名（同期の内部 ID・保存キーは inklink のまま）。
+2026-12-01 に TECFOLIO → INKLINK → Penpal、2026-12-02 に very goodnote と改名（同期の内部 ID・保存キーは inklink のまま）。
 ロゴは藍〜空色の角丸に、余白線のある白い紙とペン（`make_icon.py` で `favicon.ico`・`icon.png`・`icon_192.png` を作る）。
 見た目は `app.css`（index.html の基本スタイルの上に重ねる）。
 起動すると前回開いていたデータを開く。何も読み込まない最初の画面は https://tkh-code.github.io/pdf-editor/?new 。
@@ -58,7 +58,7 @@ PageUp/PageDown/Home/End でページ移動、下の欄にページ番号を入�
 PC で開いた PDF に iPad で書き込み、書いた線を PC にすぐ表示する（逆も同じ）。
 
 1. 片方（ふつうは PC）で右上の「つなぐ」→「コードを表示」。6 桁のコードと QR が出る
-2. もう片方（iPad）で Penpal を開き「つなぐ」にコードを入れる（または QR をカメラで読む）
+2. もう片方（iPad）で very goodnote を開き「つなぐ」にコードを入れる（または QR をカメラで読む）
 3. コードを手で入れたときは、PC に「〇〇がつなごうとしています」と出るので「許可」（QR から開いたときは不要）
 
 - つないだとき、コードを出した側の内容（PDF と書き込み）を相手に送る。コードを出した側が空なら相手の内容を受け取る

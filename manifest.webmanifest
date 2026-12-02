@@ -1,6 +1,6 @@
 {
-  "name": "Penpal — PDF 書き込み・PC と iPad で同時編集",
-  "short_name": "Penpal",
+  "name": "very goodnote — PDF 書き込み・PC と iPad で同時編集",
+  "short_name": "very goodnote",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
