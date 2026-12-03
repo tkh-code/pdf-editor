@@ -801,7 +801,7 @@ const IDB = (() => {
   };
 })();
 const AS = {files:new Map(), images:new Map(), stored:new Set(), last:'', busy:null, off:false, docId:null, meta:null, thumbAt:0, keys:''};
-const LS_OPEN = 'margin.open';
+const LS_OPEN = 'margin.open', LS_TABS = 'margin.tabs', LS_FOLDER = 'margin.folder';
 const lsg = k => { try { return localStorage.getItem(k); } catch(e){ return null; } };
 const lss = (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch(e){} };
 try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch(e){}   // 端末の容量が減っても消されにくくする
@@ -867,7 +867,7 @@ async function doSave(force){
     const snap = snapshot(), sig = S.fileName + '|' + S.dirty + '|' + snap;
     const SY = window.SYNC, shareSig = SY ? (SY.role || '') + SY.code + (SY.hdoc || '') : '';
     if (sig + shareSig === AS.last && AS.docId && !force) return;
-    if (!AS.docId){ AS.docId = newId(); AS.meta = {id:AS.docId, created:Date.now()}; }
+    if (!AS.docId){ AS.docId = newId(); AS.meta = {id:AS.docId, created:Date.now()}; const fd = lsg(LS_FOLDER); if (fd) AS.meta.folder = fd; }
     const id = AS.docId, meta = AS.meta;
     const files = [], seen = new Set();
     for (const p of S.pages){
@@ -886,7 +886,7 @@ async function doSave(force){
     if (SY && SY.role === 'host' && SY.code && (!SY.hdoc || SY.hdoc === id)) meta.share = {code:SY.code, token:SY.token, on:true};
     if (SY && SY.role === 'guest' && SY.code && SY.curShared && SY.curShared()) meta.join = {code:SY.code, token:SY.token};
     await IDB.put('meta:' + id, meta);
-    if (AS.docId === id){ lss(LS_OPEN, id); AS.last = sig + shareSig; }
+    if (AS.docId === id){ lss(LS_OPEN, id); AS.last = sig + shareSig; if (TABS.has(id) && TABS.title(id) !== meta.title) TABS.setTitle(id, meta.title); }
     const ks = meta.fileKeys.join(','); if (ks !== AS.keys){ AS.keys = ks; await gcFiles(); }
   } catch(e){ console.warn('自動保存できませんでした', e); }
 }
@@ -954,30 +954,89 @@ async function goHome(){
   if (S.pages.length) await autosave(true);
   const old = new Set(S.pages.map(p => p.src)); old.delete('blank'); old.forEach(src => _call('close', {src}).catch(() => {}));
   S.pages = []; S.marks = []; S.fileName = ''; S.undo = []; S.redo = []; S.sel = null; S.selPages = new Set(); S.handle = null; S.dirty = false; S.cur = null;
-  resetDoc(); if (typeof setTool === 'function') setTool('select'); renderAll(); renderLib();
+  resetDoc(); if (typeof setTool === 'function') setTool('select'); renderAll(); renderLib(); TABS.render();
 }
 // 一覧（最初の画面）
 const fmtWhen = t => { const d = new Date(t), now = new Date(), hm = `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`; return d.toDateString() === now.toDateString() ? '今日 ' + hm : `${d.getFullYear() !== now.getFullYear() ? d.getFullYear() + '/' : ''}${d.getMonth() + 1}/${d.getDate()} ${hm}`; };
+const ICO = {
+  ren:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg>',
+  del:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg>',
+  dir:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2.5h8.5A1.5 1.5 0 0 1 21 9v9.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5z"/></svg>',
+  grid:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>',
+};
+// フォルダ：データの meta.folder に名前を持つ。空のフォルダも残るよう、名前の一覧は IDB の folders に置く
+async function folderList(list){
+  const names = new Set((await IDB.get('folders').catch(() => null)) || []);
+  (list || []).forEach(m => m.folder && names.add(m.folder));
+  return [...names].sort((a, b) => a.localeCompare(b, 'ja'));
+}
+async function saveFolders(names){ await IDB.put('folders', [...new Set(names)]); }
+async function setDocFolder(id, f){
+  const m = await IDB.get('meta:' + id); if (!m) return;
+  if (f) m.folder = f; else delete m.folder;
+  await IDB.put('meta:' + id, m);
+  if (AS.docId === id && AS.meta){ if (f) AS.meta.folder = f; else delete AS.meta.folder; }
+}
+const askFolderName = def => { let t = prompt('フォルダの名前', def || ''); if (t == null || !(t = t.trim())) return null; return t.slice(0, 60); };
+async function newFolder(){ const t = askFolderName(); if (!t) return null; await saveFolders([...(await folderList(await listDocs())), t]); return t; }
 async function renderLib(){
   const box = $('#welLib'); if (!box) return;
   let list = []; try { list = await listDocs(); } catch(e){ box.innerHTML = ''; return; }
   const SY = window.SYNC, nowId = SY && SY.role && SY.sharedLocalId ? SY.sharedLocalId() : null, nLive = SY ? SY.conns.filter(c => c.ok && c.up).length : 0;
-  if (!list.length){ box.innerHTML = ''; return; }
-  box.innerHTML = `<div class="lib-head"><b>保存したデータ</b><span>${list.length} 件・この端末に自動で保存されます</span></div><div class="lib-grid">${list.map(m => `
-    <div class="lib-item" data-id="${esc(m.id)}" title="開く">
-      <div class="lib-th">${m.thumb ? `<img src="${m.thumb}" alt="">` : ''}</div>
+  const folders = await folderList(list);
+  let cur = lsg(LS_FOLDER) || ''; if (cur && !folders.includes(cur)){ cur = ''; lss(LS_FOLDER, null); }
+  if (!list.length && !folders.length){ box.innerHTML = ''; return; }
+  const shown = cur ? list.filter(m => m.folder === cur) : list;
+  const cnt = f => list.filter(m => m.folder === f).length;
+  box.innerHTML = `<div class="lib-head"><b>保存したデータ</b><span>${list.length} 件・この端末に自動で保存されます</span></div>
+    <div class="lib-folders">
+      <button class="lib-fd${cur ? '' : ' on'}" data-fd="">すべて <i>${list.length}</i></button>
+      ${folders.map(f => `<button class="lib-fd${f === cur ? ' on' : ''}" data-fd="${esc(f)}">${ICO.dir}${esc(f)} <i>${cnt(f)}</i></button>`).join('')}
+      <button class="lib-fd add" data-fdnew title="フォルダを作る">＋ フォルダ</button>
+      ${cur ? `<span class="lib-fdops"><button data-fdren title="フォルダの名前を変える">${ICO.ren}</button><button data-fddel title="フォルダを削除（中のデータは「すべて」に残ります）">${ICO.del}</button></span>` : ''}
+    </div>
+    ${shown.length || !cur ? '' : '<div class="lib-none">このフォルダは空です。データのフォルダボタンか、ドラッグで入れられます。このフォルダを表示中に開いたデータは、このフォルダに入ります。</div>'}
+    <div class="lib-grid">${shown.map(m => `
+    <div class="lib-item" data-id="${esc(m.id)}" title="開く" draggable="true">
+      <div class="lib-th">${m.thumb ? `<img src="${m.thumb}" alt="" draggable="false">` : ''}</div>
       <div class="lib-t">${esc(String(m.title || '無題').replace(/\.pdf$/i, ''))}</div>
-      <div class="lib-d">${fmtWhen(m.savedAt)}・${m.pages || 0} ページ${m.id === nowId ? `<i class="lib-tag on">${nLive ? '共有中・接続' : '共有中'}</i>` : m.share && m.share.on ? '<i class="lib-tag">共有</i>' : m.join ? '<i class="lib-tag g">受け取り</i>' : ''}</div>
-      <div class="lib-ops"><button data-ren title="名前を変える"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg></button><button data-del title="削除"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg></button></div>
+      <div class="lib-d">${fmtWhen(m.savedAt)}・${m.pages || 0} ページ${m.id === nowId ? `<i class="lib-tag on">${nLive ? '共有中・接続' : '共有中'}</i>` : m.share && m.share.on ? '<i class="lib-tag">共有</i>' : m.join ? '<i class="lib-tag g">受け取り</i>' : ''}${!cur && m.folder ? `<i class="lib-tag f">${esc(m.folder)}</i>` : ''}</div>
+      <div class="lib-ops"><button data-mv title="フォルダに入れる">${ICO.dir}</button><button data-ren title="名前を変える">${ICO.ren}</button><button data-del title="削除">${ICO.del}</button></div>
     </div>`).join('')}</div>`;
 }
 document.addEventListener('click', async e => {
+  const fd = e.target.closest('.lib-folders');
+  if (fd){
+    const b = e.target.closest('button'); if (!b) return;
+    const cur = lsg(LS_FOLDER) || '';
+    if (b.hasAttribute('data-fd')){ lss(LS_FOLDER, b.dataset.fd || null); renderLib(); return; }
+    if (b.hasAttribute('data-fdnew')){ const t = await newFolder(); if (t){ lss(LS_FOLDER, t); renderLib(); } return; }
+    if (b.hasAttribute('data-fdren') && cur){
+      const t = askFolderName(cur); if (!t || t === cur) return;
+      for (const m of await listDocs()) if (m.folder === cur) await setDocFolder(m.id, t);
+      await saveFolders(((await IDB.get('folders').catch(() => null)) || []).filter(f => f !== cur).concat(t)); lss(LS_FOLDER, t); renderLib(); return;
+    }
+    if (b.hasAttribute('data-fddel') && cur){
+      if (!confirm(`フォルダ「${cur}」を削除しますか？（中のデータは消えず、「すべて」に残ります）`)) return;
+      for (const m of await listDocs()) if (m.folder === cur) await setDocFolder(m.id, null);
+      await saveFolders(((await IDB.get('folders').catch(() => null)) || []).filter(f => f !== cur)); lss(LS_FOLDER, null); renderLib(); return;
+    }
+    return;
+  }
   const it = e.target.closest('.lib-item'); if (!it) return;
   const id = it.dataset.id;
+  if (e.target.closest('[data-mv]')){
+    const m = await IDB.get('meta:' + id); if (!m) return;
+    const items = (await folderList(await listDocs())).map(f => [(f === m.folder ? '✓ ' : '') + f, async () => { await setDocFolder(id, f); renderLib(); }]);
+    if (m.folder) items.push(['フォルダから出す', async () => { await setDocFolder(id, null); renderLib(); }]);
+    if (items.length) items.push('-');
+    items.push(['新しいフォルダ…', async () => { const t = await newFolder(); if (t){ await setDocFolder(id, t); renderLib(); } }]);
+    showMenu(e.target.closest('[data-mv]'), items); return;
+  }
   if (e.target.closest('[data-del]')){
     const m = await IDB.get('meta:' + id);
     if (!confirm(`「${String((m && m.title) || '無題').replace(/\.pdf$/i, '')}」を削除しますか？（元に戻せません）`)) return;
-    await IDB.del('doc:' + id); await IDB.del('meta:' + id); await gcFiles(); renderLib(); return;
+    await IDB.del('doc:' + id); await IDB.del('meta:' + id); await gcFiles(); TABS.remove(id); renderLib(); return;
   }
   if (e.target.closest('[data-ren]')){
     const m = await IDB.get('meta:' + id); if (!m) return;
@@ -985,10 +1044,63 @@ document.addEventListener('click', async e => {
     t = t.replace(/[\\/:*?"<>|]/g, '_') + '.pdf';
     m.title = t; await IDB.put('meta:' + id, m);
     const rec = await IDB.get('doc:' + id); if (rec){ rec.fileName = t; await IDB.put('doc:' + id, rec); }
-    renderLib(); return;
+    TABS.setTitle(id, t); renderLib(); return;
   }
   openDoc(id);
 });
+// ドラッグでフォルダに入れる（PC）
+document.addEventListener('dragstart', e => { const it = e.target.closest && e.target.closest('.lib-item'); if (it){ e.dataTransfer.setData('text/x-margin-doc', it.dataset.id); e.dataTransfer.effectAllowed = 'move'; } });
+document.addEventListener('dragover', e => { const b = e.target.closest && e.target.closest('.lib-fd[data-fd]'); if (b && [...e.dataTransfer.types].includes('text/x-margin-doc')){ e.preventDefault(); b.classList.add('drop'); } });
+document.addEventListener('dragleave', e => { const b = e.target.closest && e.target.closest('.lib-fd'); b && b.classList.remove('drop'); });
+document.addEventListener('drop', async e => {
+  const b = e.target.closest && e.target.closest('.lib-fd[data-fd]'), id = e.dataTransfer.getData('text/x-margin-doc'); if (!b || !id) return;
+  e.preventDefault(); e.stopPropagation(); await setDocFolder(id, b.dataset.fd || null); renderLib();
+}, true);
+
+// ===== タブ（開いているデータを上に並べて切り替え、× で閉じる。閉じても一覧には残る） =====
+const TABS = (() => {
+  let ids = []; try { ids = JSON.parse(lsg(LS_TABS) || '[]').filter(x => typeof x === 'string'); } catch(e){}
+  const titles = new Map();
+  const save = () => lss(LS_TABS, JSON.stringify(ids));
+  const name = t => String(t || '無題').replace(/\.pdf$/i, '');
+  async function render(){
+    const el = $('#tabBar'); if (!el) return;
+    for (const id of [...ids]) if (!titles.has(id)){
+      const m = await IDB.get('meta:' + id).catch(() => null);
+      if (m) titles.set(id, m.title); else if (id !== AS.docId){ ids = ids.filter(x => x !== id); save(); }
+    }
+    const act = S.pages.length ? AS.docId : null;
+    el.classList.toggle('none', !ids.length);
+    el.innerHTML = `<button class="tab home${act ? '' : ' on'}" data-tabhome title="保存したデータの一覧">${ICO.grid}<span>一覧</span></button>` + ids.map(id => {
+      const t = name(id === act && S.fileName ? S.fileName : titles.get(id));
+      return `<div class="tab${id === act ? ' on' : ''}" data-tab="${esc(id)}" title="${esc(t)}"><span>${esc(t)}</span><button data-tabx title="閉じる（データは一覧に残ります）">×</button></div>`;
+    }).join('');
+    const on = el.querySelector('.tab.on'); on && on.scrollIntoView({block:'nearest', inline:'nearest'});
+  }
+  function add(id){
+    if (!id) return;
+    if (!ids.includes(id)){ const i = ids.indexOf(AS.prevTab); ids.splice(i < 0 ? ids.length : i + 1, 0, id); save(); }
+    if (AS.docId === id) titles.set(id, (AS.meta && AS.meta.title) || S.fileName);
+  }
+  function remove(id){ ids = ids.filter(x => x !== id); titles.delete(id); save(); render(); }
+  async function close(id){
+    const i = ids.indexOf(id), next = ids[i + 1] || ids[i - 1];
+    ids = ids.filter(x => x !== id); titles.delete(id); save();
+    if (id === AS.docId && S.pages.length){ if (next) await openDoc(next); else await goHome(); }
+    render();
+  }
+  return {render, add, remove, close, has: id => ids.includes(id), title: id => titles.get(id), setTitle(id, t){ titles.set(id, t); render(); }};
+})();
+addEventListener('margin:switch', () => { AS.prevTab = AS.docId; });
+addEventListener('margin:docopen', () => { if (AS.docId) TABS.add(AS.docId); AS.prevTab = null; TABS.render(); });
+document.addEventListener('click', e => {
+  if (!e.target.closest('#tabBar')) return;
+  if (e.target.closest('[data-tabhome]')){ if (S.pages.length) goHome(); return; }
+  const t = e.target.closest('[data-tab]'); if (!t) return;
+  if (e.target.closest('[data-tabx]')){ TABS.close(t.dataset.tab); return; }
+  if (t.dataset.tab !== AS.docId || !S.pages.length){ AS.prevTab = AS.docId; openDoc(t.dataset.tab); }
+});
+document.addEventListener('auxclick', e => { const t = e.button === 1 && e.target.closest('#tabBar [data-tab]'); if (t){ e.preventDefault(); TABS.close(t.dataset.tab); } });
 $('#bHome') && ($('#bHome').onclick = goHome);
 setInterval(autosave, 4000);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') autosave(true); });
@@ -1003,13 +1115,13 @@ const LIB_READY = (async () => {
       await IDB.put('meta:' + id, {id, created:rec.savedAt, savedAt:rec.savedAt, title:rec.fileName, pages:n, fileKeys:[...new Set((rec.files || []).map(f => f.key))], thumb:''});
       await IDB.del('session');
     }
-    window.LIB_OK = true;
+    window.LIB_OK = true; TABS.render();
     const fresh = new URLSearchParams(location.search).has('new');   // ?new：前回のデータを開かず最初の画面
     if (fresh) history.replaceState(null, '', location.pathname);
     const last = !fresh && lsg(LS_OPEN), rec2 = last && !S.pages.length && await IDB.get('doc:' + last);
     if (rec2) await restoreSession(rec2, last);
   } catch(e){ console.warn('保存したデータを読めません', e); }
-  renderLib();
+  renderLib(); TABS.render();
 })();
 
 // sync.js から使う
@@ -1019,6 +1131,7 @@ window.NBX = {AS, IDB, NB, _call, polyD, inkOutline, LIB:{ready:LIB_READY, autos
     const id = 'sh_' + String(remoteId).replace(/^sh_/, '');
     if (AS.docId !== id){ if (S.pages.length) await autosave(true); resetDoc(); AS.docId = id; AS.meta = (await IDB.get('meta:' + id)) || {id, created:Date.now()}; }
     if (join) AS.meta.join = join;
+    TABS.add(id); setTimeout(() => TABS.render(), 0);
   },
   openDoc,
   async ensureId(){ if (!AS.docId && S.pages.length) await autosave(true); return AS.docId; },
