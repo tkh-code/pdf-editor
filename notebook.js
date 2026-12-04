@@ -1105,7 +1105,7 @@ $('#bHome') && ($('#bHome').onclick = goHome);
 setInterval(autosave, 4000);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') autosave(true); });
 addEventListener('pagehide', () => autosave());
-// 起動時：前の形式（1 件だけの session）を一覧に移し、前回開いていたデータを開く
+// 起動時：前の形式（1 件だけの session）を一覧に移し、最初の画面を出す
 const LIB_READY = (async () => {
   try {
     const rec = await IDB.get('session');
@@ -1116,10 +1116,9 @@ const LIB_READY = (async () => {
       await IDB.del('session');
     }
     window.LIB_OK = true; TABS.render();
-    const fresh = new URLSearchParams(location.search).has('new');   // ?new：前回のデータを開かず最初の画面
-    if (fresh) history.replaceState(null, '', location.pathname);
-    const last = !fresh && lsg(LS_OPEN), rec2 = last && !S.pages.length && await IDB.get('doc:' + last);
-    if (rec2) await restoreSession(rec2, last);
+    // 起動時は前回のデータを開かず、いつも最初の画面（一覧）から。タブは残すので押せばすぐ開ける
+    if (new URLSearchParams(location.search).has('new')) history.replaceState(null, '', location.pathname);
+    lss(LS_OPEN, null);
   } catch(e){ console.warn('保存したデータを読めません', e); }
   renderLib(); TABS.render();
 })();
