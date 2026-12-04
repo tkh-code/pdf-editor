@@ -7,7 +7,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="very goodnote"><meta name="apple-mobile-web-app-status-bar-style" content="default"><meta name="theme-color" content="#ffffff">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="notebook.css?v=20261204a">
+<link rel="stylesheet" href="notebook.css?v=20261204b">
 <style>
 @font-face{font-family:"PE Gothic";src:url(fonts/BIZUDPGothic-Regular.ttf) format("truetype");font-weight:400;font-display:swap}
 @font-face{font-family:"PE Gothic";src:url(fonts/BIZUDPGothic-Bold.ttf) format("truetype");font-weight:700;font-display:swap}
@@ -184,7 +184,7 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
 #dwSetup summary{cursor:pointer;color:var(--sel)}
 #dwSetup ol{margin:6px 0 0;padding-left:20px;line-height:1.7}
 </style>
-<link rel="stylesheet" href="app.css?v=20261204a">
+<link rel="stylesheet" href="app.css?v=20261204b">
 </head>
 <body>
 <div id="app">
@@ -424,7 +424,7 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
 
 <script>
 'use strict';
-const APP_VER = '20261204a';
+const APP_VER = '20261204b';
 // ボタン・パネルの大きさ（端末ごと）。PC は既定で少し小さく
 (function(){ const def = matchMedia('(pointer:coarse)').matches ? '1' : '0.85';
   const set = v => { document.documentElement.style.setProperty('--ui', v); try{ localStorage.setItem('margin.ui', v); }catch(e){} };
@@ -2570,7 +2570,7 @@ setTool('select'); updateButtons();
 $('#stMsg').textContent = 'PDFエンジンを準備中…（初回は10秒ほどかかります）';
 fontReady('gothic');
 </script>
-<script src="notebook.js?v=20261204a"></script>
-<script src="sync.js?v=20261204a"></script>
+<script src="notebook.js?v=20261204b"></script>
+<script src="sync.js?v=20261204b"></script>
 </body>
 </html>

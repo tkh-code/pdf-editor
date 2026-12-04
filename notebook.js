@@ -13,6 +13,7 @@ const lsSet = (k, v) => { try { localStorage.setItem(NBK + k, JSON.stringify(v))
 const IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const COARSE = matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 1;
 const DRAW = new Set(['ink', 'hlpen', 'eraser', 'lasso']);
+const SHAPES = new Set(['rect', 'ellipse', 'line', 'arrow', 'cloud']), FILLABLE = new Set(['rect', 'ellipse']);
 const r2 = v => Math.round(v * 100) / 100, r3 = v => Math.round(v * 1000) / 1000;
 const NB = {pencilOnly: ls('pencilOnly', false), penSeen: ls('penSeen', false), penActive: false, stroke: null, pinch: null, touches: new Set()};
 
@@ -21,6 +22,7 @@ Object.assign(S.styles.ink, ls('ink', {}));
 S.styles.hlpen = {color:'#ffe600', width:10, opacity:0.4, ...ls('hlpen', {})};
 S.styles.eraser = {r:12, mode:'stroke', ...ls('eraser', {})};
 S.styles.lasso = {};
+{ const sv = ls('shapes', {}); for (const k of SHAPES) if (S.styles[k] && sv[k]) Object.assign(S.styles[k], sv[k]); }
 const saveStyles = () => { lsSet('ink', {color:S.styles.ink.color, width:S.styles.ink.width, dash:S.styles.ink.dash || 'solid'}); lsSet('hlpen', S.styles.hlpen); lsSet('eraser', S.styles.eraser); };
 
 // ===== 線の形（筆圧つきの輪郭） =====
@@ -594,10 +596,11 @@ const ER_SIZE = [[6, '小'], [12, '中'], [24, '大']];
 const bar = document.createElement('div'); bar.id = 'penBar'; document.body.appendChild(bar);
 function placeBar(){ bar.style.top = ($('#toolbar').getBoundingClientRect().bottom + 8) + 'px'; }
 function renderPenBar(){
-  const t = S.tool;
-  if (!DRAW.has(t)){ bar.classList.remove('show'); return; }
+  const t = S.tool, sh = shapeTarget();
+  if (!DRAW.has(t) && !sh){ bar.classList.remove('show'); return; }
   const sep = '<span class="nb-sep"></span>';
   let h = '';
+  if (sh){ bar.innerHTML = shapeBarHTML(sh, sep); placeBar(); bar.classList.add('show'); return; }
   if (t === 'ink' || t === 'hlpen'){
     const st = S.styles[t];
     h += PB_COLORS[t].map(c => `<button class="nb-sw${st.color.toLowerCase() === c ? ' on' : ''}" data-c="${c}" style="background:${c}" title="${c}"></button>`).join('');
@@ -619,6 +622,9 @@ function renderPenBar(){
 }
 bar.addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.sc){ shSet(o => { o.color = b.dataset.sc; }); return; }
+  if (b.dataset.sw){ shSet(o => { o.width = +b.dataset.sw; }); return; }
+  if ('sf' in b.dataset){ shSet(o => { o.fill = b.dataset.sf; }); return; }
   const t = S.tool, st = S.styles[t];
   if (b.dataset.c){ st.color = b.dataset.c; }
   else if (b.dataset.w){ st.width = +b.dataset.w; }
@@ -633,7 +639,68 @@ bar.addEventListener('change', e => { if (e.target.classList.contains('nb-lsel')
 bar.addEventListener('change', e => { if (e.target.classList.contains('nb-cc')) renderPenBar(); if (e.target.classList.contains('nb-dsel')){ S.styles.ink.dash = e.target.value; saveStyles(); renderProps(); } });
 addEventListener('resize', placeBar);
 // プロパティ欄で色・太さを変えたときもペンバーに反映
-$('#props').addEventListener('input', () => { if (DRAW.has(S.tool) && !S.sel){ saveStyles(); clearTimeout(bar._t); bar._t = setTimeout(renderPenBar, 150); } });
+$('#props').addEventListener('input', () => {
+  if (DRAW.has(S.tool) && !S.sel) saveStyles();
+  else if (SHAPES.has(S.tool) && !S.sel) saveShapes();
+  if (DRAW.has(S.tool) || shapeTarget()){ clearTimeout(bar._t); bar._t = setTimeout(renderPenBar, 150); }
+});
+
+// ===== 図形（四角・楕円・線・矢印・雲マーク）：色・線の太さ・線の種類・塗りつぶし =====
+// 図形の道具を選んだとき（これから描く図形）と、描いた図形を選んだとき（その図形を直す）にペンバーへ出す
+const SH_COLORS = ['#1a1a1a', '#e00000', '#0033cc', '#0a8a3a', '#ff8c00'];
+const SH_FILLS = ['#ffffff', '#fff59d', '#ffd6d6', '#d6e8ff', '#d9f5d0', '#1a1a1a'];
+const SH_WIDTH = [1, 2, 4, 8];
+const SH_NAME = {rect:'四角', ellipse:'楕円', line:'線', arrow:'矢印', cloud:'雲'};
+function shapeTarget(){
+  if (S.sel){
+    const p = pageById(S.sel.pid), a = p?.anns.find(x => x.id === S.sel.aid);
+    if (a && SHAPES.has(a.type)) return {o:a, kind:a.type, p};
+    if (a) return null;
+  }
+  return SHAPES.has(S.tool) ? {o:S.styles[S.tool], kind:S.tool, p:null} : null;
+}
+function shapeBarHTML(sh, sep){
+  const o = sh.o, w = +o.width || 1;
+  let h = `<span class="nb-hint">${sh.p ? '選択中の' : ''}${SH_NAME[sh.kind]}</span>` + sep;
+  h += SH_COLORS.map(c => `<button class="nb-sw${(o.color || '').toLowerCase() === c ? ' on' : ''}" data-sc="${c}" style="background:${c}" title="線の色 ${c}"></button>`).join('');
+  h += `<input type="color" class="nb-scc" value="${o.color || '#000000'}" title="線の色（ほかの色）">` + sep;
+  h += SH_WIDTH.map(v => `<button class="nb-wd${w === v ? ' on' : ''}" data-sw="${v}" title="線の太さ ${v}pt"><i class="ln" style="height:${Math.min(v, 8) * 0.9 + 1}px;background:${o.color}"></i></button>`).join('');
+  h += `<label class="nb-num" title="線の太さ（pt）"><input type="number" class="nb-swn" min="0.25" max="30" step="0.25" value="${w}">pt</label>`;
+  if (['rect', 'ellipse', 'line', 'arrow'].includes(sh.kind)) h += sep + `<select class="nb-sdsel" title="線の種類">${DASH_NAMES.map(([k, l]) => `<option value="${k}"${(o.dash || 'solid') === k ? ' selected' : ''}>${l}</option>`).join('')}</select>`;
+  if (FILLABLE.has(sh.kind)){
+    const f = (o.fill || '').toLowerCase();
+    h += sep + '<span class="nb-hint">塗り</span>' + `<button class="nb-sw nb-nofill${f ? '' : ' on'}" data-sf="" title="塗りつぶしなし"></button>`;
+    h += SH_FILLS.map(c => `<button class="nb-sw sm${f === c ? ' on' : ''}" data-sf="${c}" style="background:${c}" title="塗りつぶし ${c}"></button>`).join('');
+    h += `<input type="color" class="nb-sfc" value="${o.fill || '#ffffff'}" title="塗りつぶし（ほかの色）">`;
+  }
+  return h;
+}
+function saveShapes(){ const o = {}; for (const k of SHAPES){ const st = S.styles[k]; if (st) o[k] = {color:st.color, width:st.width, ...('dash' in st ? {dash:st.dash} : {}), ...('fill' in st ? {fill:st.fill} : {})}; } lsSet('shapes', o); }
+// 図形を直す（選択中の図形なら元に戻せるように、色の連続入力は最初の 1 回だけ記録）
+let shPushed = false;
+function shSet(fn, live){
+  const sh = shapeTarget(); if (!sh) return;
+  if (sh.p){ if (!shPushed) pushUndo(); shPushed = !!live; }
+  fn(sh.o);
+  if (sh.p){ renderLayer(sh.p); renderThumbBadge(sh.p); } else saveShapes();
+  if (!live) renderPenBar();
+  renderProps();
+}
+bar.addEventListener('input', e => {
+  const c = e.target.classList;
+  if (c.contains('nb-scc')) shSet(o => { o.color = e.target.value; }, true);
+  else if (c.contains('nb-sfc')) shSet(o => { o.fill = e.target.value; }, true);
+});
+bar.addEventListener('change', e => {
+  const c = e.target.classList, v = e.target.value;
+  if (c.contains('nb-scc')) shSet(o => { o.color = v; });
+  else if (c.contains('nb-sfc')) shSet(o => { o.fill = v; });
+  else if (c.contains('nb-sdsel')) shSet(o => { o.dash = v; });
+  else if (c.contains('nb-swn')){ const n = Math.min(30, Math.max(0.25, +v || 1)); shSet(o => { o.width = n; }); }
+});
+// 図形を選んだ・選択を外したときもペンバーを出し直す
+const _renderPropsSh = window.renderProps;
+window.renderProps = function(){ const r = _renderPropsSh.apply(this, arguments); if (!bar.contains(document.activeElement)) renderPenBar(); return r; };
 
 // ===== レイヤー：書き込みを分けて、表示・非表示を切り替える =====
 // 書き込みごとに a.layer（名前、'' は「レイヤー 1」）。名前は書き込みと一緒に保存・共有され、表示・非表示はこの端末だけ。
