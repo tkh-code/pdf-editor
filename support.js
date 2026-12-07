@@ -23,7 +23,8 @@
     ['PageUp / PageDown', 'ページ移動'],
   ];
   const KINDS = ['不具合', '要望', '質問'];
-  const LS_H = 'vg.support.hist', LS_TO = 'vg.support.to';
+  const LS_H = 'vg.support.hist', LS_NAME = 'inklink.name';
+  const ENDPOINT = 'https://script.google.com/macros/s/AKfycbxBXl55VD206dfud2VcyDsrVVkGyI2n8zyMnPMGZ43mhKavM1K-TevTBK9S60IR5eugfg/exec';
   const get = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
   const put = (k, v) => localStorage.setItem(k, JSON.stringify(v));
   const h = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -52,7 +53,7 @@
 .sp-kind button{padding:5px 14px;border-radius:14px;border:1px solid var(--line);background:#fff;cursor:pointer;font-size:13px}
 .sp-kind button.on{background:var(--accent);border-color:var(--accent);color:#fff}
 .sp-form textarea{width:100%;min-height:110px;box-sizing:border-box;padding:6px 8px;border:1px solid var(--line);border-radius:6px;font:inherit;font-size:13px;resize:vertical}
-.sp-form input[type=email]{flex:1;padding:4px 6px}
+.sp-form .sp-name{flex:1;padding:4px 6px}
 .sp-env{font-size:12px;color:var(--muted)}
 .sp-btns{display:flex;gap:8px;justify-content:flex-end;margin-top:10px}
 .sp-btns button{padding:6px 14px;border-radius:6px;border:1px solid var(--line);background:#fff;cursor:pointer}
@@ -109,14 +110,13 @@
       const hist = get(LS_H, []);
       body.innerHTML = `<div class="sp-form">
         <div class="r sp-kind">${KINDS.map(k => `<button type="button" data-kind="${k}" class="${k === kind ? 'on' : ''}">${k}</button>`).join('')}</div>
-        <textarea placeholder="何をしたら、どうなったか（不具合）／ほしい機能（要望）">${h(draft)}</textarea>
+        <textarea placeholder="使いづらかったところ・困ったこと・ほしい機能">${h(draft)}</textarea>
         <div class="r"><label><input type="checkbox" class="sp-addenv" checked> 使っている環境を添える</label> <span class="sp-env" title="${h(env())}">（版・ブラウザ・画面の大きさ）</span></div>
-        <div class="r" style="display:flex;align-items:center;gap:8px"><label style="color:var(--muted)">送り先</label><input type="email" class="sp-to" placeholder="メールアドレス" value="${h(get(LS_TO, ''))}"></div>
-        <div class="sp-btns"><button type="button" data-copy>内容をコピー</button><button type="button" class="ok" data-mail>メールで送る</button></div>
+        <div class="r" style="display:flex;align-items:center;gap:8px"><label style="color:var(--muted)">名前（任意）</label><input type="text" class="sp-name" value="${h(localStorage.getItem(LS_NAME) || '')}"></div>
+        <div class="sp-btns"><button type="button" data-copy>内容をコピー</button><button type="button" class="ok" data-send>送る</button></div>
         ${hist.length ? `<div class="sp-hist"><b>送った内容（${hist.length}）</b><ul>${hist.map((x, i) => `<li><span class="k">${h(x.kind)}</span><span class="t" title="${h(x.text)}">${h(x.text.split('\n')[0])}</span><span class="d">${h(x.date)}</span><button type="button" data-del="${i}" title="一覧から消す">×</button></li>`).join('')}</ul></div>` : ''}
       </div>`;
       body.querySelector('textarea').oninput = e => { draft = e.target.value; };
-      body.querySelector('.sp-to').onchange = e => put(LS_TO, e.target.value.trim());
     }
   }
 
@@ -124,7 +124,7 @@
     const text = draft.trim();
     if (!text) { body.querySelector('textarea').focus(); (window.toast || alert)('内容を入力してください'); return null; }
     const withEnv = body.querySelector('.sp-addenv').checked;
-    return { subject: `[very goodnote] ${kind}：${text.split('\n')[0].slice(0, 40)}`, text: `【${kind}】\n${text}` + (withEnv ? `\n\n---\n${env()}` : '') };
+    return { withEnv, subject: `[very goodnote] ${kind}：${text.split('\n')[0].slice(0, 40)}`, text: `【${kind}】\n${text}` + (withEnv ? `\n\n---\n${env()}` : '') };
   }
   function record() {
     const hist = get(LS_H, []);
@@ -149,13 +149,22 @@
       (window.toast || alert)('コピーしました。チャットやメールに貼ってください');
       record();
     }
-    if (t.hasAttribute('data-mail')) {
-      const to = body.querySelector('.sp-to').value.trim();
-      if (!to) { body.querySelector('.sp-to').focus(); (window.toast || alert)('送り先を入れてください'); return; }
-      put(LS_TO, to);
+    if (t.hasAttribute('data-send')) {
       const m = compose(); if (!m) return;
-      location.href = `mailto:${encodeURIComponent(to)}?subject=${encodeURIComponent(m.subject)}&body=${encodeURIComponent(m.text)}`;
-      record();
+      const name = body.querySelector('.sp-name').value.trim();
+      if (name) localStorage.setItem(LS_NAME, name);
+      const S = window.S || {};
+      const data = { kind, text: draft.trim(), name };
+      if (m.withEnv) Object.assign(data, { ver: typeof APP_VER !== 'undefined' ? APP_VER : '', ua: navigator.userAgent, screen: `${innerWidth}×${innerHeight}`, doc: S.pages && S.pages.length ? S.pages.length + ' ページ' : '一覧' });
+      t.disabled = true; t.textContent = '送信中…';
+      let ok = false;
+      try {
+        const r = await fetch(ENDPOINT, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(data) });
+        ok = (await r.json()).ok;
+      } catch {}
+      t.disabled = false; t.textContent = '送る';
+      if (ok) { (window.toast || alert)('送りました。ありがとうございます'); record(); }
+      else (window.toast || alert)('送れませんでした。「内容をコピー」でチャットやメールに貼ってください', 4000);
     }
   });
 
