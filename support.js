@@ -58,6 +58,13 @@
 .sp-btns{display:flex;gap:8px;justify-content:flex-end;margin-top:10px}
 .sp-btns button{padding:6px 14px;border-radius:6px;border:1px solid var(--line);background:#fff;cursor:pointer}
 .sp-btns .ok{background:var(--accent);border-color:var(--accent);color:#fff}
+.sp-att{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.sp-att>button{padding:4px 10px;border-radius:6px;border:1px solid var(--line);background:#fff;cursor:pointer;font-size:13px}
+.sp-chip{display:inline-flex;align-items:center;gap:4px;font-size:12px;background:#f3f4f6;border:1px solid #e1e4e8;border-radius:12px;padding:2px 4px 2px 9px;max-width:240px}
+.sp-chip span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sp-chip i{font-style:normal;color:var(--muted)}
+.sp-chip button{border:none;background:none;cursor:pointer;color:var(--muted);padding:0 3px}
+.sp-form.drop textarea{outline:2px dashed var(--accent)}
 .sp-hist{margin-top:16px;font-size:13px}
 .sp-hist b{display:block;margin-bottom:4px}
 .sp-hist li{display:flex;gap:8px;align-items:center;padding:4px 0;border-bottom:1px solid var(--line);list-style:none}
@@ -80,7 +87,19 @@
     <div class="sp-body"></div></form>`;
   document.body.appendChild(dlg);
   const body = dlg.querySelector('.sp-body');
-  let tab = 'faq', kind = '不具合', draft = '';
+  let tab = 'faq', kind = '不具合', draft = '', files = [];
+  const MAX_FILES = 5, MAX_TOTAL = 10 * 1024 * 1024;   // 1 回 5 つ・合計 10MB まで
+  const kb = n => n < 1048576 ? Math.max(1, Math.round(n / 1024)) + 'KB' : (n / 1048576).toFixed(1) + 'MB';
+  const readB64 = f => new Promise((ok, ng) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1]); r.onerror = ng; r.readAsDataURL(f); });
+  async function addFiles(list) {
+    for (const f of list) {
+      if (files.length >= MAX_FILES) { (window.toast || alert)(`添付は ${MAX_FILES} つまでです`); break; }
+      if (files.reduce((a, x) => a + x.size, 0) + f.size > MAX_TOTAL) { (window.toast || alert)(`添付は合計 10MB までです（${f.name || '画像'}）`); continue; }
+      const name = f.name && f.name !== 'image.png' ? f.name : `画像_${files.length + 1}.png`;
+      files.push({ name, type: f.type || 'application/octet-stream', size: f.size, data: await readB64(f) });
+    }
+    render();
+  }
 
   const env = () => {
     const S = window.S || {};
@@ -111,12 +130,19 @@
       body.innerHTML = `<div class="sp-form">
         <div class="r sp-kind">${KINDS.map(k => `<button type="button" data-kind="${k}" class="${k === kind ? 'on' : ''}">${k}</button>`).join('')}</div>
         <textarea placeholder="使いづらかったところ・困ったこと・ほしい機能">${h(draft)}</textarea>
+        <div class="r sp-att"><button type="button" data-att title="画像は貼り付け（Ctrl+V）やドロップでも添付できます">＋ 資料を添付</button><input type="file" class="sp-file" multiple hidden>${files.map((f, i) => `<span class="sp-chip"><span title="${h(f.name)}">${h(f.name)}</span><i>${kb(f.size)}</i><button type="button" data-rmf="${i}" title="外す">×</button></span>`).join('')}</div>
         <div class="r"><label><input type="checkbox" class="sp-addenv" checked> 使っている環境を添える</label> <span class="sp-env" title="${h(env())}">（版・ブラウザ・画面の大きさ）</span></div>
         <div class="r" style="display:flex;align-items:center;gap:8px"><label style="color:var(--muted)">名前（任意）</label><input type="text" class="sp-name" value="${h(localStorage.getItem(LS_NAME) || '')}"></div>
         <div class="sp-btns"><button type="button" data-copy>内容をコピー</button><button type="button" class="ok" data-send>送る</button></div>
         ${hist.length ? `<div class="sp-hist"><b>送った内容（${hist.length}）</b><ul>${hist.map((x, i) => `<li><span class="k">${h(x.kind)}</span><span class="t" title="${h(x.text)}">${h(x.text.split('\n')[0])}</span><span class="d">${h(x.date)}</span><button type="button" data-del="${i}" title="一覧から消す">×</button></li>`).join('')}</ul></div>` : ''}
       </div>`;
-      body.querySelector('textarea').oninput = e => { draft = e.target.value; };
+      const ta = body.querySelector('textarea'), form = body.querySelector('.sp-form');
+      ta.oninput = e => { draft = e.target.value; };
+      body.querySelector('.sp-file').onchange = e => addFiles([...e.target.files]);
+      ta.onpaste = e => { const fs = [...(e.clipboardData?.files || [])]; if (fs.length) { e.preventDefault(); addFiles(fs); } };
+      form.ondragover = e => { e.preventDefault(); form.classList.add('drop'); };
+      form.ondragleave = () => form.classList.remove('drop');
+      form.ondrop = e => { e.preventDefault(); form.classList.remove('drop'); addFiles([...e.dataTransfer.files]); };
     }
   }
 
@@ -129,9 +155,9 @@
   function record() {
     const hist = get(LS_H, []);
     const d = new Date();
-    hist.unshift({ kind, text: draft.trim(), date: `${d.getMonth() + 1}/${d.getDate()} ${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}` });
+    hist.unshift({ kind, text: draft.trim() + (files.length ? `（添付 ${files.length}）` : ''), date: `${d.getMonth() + 1}/${d.getDate()} ${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}` });
     put(LS_H, hist.slice(0, 30));
-    draft = '';
+    draft = ''; files = [];
     render();
   }
 
@@ -142,11 +168,13 @@
     if (t.dataset.sp) { tab = t.dataset.sp; return render(); }
     if (t.hasAttribute('data-goask')) { e.preventDefault(); tab = 'ask'; return render(); }
     if (t.dataset.kind) { kind = t.dataset.kind; return render(); }
+    if (t.hasAttribute('data-att')) return body.querySelector('.sp-file').click();
+    if (t.dataset.rmf != null) { files.splice(+t.dataset.rmf, 1); return render(); }
     if (t.dataset.del != null) { const hst = get(LS_H, []); hst.splice(+t.dataset.del, 1); put(LS_H, hst); return render(); }
     if (t.hasAttribute('data-copy')) {
       const m = compose(); if (!m) return;
       try { await navigator.clipboard.writeText(m.subject + '\n\n' + m.text); } catch { prompt('コピーしてください', m.text); }
-      (window.toast || alert)('コピーしました。チャットやメールに貼ってください');
+      (window.toast || alert)(files.length ? 'コピーしました。添付の資料は別に付けて送ってください' : 'コピーしました。チャットやメールに貼ってください', files.length ? 4000 : undefined);
       record();
     }
     if (t.hasAttribute('data-send')) {
@@ -154,7 +182,7 @@
       const name = body.querySelector('.sp-name').value.trim();
       if (name) localStorage.setItem(LS_NAME, name);
       const S = window.S || {};
-      const data = { kind, text: draft.trim(), name };
+      const data = { kind, text: draft.trim(), name, files: files.map(({ name, type, data }) => ({ name, type, data })) };
       if (m.withEnv) Object.assign(data, { ver: typeof APP_VER !== 'undefined' ? APP_VER : '', ua: navigator.userAgent, screen: `${innerWidth}×${innerHeight}`, doc: S.pages && S.pages.length ? S.pages.length + ' ページ' : '一覧' });
       t.disabled = true; t.textContent = '送信中…';
       let ok = false;
