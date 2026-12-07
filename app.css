@@ -222,6 +222,7 @@ dialog .btns .ok{background:var(--accent);border-color:var(--accent)}
 #uiSizeL{margin-left:auto;display:flex;align-items:center;gap:4px;white-space:nowrap}
 #uiSize{font:inherit;padding:0 2px;border:1px solid var(--line2);border-radius:5px;background:#fff}
 #penBar{transform:translateX(-50%) scale(var(--ui,1));transform-origin:50% 0}
+#penBar.moved{transform:scale(var(--ui,1));transform-origin:0 0}
 
 /* タブ（開いているデータ） */
 #tabBar{display:flex;align-items:flex-end;gap:2px;padding:5px 10px 0;background:#f3f4f8;border-bottom:1px solid var(--line);overflow-x:auto;scrollbar-width:none}

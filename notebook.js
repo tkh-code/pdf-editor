@@ -594,7 +594,32 @@ const PB_COLORS = {ink:['#1a1a1a', '#0033cc', '#e00000', '#0a8a3a', '#ff8c00'], 
 const PB_WIDTH = {ink:[1, 2, 3.5], hlpen:[6, 10, 16]};
 const ER_SIZE = [[6, '小'], [12, '中'], [24, '大']];
 const bar = document.createElement('div'); bar.id = 'penBar'; document.body.appendChild(bar);
-function placeBar(){ bar.style.top = ($('#toolbar').getBoundingClientRect().bottom + 8) + 'px'; }
+// パレットはつまみ（⠿）をドラッグで動かせる。位置は端末に残し、つまみのダブルクリック（ダブルタップ）で元の位置へ
+let barPos = ls('barPos', null);
+function clampBar(){
+  if (!barPos) return;
+  const r = bar.getBoundingClientRect(), W = innerWidth, H = innerHeight;
+  barPos.x = Math.min(Math.max(0, barPos.x), Math.max(0, W - Math.min(r.width || 200, W)));
+  barPos.y = Math.min(Math.max(0, barPos.y), Math.max(0, H - 40));
+  bar.style.left = barPos.x + 'px'; bar.style.top = barPos.y + 'px';
+}
+function placeBar(){
+  if (!bar.querySelector('.nb-grip')) bar.insertAdjacentHTML('afterbegin', '<span class="nb-grip" title="ドラッグで移動（ダブルクリックで元の位置）">⠿</span>');
+  bar.classList.toggle('moved', !!barPos);
+  if (barPos){ clampBar(); return; }
+  bar.style.left = ''; bar.style.top = ($('#toolbar').getBoundingClientRect().bottom + 8) + 'px';
+}
+bar.addEventListener('pointerdown', e => {
+  const g = e.target.closest('.nb-grip'); if (!g) return;
+  e.preventDefault(); e.stopPropagation();
+  const r = bar.getBoundingClientRect(), dx = e.clientX - r.left, dy = e.clientY - r.top;
+  barPos = {x:r.left, y:r.top}; bar.classList.add('moved', 'dragging'); clampBar();
+  g.setPointerCapture(e.pointerId);
+  const mv = ev => { barPos.x = ev.clientX - dx; barPos.y = ev.clientY - dy; clampBar(); };
+  const up = () => { g.removeEventListener('pointermove', mv); g.removeEventListener('pointerup', up); g.removeEventListener('pointercancel', up); bar.classList.remove('dragging'); lsSet('barPos', barPos); };
+  g.addEventListener('pointermove', mv); g.addEventListener('pointerup', up); g.addEventListener('pointercancel', up);
+});
+bar.addEventListener('dblclick', e => { if (!e.target.closest('.nb-grip')) return; barPos = null; lsSet('barPos', null); placeBar(); });
 function renderPenBar(){
   const t = S.tool, sh = shapeTarget();
   if (!DRAW.has(t) && !sh){ bar.classList.remove('show'); return; }
