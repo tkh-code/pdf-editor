@@ -1,0 +1,172 @@
+// サポート（よくある質問・ショートカット・問い合わせ）
+(() => {
+  const FAQ = [
+    ['開くのに時間がかかる', '初回は準備に 10 秒ほどかかります。2 回目からは速くなります。一覧はすぐ出るので、準備中もデータを選べます。'],
+    ['書いたものはどこに保存される？', 'この端末のブラウザに 4 秒ごとに自動で保存され、最初の画面の一覧に並びます。ブラウザのデータを消すと消えるので、残したいものは「保存」で PDF にしてください。'],
+    ['PDF はどこかに送られる？', '送られません。処理はすべてこの端末の中で行います。PC と iPad をつなぐときも端末どうしで直接やりとりします。'],
+    ['iPad で使いたい', 'Safari で開き、共有 →「ホーム画面に追加」でアプリのように使えます。Apple Pencil で書き、指 1 本でスクロール、2 本で拡大・移動、2 本指タップで元に戻します。'],
+    ['手のひらで線が引かれる', 'ペンバーの「ペンだけで書く」をオンにしてください。Apple Pencil を使うと自動でオンになります。'],
+    ['PC と iPad で一緒に書きたい', '右上の「つなぐ」→「コードを表示」。もう片方で「つなぐ」にコードを入れるか QR を読みます。'],
+    ['ほかの人に共有したい', '「つなぐ」→「共有を始める」で出るリンクを送ります。共有元がそのデータを開いている間、一緒に書き込めます。'],
+    ['図形の太さや塗りを変えたい', '四角・楕円などの道具を選ぶか、描いた図形を選ぶと上にバーが出ます。色・太さ・線の種類・塗りつぶしを変えられます。'],
+    ['間違えて消した', 'Ctrl+Z（iPad は 2 本指タップ）で元に戻せます。'],
+    ['スキャンした PDF の文字を直したい', '文字データがないので直接は直せません。「白塗り」で隠して「文字」で書き足すか、「変換」→ OCR で文字を読み取ってください。'],
+    ['白塗りした文字が検索で出てくる', '白塗りは見た目を隠すだけです。文字ごと消すときは「墨消し」を使ってください。'],
+    ['開けないファイルがある', 'パスワード付きの PDF、Word・Excel は開けません。Word・Excel は PDF にしてから開いてください。DocuWorks は「変換」→「DocuWorks → PDF」の準備をすると開けます。'],
+    ['データをフォルダで分けたい', '一覧の「＋ フォルダ」で作り、データの「フォルダ」ボタンかドラッグで入れます。'],
+  ];
+  const KEYS = [
+    ['Ctrl+O', '開く'], ['Ctrl+S', '保存'], ['Ctrl+Shift+S', '名前を付けて保存'], ['Ctrl+P', '印刷'],
+    ['Ctrl+Z / Ctrl+Y', '元に戻す / やり直し'], ['Ctrl+F', '文字を検索'], ['Ctrl+V', '画像を貼る'],
+    ['V', '選択'], ['P', 'ペン'], ['K', '蛍光ペン'], ['X', '消しゴム'], ['Q', '投げ縄'], ['C', '文字を囲んでコピー'],
+    ['Delete', '選んだものを削除'], ['Ctrl+ホイール', '拡大・縮小'], ['スペース＋ドラッグ', '画面を動かす'],
+    ['PageUp / PageDown', 'ページ移動'],
+  ];
+  const KINDS = ['不具合', '要望', '質問'];
+  const LS_H = 'vg.support.hist', LS_TO = 'vg.support.to';
+  const get = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
+  const put = (k, v) => localStorage.setItem(k, JSON.stringify(v));
+  const h = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+  const css = document.createElement('style');
+  css.textContent = `
+#dSupport{width:min(640px,96vw)}
+#dSupport form{padding:0}
+.sp-head{display:flex;align-items:center;gap:6px;padding:12px 16px 0;border-bottom:1px solid var(--line)}
+.sp-head h2{margin:0 12px 8px 0!important}
+.sp-tab{border:none;background:none;padding:8px 10px;cursor:pointer;color:var(--muted);border-bottom:2px solid transparent;font-size:13px}
+.sp-tab.on{color:var(--accent);border-color:var(--accent);font-weight:600}
+.sp-x{margin-left:auto;margin-bottom:8px;border:none;background:none;font-size:18px;cursor:pointer;color:var(--muted)}
+.sp-body{padding:12px 16px 16px;max-height:min(64vh,560px);overflow:auto}
+.sp-q{width:100%;padding:6px 8px;border:1px solid var(--line);border-radius:6px;margin-bottom:8px;box-sizing:border-box}
+.sp-faq details{border-bottom:1px solid var(--line);padding:7px 2px}
+.sp-faq summary{cursor:pointer;font-weight:600;font-size:13px}
+.sp-faq p{margin:6px 0 2px;font-size:13px;line-height:1.6;color:#333}
+.sp-none{color:var(--muted);font-size:13px;padding:8px 0}
+.sp-keys{width:100%;border-collapse:collapse;font-size:13px}
+.sp-keys td{padding:5px 4px;border-bottom:1px solid var(--line)}
+.sp-keys td:first-child{width:45%}
+.sp-keys kbd{font:12px ui-monospace,Consolas,monospace;background:#f3f4f6;border:1px solid #d6d9de;border-radius:4px;padding:1px 6px}
+.sp-form .r{margin:8px 0}
+.sp-kind{display:flex;gap:6px}
+.sp-kind button{padding:5px 14px;border-radius:14px;border:1px solid var(--line);background:#fff;cursor:pointer;font-size:13px}
+.sp-kind button.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.sp-form textarea{width:100%;min-height:110px;box-sizing:border-box;padding:6px 8px;border:1px solid var(--line);border-radius:6px;font:inherit;font-size:13px;resize:vertical}
+.sp-form input[type=email]{flex:1;padding:4px 6px}
+.sp-env{font-size:12px;color:var(--muted)}
+.sp-btns{display:flex;gap:8px;justify-content:flex-end;margin-top:10px}
+.sp-btns button{padding:6px 14px;border-radius:6px;border:1px solid var(--line);background:#fff;cursor:pointer}
+.sp-btns .ok{background:var(--accent);border-color:var(--accent);color:#fff}
+.sp-hist{margin-top:16px;font-size:13px}
+.sp-hist b{display:block;margin-bottom:4px}
+.sp-hist li{display:flex;gap:8px;align-items:center;padding:4px 0;border-bottom:1px solid var(--line);list-style:none}
+.sp-hist ul{margin:0;padding:0}
+.sp-hist .k{font-size:11px;padding:1px 6px;border-radius:8px;background:#eef2ff;color:#3346a0;flex:none}
+.sp-hist .t{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sp-hist .d{color:var(--muted);font-size:11px;flex:none}
+.sp-hist button{border:none;background:none;cursor:pointer;color:var(--muted)}
+`;
+  document.head.appendChild(css);
+
+  const dlg = document.createElement('dialog');
+  dlg.id = 'dSupport';
+  dlg.innerHTML = `<form method="dialog" onsubmit="return false">
+    <div class="sp-head"><h2>サポート</h2>
+      <button type="button" class="sp-tab on" data-sp="faq">よくある質問</button>
+      <button type="button" class="sp-tab" data-sp="keys">ショートカット</button>
+      <button type="button" class="sp-tab" data-sp="ask">問い合わせ</button>
+      <button type="button" class="sp-x" title="閉じる">×</button></div>
+    <div class="sp-body"></div></form>`;
+  document.body.appendChild(dlg);
+  const body = dlg.querySelector('.sp-body');
+  let tab = 'faq', kind = '不具合', draft = '';
+
+  const env = () => {
+    const S = window.S || {};
+    return [
+      `版: ${window.APP_VER || (typeof APP_VER !== 'undefined' ? APP_VER : '-')}`,
+      `ブラウザ: ${navigator.userAgent}`,
+      `画面: ${innerWidth}×${innerHeight}`,
+      `開いているデータ: ${S.pages && S.pages.length ? S.pages.length + ' ページ' : 'なし（一覧）'}`,
+    ].join('\n');
+  };
+
+  function render() {
+    dlg.querySelectorAll('.sp-tab').forEach(b => b.classList.toggle('on', b.dataset.sp === tab));
+    if (tab === 'faq') {
+      body.innerHTML = `<input class="sp-q" type="search" placeholder="困っていることを入力（例：iPad、保存）"><div class="sp-faq"></div>`;
+      const q = body.querySelector('.sp-q'), list = body.querySelector('.sp-faq');
+      const draw = () => {
+        const w = q.value.trim().toLowerCase();
+        const hit = FAQ.filter(([a, b]) => !w || (a + b).toLowerCase().includes(w));
+        list.innerHTML = hit.length ? hit.map(([a, b]) => `<details${w ? ' open' : ''}><summary>${h(a)}</summary><p>${h(b)}</p></details>`).join('')
+          : `<div class="sp-none">見つかりませんでした。<a href="#" data-goask>問い合わせ</a>から送ってください。</div>`;
+      };
+      q.oninput = draw; draw();
+    } else if (tab === 'keys') {
+      body.innerHTML = `<table class="sp-keys">${KEYS.map(([k, v]) => `<tr><td>${k.split(' / ').map(x => `<kbd>${h(x)}</kbd>`).join(' / ')}</td><td>${h(v)}</td></tr>`).join('')}</table>`;
+    } else {
+      const hist = get(LS_H, []);
+      body.innerHTML = `<div class="sp-form">
+        <div class="r sp-kind">${KINDS.map(k => `<button type="button" data-kind="${k}" class="${k === kind ? 'on' : ''}">${k}</button>`).join('')}</div>
+        <textarea placeholder="何をしたら、どうなったか（不具合）／ほしい機能（要望）">${h(draft)}</textarea>
+        <div class="r"><label><input type="checkbox" class="sp-addenv" checked> 使っている環境を添える</label> <span class="sp-env" title="${h(env())}">（版・ブラウザ・画面の大きさ）</span></div>
+        <div class="r" style="display:flex;align-items:center;gap:8px"><label style="color:var(--muted)">送り先</label><input type="email" class="sp-to" placeholder="メールアドレス" value="${h(get(LS_TO, ''))}"></div>
+        <div class="sp-btns"><button type="button" data-copy>内容をコピー</button><button type="button" class="ok" data-mail>メールで送る</button></div>
+        ${hist.length ? `<div class="sp-hist"><b>送った内容（${hist.length}）</b><ul>${hist.map((x, i) => `<li><span class="k">${h(x.kind)}</span><span class="t" title="${h(x.text)}">${h(x.text.split('\n')[0])}</span><span class="d">${h(x.date)}</span><button type="button" data-del="${i}" title="一覧から消す">×</button></li>`).join('')}</ul></div>` : ''}
+      </div>`;
+      body.querySelector('textarea').oninput = e => { draft = e.target.value; };
+      body.querySelector('.sp-to').onchange = e => put(LS_TO, e.target.value.trim());
+    }
+  }
+
+  function compose() {
+    const text = draft.trim();
+    if (!text) { body.querySelector('textarea').focus(); (window.toast || alert)('内容を入力してください'); return null; }
+    const withEnv = body.querySelector('.sp-addenv').checked;
+    return { subject: `[very goodnote] ${kind}：${text.split('\n')[0].slice(0, 40)}`, text: `【${kind}】\n${text}` + (withEnv ? `\n\n---\n${env()}` : '') };
+  }
+  function record() {
+    const hist = get(LS_H, []);
+    const d = new Date();
+    hist.unshift({ kind, text: draft.trim(), date: `${d.getMonth() + 1}/${d.getDate()} ${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}` });
+    put(LS_H, hist.slice(0, 30));
+    draft = '';
+    render();
+  }
+
+  dlg.addEventListener('click', async e => {
+    const t = e.target.closest('button,a');
+    if (!t) { if (e.target === dlg) dlg.close(); return; }
+    if (t.classList.contains('sp-x')) return dlg.close();
+    if (t.dataset.sp) { tab = t.dataset.sp; return render(); }
+    if (t.hasAttribute('data-goask')) { e.preventDefault(); tab = 'ask'; return render(); }
+    if (t.dataset.kind) { kind = t.dataset.kind; return render(); }
+    if (t.dataset.del != null) { const hst = get(LS_H, []); hst.splice(+t.dataset.del, 1); put(LS_H, hst); return render(); }
+    if (t.hasAttribute('data-copy')) {
+      const m = compose(); if (!m) return;
+      try { await navigator.clipboard.writeText(m.subject + '\n\n' + m.text); } catch { prompt('コピーしてください', m.text); }
+      (window.toast || alert)('コピーしました。チャットやメールに貼ってください');
+      record();
+    }
+    if (t.hasAttribute('data-mail')) {
+      const to = body.querySelector('.sp-to').value.trim();
+      if (!to) { body.querySelector('.sp-to').focus(); (window.toast || alert)('送り先を入れてください'); return; }
+      put(LS_TO, to);
+      const m = compose(); if (!m) return;
+      location.href = `mailto:${encodeURIComponent(to)}?subject=${encodeURIComponent(m.subject)}&body=${encodeURIComponent(m.text)}`;
+      record();
+    }
+  });
+
+  window.openSupport = (which) => { if (which) tab = which; render(); if (!dlg.open) dlg.showModal(); };
+
+  // 右上のボタン
+  const btn = document.createElement('button');
+  btn.className = 'tb'; btn.id = 'bSupport'; btn.title = 'サポート（よくある質問・ショートカット・問い合わせ）';
+  btn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.6"/><circle cx="12" cy="17" r=".6" fill="currentColor"/></svg><span class="lbl">サポート</span>';
+  btn.onclick = () => window.openSupport();
+  const sync = document.getElementById('bSync');
+  if (sync) sync.after(btn); else document.querySelector('.bar1')?.appendChild(btn);
+  addEventListener('keydown', e => { if (e.key === 'F1') { e.preventDefault(); window.openSupport(); } });
+})();
