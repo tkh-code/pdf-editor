@@ -126,3 +126,7 @@ PC で開いた PDF に iPad で書き込み、書いた線を PC にすぐ表�
 - フォント：BIZ UDPゴシック／BIZ UDP明朝／BIZ UDゴシック（Morisawa、SIL Open Font License、`fonts/OFL.txt`）
 - ファイル構成：`index.html`（画面）、`worker.js`（処理の呼び出し）、`pdfcore.py`（PDF処理本体）
 - ネットが使えないときの予備：`start.bat` でこのフォルダをPC内で配信して開けます（Python が必要。初回のエンジン取得にはネット接続が必要）
+
+## バージョン表示
+
+画面右下に「v1.0.N（更新日時）」を出す。公開のたびに index.html の `APP_INFO`（ver・date）と `APP_VER`（読み込み用の版、6 か所）を上げる。N はコミット数に合わせる。

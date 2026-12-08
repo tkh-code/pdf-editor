@@ -7,7 +7,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="very goodnote"><meta name="apple-mobile-web-app-status-bar-style" content="default"><meta name="theme-color" content="#ffffff">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="notebook.css?v=20261208c">
+<link rel="stylesheet" href="notebook.css?v=20261208d">
 <style>
 @font-face{font-family:"PE Gothic";src:url(fonts/BIZUDPGothic-Regular.ttf) format("truetype");font-weight:400;font-display:swap}
 @font-face{font-family:"PE Gothic";src:url(fonts/BIZUDPGothic-Bold.ttf) format("truetype");font-weight:700;font-display:swap}
@@ -83,6 +83,7 @@ button,select,input{font:inherit}
 .row input[type=color]{width:40px;height:26px;padding:0;border:1px solid var(--line);border-radius:4px;background:none}
 .hint{color:var(--muted);font-size:12px;line-height:1.6;margin-top:14px;border-top:1px solid var(--line);padding-top:10px}
 .hint kbd{border:1px solid var(--line);border-bottom-width:2px;border-radius:3px;padding:0 4px;font-size:11px;background:#f8f9fa}
+#stVer{white-space:nowrap;opacity:.8}
 #status{grid-column:1/4;display:flex;gap:16px;padding:3px 10px;background:var(--panel);border-top:1px solid var(--line);color:var(--muted);font-size:12px}
 #empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:12px;color:var(--muted);pointer-events:none}
 #empty .big{font-size:18px;color:var(--text)}
@@ -184,7 +185,7 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
 #dwSetup summary{cursor:pointer;color:var(--sel)}
 #dwSetup ol{margin:6px 0 0;padding-left:20px;line-height:1.7}
 </style>
-<link rel="stylesheet" href="app.css?v=20261208c">
+<link rel="stylesheet" href="app.css?v=20261208d">
 </head>
 <body>
 <div id="app">
@@ -284,7 +285,7 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
 
   <div id="props"></div>
 
-  <div id="status"><span id="stFile">ファイルなし</span><span id="stNav"><button id="navFirst" title="最初のページ (Home)">⏮</button><button id="navPrev" title="前のページ (PageUp)">◀</button><input id="navPage" type="number" min="1"> / <span id="navTotal">0</span><button id="navNext" title="次のページ (PageDown)">▶</button><button id="navLast" title="最後のページ (End)">⏭</button></span><span id="stPage"></span><span id="stMsg"></span><label id="uiSizeL" title="ボタンやパネルの大きさ（この端末だけ）">画面の大きさ <select id="uiSize"><option value="0.75">小</option><option value="0.85">中</option><option value="1">大</option></select></label></div>
+  <div id="status"><span id="stFile">ファイルなし</span><span id="stNav"><button id="navFirst" title="最初のページ (Home)">⏮</button><button id="navPrev" title="前のページ (PageUp)">◀</button><input id="navPage" type="number" min="1"> / <span id="navTotal">0</span><button id="navNext" title="次のページ (PageDown)">▶</button><button id="navLast" title="最後のページ (End)">⏭</button></span><span id="stPage"></span><span id="stMsg"></span><label id="uiSizeL" title="ボタンやパネルの大きさ（この端末だけ）">画面の大きさ <select id="uiSize"><option value="0.75">小</option><option value="0.85">中</option><option value="1">大</option></select></label><span id="stVer" title="バージョンと更新日時"></span></div>
   <div id="findBar"><input id="findQ" placeholder="文字を検索（Enter で次へ）"><span id="findCnt"></span><button id="findPrev" title="前 (Shift+Enter)">▲</button><button id="findNext" title="次 (Enter)">▼</button><button id="findClose" title="閉じる (Esc)">×</button></div>
   <div id="cmp"><div id="cmpBar"><b id="cmpTitle">比較</b>
     <button id="cmpPrev">◀</button><span id="cmpPage"></span><button id="cmpNext">▶</button>
@@ -424,7 +425,8 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
 
 <script>
 'use strict';
-const APP_VER = '20261208c';
+const APP_VER = '20261208d';
+const APP_INFO = {ver:'v1.0.37', date:'2026-12-08 14:27'};   // 公開のたびにバージョンと更新日時を上げる
 // ボタン・パネルの大きさ（端末ごと）。PC は既定で少し小さく
 (function(){ const def = matchMedia('(pointer:coarse)').matches ? '1' : '0.85';
   const set = v => { document.documentElement.style.setProperty('--ui', v); try{ localStorage.setItem('margin.ui', v); }catch(e){} };
@@ -468,6 +470,7 @@ const S = {
 const spanCache = new Map();
 let uid = 1; const nid = () => 'a' + Date.now().toString(36) + (uid++);
 const $ = s => document.querySelector(s);
+$('#stVer').textContent = `${APP_INFO.ver}（${APP_INFO.date} 更新）`;
 const pagesEl = $('#pages'), viewer = $('#viewer'), thumbsEl = $('#thumbs');
 
 // ===== ユーティリティ =====
@@ -2637,8 +2640,8 @@ setTool('select'); updateButtons();
 $('#stMsg').textContent = 'PDFエンジンを準備中…（初回は10秒ほどかかります）';
 fontReady('gothic');
 </script>
-<script src="notebook.js?v=20261208c"></script>
-<script src="sync.js?v=20261208c"></script>
-<script src="support.js?v=20261208c"></script>
+<script src="notebook.js?v=20261208d"></script>
+<script src="sync.js?v=20261208d"></script>
+<script src="support.js?v=20261208d"></script>
 </body>
 </html>

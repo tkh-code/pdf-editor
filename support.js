@@ -104,7 +104,7 @@
   const env = () => {
     const S = window.S || {};
     return [
-      `版: ${window.APP_VER || (typeof APP_VER !== 'undefined' ? APP_VER : '-')}`,
+      `版: ${typeof APP_INFO !== 'undefined' ? APP_INFO.ver + '（' + APP_INFO.date + '）' : (typeof APP_VER !== 'undefined' ? APP_VER : '-')}`,
       `ブラウザ: ${navigator.userAgent}`,
       `画面: ${innerWidth}×${innerHeight}`,
       `開いているデータ: ${S.pages && S.pages.length ? S.pages.length + ' ページ' : 'なし（一覧）'}`,
@@ -183,7 +183,7 @@
       if (name) localStorage.setItem(LS_NAME, name);
       const S = window.S || {};
       const data = { kind, text: draft.trim(), name, files: files.map(({ name, type, data }) => ({ name, type, data })) };
-      if (m.withEnv) Object.assign(data, { ver: typeof APP_VER !== 'undefined' ? APP_VER : '', ua: navigator.userAgent, screen: `${innerWidth}×${innerHeight}`, doc: S.pages && S.pages.length ? S.pages.length + ' ページ' : '一覧' });
+      if (m.withEnv) Object.assign(data, { ver: typeof APP_INFO !== 'undefined' ? APP_INFO.ver + ' ' + APP_INFO.date : (typeof APP_VER !== 'undefined' ? APP_VER : ''), ua: navigator.userAgent, screen: `${innerWidth}×${innerHeight}`, doc: S.pages && S.pages.length ? S.pages.length + ' ページ' : '一覧' });
       t.disabled = true; t.textContent = '送信中…';
       let ok = false;
       try {
