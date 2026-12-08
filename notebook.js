@@ -67,11 +67,19 @@ function polyD(pts){
 // 本体の renderLayer から呼ばれる（手書きの SVG 中身）
 const hlCenterD = a => { const c = inkCenter(a); return 'M' + c.map(q => f2(q[0]) + ' ' + f2(q[1])).join('L') + (c.length === 1 ? 'h0.01' : ''); };
 const hlSVG = a => `<path d="${hlCenterD(a)}" fill="none" stroke="${a.stack ? a.color : flatColor(a.color, a.opacity)}" stroke-width="${a.width || 10}" stroke-linecap="round" stroke-linejoin="round"${a.stack ? ` stroke-opacity="${a.opacity ?? .4}"` : ''}/>`;
-window.inkSVG = a => a.hl ? hlSVG(a) : inkDashed(a)   // 点線・鎖線は太さ一定の線で描く
+const inkSVG0 = a => a.hl ? hlSVG(a) : inkDashed(a)   // 点線・鎖線は太さ一定の線で描く
   ? `<path d="M${inkCenter(a).map(q => f2(q[0]) + ' ' + f2(q[1])).join('L')}" fill="none" stroke="${a.color}" stroke-width="${a.width || 2}" stroke-linecap="round" stroke-linejoin="round"${dashAttr(a)}${a.opacity != null ? ` stroke-opacity="${a.opacity}"` : ''}/>`
   : a.v === 2
   ? `<path d="${polyD(inkOutline(a))}" fill="${a.color}"${a.opacity != null ? ` fill-opacity="${a.opacity}"` : ''}/>`
   : `<polyline points="${a.points.map(q => q[0] + ',' + q[1]).join(' ')}" fill="none" stroke="${a.color}" stroke-width="${a.width}" stroke-linecap="round" stroke-linejoin="round"${a.opacity != null ? ` stroke-opacity="${a.opacity}"` : ''}/>`;
+// 同じ線は輪郭を計算し直さない（点列は変えるとき必ず作り直すか点を足すので、点列と見た目の値が同じなら前の結果を使える）
+const svgMemo = new WeakMap();
+window.inkSVG = a => {
+  const pts = a.points; if (!Array.isArray(pts)) return inkSVG0(a);
+  const k = [pts.length, a.color, a.width, a.opacity, a.dash, a.hl, a.stack, a.v, a.pen].join('|'), c = svgMemo.get(a);
+  if (c && c.p === pts && c.k === k) return c.s;
+  const s = inkSVG0(a); svgMemo.set(a, {p:pts, k, s}); return s;
+};
 
 // ===== ノートの紙（方眼・罫線・ドット）：pdfcore.py の draw_paper と同じ寸法 =====
 const MMPT = 72 / 25.4;
@@ -345,8 +353,9 @@ function startErase(e, pel, p){
   const st = S.styles.eraser, r = st.r / S.zoom;
   const cur = document.createElement('div'); cur.className = 'nb-ecur';
   Object.assign(cur.style, {width: st.r * 2 + 'px', height: st.r * 2 + 'px'}); pel.appendChild(cur);
-  let pushed = false, last = null;
+  let pushed = false, last = null, rq = 0;
   const before = () => { if (!pushed){ pushUndo(); pushed = true; } };
+  const paint = () => { rq = 0; renderLayer(p); };   // 描き直しは 1 フレームに 1 回
   const at = ev => {
     const [x, y] = ptFromEvent(ev, pel);
     cur.style.left = x * S.zoom + 'px'; cur.style.top = y * S.zoom + 'px';
@@ -354,7 +363,7 @@ function startErase(e, pel, p){
     const from = last || [x, y], L = Math.hypot(x - from[0], y - from[1]), n = Math.max(1, Math.ceil(L / (r / 2)));
     for (let k = 1; k <= n; k++) changed = eraseAt(p, from[0] + (x - from[0]) * k / n, from[1] + (y - from[1]) * k / n, r, st.mode, before) || changed;
     last = [x, y];
-    if (changed) renderLayer(p);
+    if (changed && !rq) rq = requestAnimationFrame(paint);
   };
   at(e);
   NB.penActive = e.pointerType === 'pen';
@@ -363,6 +372,7 @@ function startErase(e, pel, p){
     if (ev.pointerId !== e.pointerId) return;
     removeEventListener('pointermove', mv); removeEventListener('pointerup', up); removeEventListener('pointercancel', up);
     cur.remove(); NB.penActive = false; NB.stroke = null;
+    if (rq){ cancelAnimationFrame(rq); paint(); }
     if (pushed){ renderThumbBadge(p); updateButtons(); }
   };
   NB.stroke = {cancel: () => up({pointerId: e.pointerId})};
@@ -422,20 +432,31 @@ function startLasso(e, pel, p){
   NB.stroke = {cancel: () => up({pointerId: e.pointerId})};
   addEventListener('pointermove', mv); addEventListener('pointerup', up); addEventListener('pointercancel', up);
 }
+// 動かしている間は選んだ要素を transform でずらすだけにし（描き直さない）、離したときに位置を書き換えて 1 回描く
 function moveLasso(e, pel, p, x0, y0){
-  let lx = x0, ly = y0, moved = false;
+  let dx = 0, dy = 0, moved = false, els = [], raf = 0;
+  const show = () => { raf = 0; const t = `translate(${dx * S.zoom}px,${dy * S.zoom}px)`; for (const el of els) el.style.transform = t; };
   const mv = ev => {
     if (ev.pointerId !== e.pointerId) return;
     const [x, y] = ptFromEvent(ev, pel);
-    if (!moved){ if (Math.hypot(x - x0, y - y0) * S.zoom < 3) return; pushUndo(); moved = true; }
-    for (const a of lassoSel(p)) moveAnn(a, x - lx, y - ly);
-    lx = x; ly = y; renderLayer(p);
+    if (!moved){
+      if (Math.hypot(x - x0, y - y0) * S.zoom < 3) return; pushUndo(); moved = true;
+      els = [...pel.querySelectorAll('.layer > .ann.lsel, .layer > .nb-lbox, .layer > .nb-lmenu, .layer > .nb-lh')];
+      els.forEach(el => { el.style.willChange = 'transform'; });
+    }
+    dx = x - x0; dy = y - y0;
+    if (!raf) raf = requestAnimationFrame(show);
   };
   const up = ev => {
     if (ev.pointerId !== e.pointerId) return;
     removeEventListener('pointermove', mv); removeEventListener('pointerup', up); removeEventListener('pointercancel', up);
     NB.penActive = false; NB.stroke = null;
-    if (moved){ renderThumbBadge(p); updateButtons(); }
+    if (raf) cancelAnimationFrame(raf);
+    if (moved){
+      for (const a of lassoSel(p)) moveAnn(a, dx, dy);
+      els.forEach(el => { el.style.transform = ''; el.style.willChange = ''; });
+      renderLayer(p); renderThumbBadge(p); updateButtons();
+    }
   };
   NB.penActive = e.pointerType === 'pen';
   addEventListener('pointermove', mv); addEventListener('pointerup', up); addEventListener('pointercancel', up);
@@ -544,17 +565,22 @@ function scaleHandle(p, layer, b, getSel){
     e.preventDefault(); e.stopPropagation();
     const pel = pageEl(p.id), sel = getSel(); if (!sel.length) return;
     const orig = sel.map(a => JSON.stringify(a)), ox = b.x, oy = b.y, w0 = Math.max(4, b.w), h0 = Math.max(4, b.h);
-    let pushed = false;
-    const mv = ev => {
-      if (ev.pointerId !== e.pointerId) return;
-      const [x, y] = ptFromEvent(ev, pel), k = Math.max(0.1, Math.max((x - ox) / w0, (y - oy) / h0));
-      if (!pushed){ if (Math.abs(k - 1) < 0.01) return; pushUndo(); pushed = true; }
+    let pushed = false, k = 1, raf = 0;
+    const apply = () => {   // 大きさの反映と描き直しは 1 フレームに 1 回
+      raf = 0;
       orig.forEach(js => { const c = JSON.parse(js); scaleAnn(c, k, ox, oy); const i = p.anns.findIndex(a => a.id === c.id); if (i >= 0) p.anns[i] = c; });
       renderLayer(p);
+    };
+    const mv = ev => {
+      if (ev.pointerId !== e.pointerId) return;
+      const [x, y] = ptFromEvent(ev, pel); k = Math.max(0.1, Math.max((x - ox) / w0, (y - oy) / h0));
+      if (!pushed){ if (Math.abs(k - 1) < 0.01) return; pushUndo(); pushed = true; }
+      if (!raf) raf = requestAnimationFrame(apply);
     };
     const up = ev => {
       if (ev.pointerId !== e.pointerId) return;
       removeEventListener('pointermove', mv); removeEventListener('pointerup', up); removeEventListener('pointercancel', up);
+      if (raf){ cancelAnimationFrame(raf); apply(); }
       NB.penActive = false;
       if (pushed){ renderThumbBadge(p); updateButtons(); renderProps(); }
     };
@@ -1196,7 +1222,15 @@ document.addEventListener('click', e => {
 });
 document.addEventListener('auxclick', e => { const t = e.button === 1 && e.target.closest('#tabBar [data-tab]'); if (t){ e.preventDefault(); TABS.close(t.dataset.tab); } });
 $('#bHome') && ($('#bHome').onclick = goHome);
-setInterval(autosave, 4000);
+// 4 秒ごとの自動保存は、書いている・スクロールや拡大の操作中は先送りする（画面がかくつかないように）。ただし 20 秒以上たまったら区切りで保存
+const UI = {t: 0, saved: Date.now()};
+const touchUI = e => { if (e.type !== 'pointermove' || e.buttons) UI.t = performance.now(); };
+for (const ev of ['pointerdown', 'pointermove', 'wheel', 'keydown', 'touchstart', 'touchmove', 'scroll']) addEventListener(ev, touchUI, {capture:true, passive:true});
+setInterval(() => {
+  const mid = NB.stroke || NB.pinch || NB.penActive || window.ZP;
+  if (mid || (performance.now() - UI.t < 1500 && Date.now() - UI.saved < 20000)) return;
+  UI.saved = Date.now(); autosave();
+}, 4000);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') autosave(true); });
 addEventListener('pagehide', () => autosave());
 // 起動時：前の形式（1 件だけの session）を一覧に移し、最初の画面を出す

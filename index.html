@@ -7,7 +7,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="very goodnote"><meta name="apple-mobile-web-app-status-bar-style" content="default"><meta name="theme-color" content="#ffffff">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="notebook.css?v=20261208d">
+<link rel="stylesheet" href="notebook.css?v=20261208e">
 <style>
 @font-face{font-family:"PE Gothic";src:url(fonts/BIZUDPGothic-Regular.ttf) format("truetype");font-weight:400;font-display:swap}
 @font-face{font-family:"PE Gothic";src:url(fonts/BIZUDPGothic-Bold.ttf) format("truetype");font-weight:700;font-display:swap}
@@ -185,7 +185,7 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
 #dwSetup summary{cursor:pointer;color:var(--sel)}
 #dwSetup ol{margin:6px 0 0;padding-left:20px;line-height:1.7}
 </style>
-<link rel="stylesheet" href="app.css?v=20261208d">
+<link rel="stylesheet" href="app.css?v=20261208e">
 </head>
 <body>
 <div id="app">
@@ -425,8 +425,8 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
 
 <script>
 'use strict';
-const APP_VER = '20261208d';
-const APP_INFO = {ver:'v1.0.37', date:'2026-12-08 14:27'};   // 公開のたびにバージョンと更新日時を上げる
+const APP_VER = '20261208e';
+const APP_INFO = {ver:'v1.0.38', date:'2026-12-08 18:51'};   // 公開のたびにバージョンと更新日時を上げる
 // ボタン・パネルの大きさ（端末ごと）。PC は既定で少し小さく
 (function(){ const def = matchMedia('(pointer:coarse)').matches ? '1' : '0.85';
   const set = v => { document.documentElement.style.setProperty('--ui', v); try{ localStorage.setItem('margin.ui', v); }catch(e){} };
@@ -516,7 +516,24 @@ function loadImg(img, p, scale){
 }
 const imageURLs = {};   // 配置した画像 id → 表示用URL
 const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-function snapshot(){ return JSON.stringify({pages:S.pages, marks:S.marks}); }
+// 元に戻す・自動保存用の状態の文字列。手書きのように点の多い書き込みは、変わっていなければ前の文字列を使う（結果は JSON.stringify と同じ）
+const jsonMemo = new WeakMap();
+function annJSON(a){
+  if (a === undefined) return 'null';
+  if (!a || !Array.isArray(a.points) || a.points.length < 8) return JSON.stringify(a);
+  const {points, ...rest} = a, k = JSON.stringify(rest), c = jsonMemo.get(a);
+  if (c && c.p === points && c.n === points.length && c.k === k) return c.s;
+  const s = JSON.stringify(a); jsonMemo.set(a, {p:points, n:points.length, k, s}); return s;
+}
+function pageJSON(p){
+  if (!p || !Array.isArray(p.anns) || typeof p.toJSON === 'function') return JSON.stringify(p) ?? 'null';
+  const tok = '\u0001ANNS\u0001', s = JSON.stringify({...p, anns:tok});
+  return s.replace(JSON.stringify(tok), () => '[' + p.anns.map(annJSON).join(',') + ']');
+}
+function snapshot(){
+  if (!Array.isArray(S.pages)) return JSON.stringify({pages:S.pages, marks:S.marks});
+  return '{"pages":[' + S.pages.map(pageJSON).join(',') + ']' + (S.marks === undefined ? '' : ',"marks":' + JSON.stringify(S.marks)) + '}';
+}
 function pushUndo(){ S.undo.push(snapshot()); if (S.undo.length > 100) S.undo.shift(); S.redo = []; S.dirty = true; updateButtons(); }
 function restore(json){ const o = JSON.parse(json); S.pages = o.pages; S.marks = o.marks || []; S.sel = null; S.selPages = new Set([...S.selPages].filter(id => pageById(id))); renderAll(); }
 function undo(){ if (!S.undo.length) return; S.redo.push(snapshot()); restore(S.undo.pop()); updateButtons(); }
@@ -696,6 +713,7 @@ function zoomPages(){
 }
 function pageEl(pid){ return pagesEl.querySelector(`.page[data-pid="${pid}"]`); }
 
+const boxMemo = new WeakMap();
 function annBox(a){
   if (a.type === 'callout'){
     const pad = 6, x0 = Math.min(a.x, a.x1) - pad, y0 = Math.min(a.y, a.y1) - pad;
@@ -712,10 +730,13 @@ function annBox(a){
     const x0 = Math.min(a.x1,a.x2)-pad, y0 = Math.min(a.y1,a.y2)-pad;
     return {x:x0, y:y0, w:Math.abs(a.x2-a.x1)+pad*2, h:Math.abs(a.y2-a.y1)+pad*2};
   }
-  if (a.type === 'ink'){
+  if (a.type === 'ink'){   // 手書きは点が多いので、点列が同じあいだは前の結果を使う（点列は変えるとき必ず作り直すか、点を足す）
+    const c = boxMemo.get(a);
+    if (c && c.p === a.points && c.n === a.points.length && c.w === a.width) return {...c.b};
     const xs = a.points.map(p=>p[0]), ys = a.points.map(p=>p[1]); const pad = (a.width||2) + 3;
     const x0 = Math.min(...xs)-pad, y0 = Math.min(...ys)-pad;
-    return {x:x0, y:y0, w:Math.max(...xs)-x0+pad, h:Math.max(...ys)-y0+pad};
+    const b = {x:x0, y:y0, w:Math.max(...xs)-x0+pad, h:Math.max(...ys)-y0+pad};
+    boxMemo.set(a, {p:a.points, n:a.points.length, w:a.width, b}); return {...b};
   }
   if (a.type === 'text' || a.type === 'edittext'){
     const m = measureText(a.text || ' ', a.font, a.size);
@@ -745,7 +766,10 @@ function arrowHead(a){
 
 function renderLayer(p, el){
   el = el || pageEl(p.id); if (!el) return;
-  const layer = el.querySelector('.layer'); layer.innerHTML = '';
+  const layer = el.querySelector('.layer');
+  // 作り直さずに済むもの（手書き）は前の要素をそのまま使い、最後に並びだけ合わせる（数百本の線でも速い）
+  const out = [], put = n => { out.push(n); return n; }, reuse = new Map();
+  for (const c of layer.children) if (c._ink) reuse.set(c._ink.a, c);
   const z = S.zoom;
   layer.dataset.z = z; layer.style.cssText = '';
   // 白塗り・マーカーは下、その他は上
@@ -757,13 +781,24 @@ function renderLayer(p, el){
   for (const a of p.anns) if (a.type === 'edittext'){
     const m = document.createElement('div'); m.className = 'mask';
     Object.assign(m.style, {left:a.ox0*z+'px', top:a.oy0*z+'px', width:(a.ox1-a.ox0)*z+'px', height:(a.oy1-a.oy0)*z+'px'});
-    layer.appendChild(m);
+    put(m);
   }
-  if (S.tool === 'edittext') drawSpans(p, layer);
+  if (S.tool === 'edittext') drawSpans(p, {appendChild: put});
   for (const a of list){
     if (a.by === undefined) a.by = myAuthor();   // 書いた人（共有中の色分け・表示の切り替えに使う）
     if (a.by && S.hideBy.has(a.by) && !(S.sel && S.sel.aid === a.id)) continue;
     if (S.hideLayers.has(a.layer || '') && !(S.sel && S.sel.aid === a.id)) continue;
+    let ik = '';
+    if (a.type === 'ink'){
+      const isSel = !!(S.sel && S.sel.aid === a.id);
+      ik = [a.id, a.points.length, a.color, a.width, a.opacity, a.dash, a.hl, a.stack, a.v, a.pen, a.by, a.by && S.byColor ? authorColor(a.by) : '', isSel, p.id].join('|');
+      const o = reuse.get(a);
+      if (o && o._ink.p === a.points && o._ink.k === ik){
+        if (o._ink.z !== z){ const b = annBox(a); Object.assign(o.style, {left:b.x*z+'px', top:b.y*z+'px', width:b.w*z+'px', height:b.h*z+'px'}); o._ink.z = z; }
+        o.className = 'ann ink' + (isSel ? ' sel' : '') + (a.hl && !a.stack ? ' hlflat' : ''); if (o.style.transform) o.style.transform = '';
+        put(o); continue;
+      }
+    }
     const b = annBox(a);
     const d = document.createElement('div');
     d.className = 'ann ' + a.type + (S.sel && S.sel.aid === a.id ? ' sel' : '');
@@ -858,14 +893,15 @@ function renderLayer(p, el){
         const h = document.createElement('div'); h.className = 'h se'; h.dataset.h = 'se'; d.appendChild(h);
       }
     }
-    layer.appendChild(d);
+    if (ik) d._ink = {a, p:a.points, k:ik, z};
+    put(d);
   }
   // 検索で見つかった箇所
   for (const hit of (F.byPage.get(p.id) || [])){
     const [x0,y0,x1,y1] = hit.r, m = document.createElement('div');
     m.className = 'hit' + (hit.i === F.idx ? ' cur' : '');
     Object.assign(m.style, {left:x0*z+'px', top:y0*z+'px', width:(x1-x0)*z+'px', height:(y1-y0)*z+'px'});
-    layer.appendChild(m);
+    put(m);
   }
   // 面積の作図中
   if (AR.pid === p.id && AR.pts.length && AR.tool === 'angle'){
@@ -875,7 +911,7 @@ function renderLayer(p, el){
     const [Wv, Hv] = vis(p); s.setAttribute('viewBox', `0 0 ${Wv} ${Hv}`);
     let h = `<polyline points="${ptsAttr(pts)}" fill="none" stroke="#0066cc" stroke-width="${1/z}" stroke-dasharray="${4/z} ${3/z}"/>` + AR.pts.map(q => `<circle cx="${q[0]}" cy="${q[1]}" r="${3/z}" fill="#0066cc"/>`).join('');
     if (pts.length === 3){ const inf = angleInfo({points: pts, size: 11/z}); h += `<polyline points="${ptsAttr(inf.arc)}" fill="none" stroke="#0066cc" stroke-width="${1/z}"/><text x="${inf.lx}" y="${inf.ly}" font-size="${11/z}" text-anchor="middle" fill="#0066cc">${fmtDeg(inf.deg)}</text>`; }
-    s.innerHTML = h; layer.appendChild(s);
+    s.innerHTML = h; put(s);
   }
   if (AR.pid === p.id && AR.pts.length && AR.tool !== 'angle'){
     const pts = [...AR.pts, ...(AR.hover ? [AR.hover] : [])];
@@ -885,7 +921,7 @@ function renderLayer(p, el){
     s.innerHTML = `<polygon points="${pts.map(q=>q.join(',')).join(' ')}" fill="rgba(0,102,204,.12)" stroke="#0066cc" stroke-width="${1/z}" stroke-dasharray="${4/z} ${3/z}"/>` +
       AR.pts.map(q => `<circle cx="${q[0]}" cy="${q[1]}" r="${3/z}" fill="#0066cc"/>`).join('') +
       (pts.length >= 3 ? `<text x="${pts.reduce((s,q)=>s+q[0],0)/pts.length}" y="${pts.reduce((s,q)=>s+q[1],0)/pts.length}" font-size="${11/z}" text-anchor="middle" fill="#0066cc">${esc(fmtArea(polyArea(pts), S.scale.ratio))}</text>` : '');
-    layer.appendChild(s);
+    put(s);
   }
   // ページ番号・ヘッダー/フッター（保存時に書き込む内容を表示）
   const [W, H] = vis(p);
@@ -894,8 +930,12 @@ function renderLayer(p, el){
     const [x, base] = markPos(mk, W, H, measureText(mk.text, mk.font, mk.size).w);
     const m = document.createElement('div'); m.className = 'mark'; m.textContent = mk.text;
     Object.assign(m.style, {left:x*z+'px', top:(base - baselineRatio(mk.font)*mk.size)*z+'px', fontFamily:f.css, fontWeight:f.weight, fontSize:mk.size*z+'px', color:mk.color});
-    layer.appendChild(m);
+    put(m);
   }
+  const keep = new Set(out);
+  for (const c of [...layer.childNodes]) if (!keep.has(c)) c.remove();
+  let ref = layer.firstChild;
+  for (const n of out){ if (n === ref) ref = ref.nextSibling; else layer.insertBefore(n, ref); }
 }
 
 // ===== 計測（距離・面積） =====
@@ -2640,8 +2680,9 @@ setTool('select'); updateButtons();
 $('#stMsg').textContent = 'PDFエンジンを準備中…（初回は10秒ほどかかります）';
 fontReady('gothic');
 </script>
-<script src="notebook.js?v=20261208d"></script>
-<script src="sync.js?v=20261208d"></script>
-<script src="support.js?v=20261208d"></script>
+<script src="notebook.js?v=20261208e"></script>
+<script src="sync.js?v=20261208e"></script>
+<script src="support.js?v=20261208e"></script>
+<script src="extras.js?v=20261208e"></script>
 </body>
 </html>
