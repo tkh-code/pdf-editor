@@ -154,6 +154,19 @@ function syncViewer(){
 const PEN_UI = 'button, a[href], input, select, textarea, label, .nb-lmenu, .nx-chip, [contenteditable="true"]';
 function setPencilOnly(on){ NB.pencilOnly = !!on; lsSet('pencilOnly', NB.pencilOnly); syncViewer(); renderPenBar(); }
 
+// 指で軽くたたいた注釈を選ぶ（動かしたらスクロールなので選ばない。スクロールが始まると pointercancel が来る）
+function fingerTap(e, annEl){
+  const x0 = e.clientX, y0 = e.clientY, t0 = performance.now(), id = e.pointerId;
+  const done = ev => {
+    if (ev.pointerId !== id) return;
+    removeEventListener('pointerup', done, true); removeEventListener('pointercancel', done, true);
+    if (ev.type !== 'pointerup' || performance.now() - t0 > 400 || Math.hypot(ev.clientX - x0, ev.clientY - y0) > 10 || !annEl.isConnected) return;
+    const pel = annEl.closest('.page'), p = pel && pageById(pel.dataset.pid); if (!p) return;
+    const op = S.sel && S.sel.pid !== p.id && pageById(S.sel.pid);
+    S.sel = {pid:p.id, aid:annEl.dataset.aid}; op && renderLayer(op); renderLayer(p); renderProps();
+  };
+  addEventListener('pointerup', done, true); addEventListener('pointercancel', done, true);
+}
 pagesEl.addEventListener('pointerdown', e => {
   if (e.pointerType === 'pen' && !NB.penSeen){
     NB.penSeen = true; lsSet('penSeen', true);
@@ -167,8 +180,12 @@ pagesEl.addEventListener('pointerdown', e => {
     const end = ev => { if (ev.pointerId !== e.pointerId) return; NB.touches.delete(e.pointerId); removeEventListener('pointerup', end); removeEventListener('pointercancel', end); };
     addEventListener('pointerup', end); addEventListener('pointercancel', end);
     if (NB.pinch || NB.touches.size > 1){ NB.stroke?.cancel(); e.stopImmediatePropagation(); return; }
-    if (NB.pencilOnly){   // 指はスクロール専用（選択ツールで注釈をつかむときだけ通す）
-      if (!(S.tool === 'select' && e.target.closest('.ann'))) e.stopImmediatePropagation();
+    // 指はスクロール専用。選択の道具でも、指でつかめるのは選んである注釈（とそのつまみ）だけ。
+    // 選んでいない線の上から指を動かすとスクロールになる（手書きの多いノートで、指で線をつかんでしまいスクロールできなかった）。指で軽くたたくと選べる
+    const annEl = e.target.closest('.ann'), selHit = !!(annEl && S.sel && annEl.dataset.aid === S.sel.aid) || !!e.target.dataset.h;
+    if (S.tool === 'select' && annEl && !selHit){ e.stopImmediatePropagation(); fingerTap(e, annEl); return; }
+    if (NB.pencilOnly){
+      if (!(S.tool === 'select' && selHit)) e.stopImmediatePropagation();
       return;
     }
   }
@@ -199,14 +216,21 @@ viewer.addEventListener('touchstart', e => {
     return;
   }
   if (NB.penActive){ e.preventDefault(); return; }       // 書いている間の手のひら
-  if (e.touches.length === 2 && !NB.pinch) startPinch(e);
+  if (e.touches.length === 2 && !NB.pinch){ NB.pan = null; startPinch(e); }
 }, {passive:false});
 viewer.addEventListener('touchmove', e => {
   if (NB.pinch){ e.preventDefault(); movePinch(e); }
+  else if (NB.pan){   // ピンチのあと残った 1 本の指で、そのまま動かし続けられるように（ブラウザのスクロールは指を離すまで戻らない）
+    e.preventDefault(); const P = NB.pan, t = [...e.touches].find(q => q.identifier === P.id); if (!t) return;
+    viewer.scrollLeft = P.sl - (t.clientX - P.x); viewer.scrollTop = P.st - (t.clientY - P.y);
+  }
   else if (NB.penActive) e.preventDefault();
   else if (S.tool === 'select' && e.target.closest('#pages .ann') && [...e.touches].some(t => t.touchType === 'stylus')) e.preventDefault();
 }, {passive:false});
-const touchEnd = e => { if (NB.pinch && e.touches.length < 2) endPinch(); };
+const touchEnd = e => {
+  if (NB.pinch && e.touches.length < 2){ endPinch(); const t = e.touches[0]; if (t) NB.pan = {id:t.identifier, x:t.clientX, y:t.clientY, sl:viewer.scrollLeft, st:viewer.scrollTop}; }
+  if (!e.touches.length) NB.pan = null;
+};
 viewer.addEventListener('touchend', touchEnd); viewer.addEventListener('touchcancel', touchEnd);
 document.addEventListener('gesturestart', e => e.preventDefault());   // Safari の画面全体の拡大を止める
 document.addEventListener('gesturechange', e => e.preventDefault());
@@ -219,17 +243,27 @@ function startPinch(e){
   NB.stroke?.cancel();
   if (!S.pages.length) return;
   const [a, b] = e.touches, m0 = tmid(a, b), pr = pagesEl.getBoundingClientRect();
-  NB.pinch = {d0: Math.max(10, tdist(a, b)), m0, z0: S.zoom, sl: viewer.scrollLeft, st: viewer.scrollTop, vr: viewer.getBoundingClientRect(), k: 1, tx: 0, ty: 0, moved: false, t0: performance.now()};
+  // 指の間が近すぎる（同時に触れて位置がまだそろっていない）ときは、最初の動きで基準を取り直す（そのままだと一気に最大まで拡大される）
+  NB.pinch = {d0: Math.max(10, tdist(a, b)), m0, z0: S.zoom, sl: viewer.scrollLeft, st: viewer.scrollTop, vr: viewer.getBoundingClientRect(), k: 1, tx: 0, ty: 0, moved: false, t0: performance.now(), lazy: tdist(a, b) < 30};
   pagesEl.style.transformOrigin = `${m0.x - pr.left}px ${m0.y - pr.top}px`;
   pagesEl.style.willChange = 'transform';
+  NB.pinch.hit = pinchHit(m0);
+}
+// 指の間の点の下にあるページと、ページの中の割合（離したあと、この点が指の間に来るようにスクロールを合わせる。ページ間のすき間・余白は拡大しないので割合で持つ）
+function pinchHit(m){
+  let last = null;
+  for (const el of pagesEl.children){ if (!el.classList.contains('page')) continue; const r = el.getBoundingClientRect(); last = [el, r]; if (m.y <= r.bottom + 8) break; }
+  if (!last) return null; const [el, r] = last;
+  return {el, fx:(m.x - r.left) / r.width, fy:(m.y - r.top) / r.height};
 }
 function movePinch(e){
   const P = NB.pinch; if (e.touches.length < 2) return;
   const [a, b] = e.touches, m = tmid(a, b);
+  if (P.lazy){ if (tdist(a, b) < 30) return; P.lazy = false; P.d0 = tdist(a, b); P.m0 = m; P.hit = pinchHit(m); const pr = pagesEl.getBoundingClientRect(); pagesEl.style.transformOrigin = `${m.x - pr.left}px ${m.y - pr.top}px`; return; }
   P.k = Math.min(5, Math.max(0.2, P.z0 * tdist(a, b) / P.d0)) / P.z0;
   P.tx = m.x - P.m0.x; P.ty = m.y - P.m0.y;
-  if (Math.abs(P.k - 1) > 0.04 || Math.hypot(P.tx, P.ty) > 10) P.moved = true;
-  if (P.moved && !P.raf) P.raf = requestAnimationFrame(() => { P.raf = 0; if (NB.pinch === P) pagesEl.style.transform = `translate(${P.tx}px,${P.ty}px) scale(${P.k})`; });
+  if (Math.abs(P.k - 1) > 0.04 || Math.hypot(P.tx, P.ty) > 10) P.moved = true;   // 2 本指タップ（元に戻す）と見分けるためだけに使う
+  pagesEl.style.transform = `translate(${P.tx}px,${P.ty}px) scale(${P.k})`;   // 指の動きをその場で反映（待たない・遊びを作らない）
 }
 function endPinch(){
   const P = NB.pinch; NB.pinch = null;
@@ -237,11 +271,12 @@ function endPinch(){
   if (!P) return;
   if (P.raf) cancelAnimationFrame(P.raf);
   if (!P.moved){ if (performance.now() - P.t0 < 350 && S.undo.length){ undo(); toast('元に戻しました（2本指タップ）', 1200); } return; }
-  const cx = P.sl + (P.m0.x - P.vr.left), cy = P.st + (P.m0.y - P.vr.top);
   if (Math.abs(P.k - 1) > 0.01) setZoom(P.z0 * P.k, false);
-  const k = S.zoom / P.z0;
-  viewer.scrollLeft = cx * k - (P.m0.x + P.tx - P.vr.left);
-  viewer.scrollTop = cy * k - (P.m0.y + P.ty - P.vr.top);
+  const h = P.hit, fx = P.m0.x + P.tx, fy = P.m0.y + P.ty;   // 離したときの指の間の位置
+  if (h && h.el.isConnected){
+    const r = h.el.getBoundingClientRect();
+    viewer.scrollLeft += r.left + h.fx * r.width - fx; viewer.scrollTop += r.top + h.fy * r.height - fy;
+  } else { viewer.scrollLeft = P.sl - P.tx; viewer.scrollTop = P.st - P.ty; }
 }
 
 // 位置の取得を軽く：書いている間はページの位置が変わらないので、getBoundingClientRect を毎回呼ばない（呼ぶたびにレイアウトの計算が走る）

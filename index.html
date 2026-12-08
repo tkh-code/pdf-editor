@@ -7,7 +7,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="very goodnote"><meta name="apple-mobile-web-app-status-bar-style" content="default"><meta name="theme-color" content="#ffffff">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="notebook.css?v=20261208g">
+<link rel="stylesheet" href="notebook.css?v=20261208h">
 <style>
 @font-face{font-family:"PE Gothic";src:url(fonts/BIZUDPGothic-Regular.ttf) format("truetype");font-weight:400;font-display:swap}
 @font-face{font-family:"PE Gothic";src:url(fonts/BIZUDPGothic-Bold.ttf) format("truetype");font-weight:700;font-display:swap}
@@ -185,7 +185,7 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
 #dwSetup summary{cursor:pointer;color:var(--sel)}
 #dwSetup ol{margin:6px 0 0;padding-left:20px;line-height:1.7}
 </style>
-<link rel="stylesheet" href="app.css?v=20261208g">
+<link rel="stylesheet" href="app.css?v=20261208h">
 </head>
 <body>
 <div id="app">
@@ -425,8 +425,8 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
 
 <script>
 'use strict';
-const APP_VER = '20261208g';
-const APP_INFO = {ver:'v1.0.40', date:'2026-12-08 20:03'};   // 公開のたびにバージョンと更新日時を上げる
+const APP_VER = '20261208h';
+const APP_INFO = {ver:'v1.0.41', date:'2026-12-08 20:23'};   // 公開のたびにバージョンと更新日時を上げる
 // ボタン・パネルの大きさ（端末ごと）。PC は既定で少し小さく
 (function(){ const def = matchMedia('(pointer:coarse)').matches ? '1' : '0.85';
   const set = v => { document.documentElement.style.setProperty('--ui', v); try{ localStorage.setItem('margin.ui', v); }catch(e){} };
@@ -703,12 +703,15 @@ function zoomPages(){
   zoomT = setTimeout(() => {
     if (S.zoom !== z) return;
     const els2 = pagesEl.querySelectorAll('.page'); if (els2.length !== S.pages.length) return;
-    const vr = viewer.getBoundingClientRect();
+    // 見えているページを先に描き直し、ほかのページは 1 ページずつ後回しにする（全ページを一度に描き直すと、その間指で動かせない）
+    const vr = viewer.getBoundingClientRect(), later = [];
     S.pages.forEach((p, i) => {
-      const el = els2[i]; renderLayer(p, el);
-      const r = el.getBoundingClientRect();
-      if (r.bottom > vr.top - 800 && r.top < vr.bottom + 800) loadImg(el.querySelector('img'), p, Math.min(4, z * (window.devicePixelRatio||1)));
+      const el = els2[i], r = el.getBoundingClientRect();
+      if (r.bottom > vr.top - 800 && r.top < vr.bottom + 800){ renderLayer(p, el); loadImg(el.querySelector('img'), p, Math.min(4, z * (window.devicePixelRatio||1))); }
+      else later.push([p, el]);
     });
+    const step = () => { if (S.zoom !== z || !later.length) return; const [p, el] = later.shift(); if (el.isConnected) renderLayer(p, el); setTimeout(step, 30); };
+    setTimeout(step, 30);
   }, 180);
 }
 function pageEl(pid){ return pagesEl.querySelector(`.page[data-pid="${pid}"]`); }
@@ -1366,10 +1369,15 @@ pagesEl.addEventListener('pointerdown', e => {
     e.preventDefault();
     const handle = e.target.dataset.h;
     if (S.sel?.aid !== a.id){ S.sel = {pid:p.id, aid:a.id}; renderLayer(p); renderProps(); }
-    let moved = false, lx = x0, ly = y0;
+    let moved = false, lx = x0, ly = y0, raf = 0;
+    // そのまま動かすときは、離すまで要素を transform でずらすだけにする（動かすたびに描き直すと指・ペンから遅れる）
+    const plain = !handle && !(a.type === 'callout' && e.target.closest('.cbox'));
+    let els = null, dx = 0, dy = 0;
     const mv = ev => {
       const [x,y] = ptFromEvent(ev, pel);
-      if (!moved){ if (Math.hypot(x-x0,y-y0)*S.zoom < 3) return; pushUndo(); moved = true; }
+      if (!moved){ if (Math.hypot(x-x0,y-y0)*S.zoom < 3) return; pushUndo(); moved = true;
+        if (plain) els = [...pel.querySelectorAll(`.layer > .ann[data-aid="${a.id}"], .layer > .nb-lbox, .layer > .nb-lmenu, .layer > .nb-lh`)]; }
+      if (plain){ dx = x - x0; dy = y - y0; const t = `translate(${dx * S.zoom}px,${dy * S.zoom}px)`; for (const el of els) el.style.transform = t; return; }
       if (handle === 'se'){ a.w = Math.max(4, x - a.x); a.h = Math.max(4, y - a.y);
         if (a.type === 'image' && !ev.shiftKey && a.ratio){ a.h = a.w / a.ratio; }
         if (a.type === 'dateseal'){ a.h = a.w; } }
@@ -1378,9 +1386,12 @@ pagesEl.addEventListener('pointerdown', e => {
       else if (handle === 'p2'){ a.x2 = x; a.y2 = y; }
       else moveAnn(a, x-lx, y-ly);
       lx = x; ly = y;
-      renderLayer(p);
+      if (!raf) raf = requestAnimationFrame(() => { raf = 0; renderLayer(p); });
     };
-    const up = () => { removeEventListener('pointermove', mv); removeEventListener('pointerup', up); if (moved){ renderProps(); renderThumbBadge(p); } };
+    const up = () => { removeEventListener('pointermove', mv); removeEventListener('pointerup', up);
+      if (raf){ cancelAnimationFrame(raf); raf = 0; renderLayer(p); }
+      if (els){ for (const el of els) el.style.transform = ''; if (dx || dy){ moveAnn(a, dx, dy); renderLayer(p); } }
+      if (moved){ renderProps(); renderThumbBadge(p); } };
     addEventListener('pointermove', mv); addEventListener('pointerup', up);
     return;
   }
@@ -2680,9 +2691,9 @@ setTool('select'); updateButtons();
 $('#stMsg').textContent = 'PDFエンジンを準備中…（初回は10秒ほどかかります）';
 fontReady('gothic');
 </script>
-<script src="notebook.js?v=20261208g"></script>
-<script src="sync.js?v=20261208g"></script>
-<script src="support.js?v=20261208g"></script>
-<script src="extras.js?v=20261208g"></script>
+<script src="notebook.js?v=20261208h"></script>
+<script src="sync.js?v=20261208h"></script>
+<script src="support.js?v=20261208h"></script>
+<script src="extras.js?v=20261208h"></script>
 </body>
 </html>
