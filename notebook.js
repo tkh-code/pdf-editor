@@ -449,6 +449,7 @@ function startErase(e, pel, p){
   const st = S.styles.eraser, r = st.r / S.zoom;
   // 消しゴムの丸は canvas に描く（要素を動かすとページ全体の合成し直しが毎回走る）
   const LC = liveCanvas(pel, p), cur = LC.cv, cctx = LC.ctx;
+  if (st.mode === 'part') window.NBAKE?.off(pel, true);   // 部分消しは線が分かれるので、消している間は線を要素で見せる（線ごとは消えた線だけ絵から消す）
   let rb = null;
   const ring = (x, y) => { const m = r + 3 / S.zoom; if (rb) LC.clearBox(...rb); rb = [x - m, y - m, m * 2, m * 2]; cctx.beginPath(); cctx.arc(x, y, r, 0, Math.PI * 2); cctx.fillStyle = 'rgba(255,255,255,.45)'; cctx.fill(); cctx.lineWidth = 1.5 / S.zoom; cctx.strokeStyle = '#555'; cctx.stroke(); };
   let pushed = false, last = null, rq = 0;
@@ -456,7 +457,7 @@ function startErase(e, pel, p){
   // 描き直しは 1 フレームに 1 回。線ごと消すときは消えた線の要素を外すだけにし（ページ全体を描き直さない）、離したときに 1 回描き直す
   const layerEl = pel.querySelector('.layer');
   const paint = () => { rq = 0;
-    if (st.mode !== 'part' && layerEl){ const alive = new Set(p.anns); for (const c of [...layerEl.children]) if (c._ink && !alive.has(c._ink.a)) c.remove(); return; }
+    if (st.mode !== 'part' && layerEl){ const alive = new Set(p.anns), gone = []; for (const c of [...layerEl.children]) if (c._ink && !alive.has(c._ink.a)){ gone.push(c._ink.a); c.remove(); } gone.length && window.NBAKE?.cut(pel); return; }
     renderLayer(p); };
   const at = ev => {
     const [x, y] = ptFromEvent(ev, pel);
@@ -475,6 +476,7 @@ function startErase(e, pel, p){
     removeEventListener('pointermove', mv); removeEventListener('pointerup', up); removeEventListener('pointercancel', up);
     cur.remove(); NB.penActive = false; NB.stroke = null;
     if (rq) cancelAnimationFrame(rq);
+    window.NBAKE?.release(pel);
     if (pushed){ renderLayer(p); renderThumbBadge(p); updateButtons(); }
   };
   NB.stroke = {cancel: () => up({pointerId: e.pointerId})};

@@ -450,6 +450,7 @@ function dimPage(p){
   const el = pageEl(p.id); if (!el) return;
   const on = PL.id && PL.follow && PL.audio && (PL.audio.currentTime > 0 || !PL.audio.paused), ms = curMs();
   const map = new Map(p.anns.filter(a => a.rec === PL.id).map(a => [a.id, a.t]));
+  if (on) window.NBAKE?.off(el);   // 再生中は線ごとに薄くするので、まとめた絵をやめる
   for (const d of el.querySelectorAll('.ann[data-aid]')){
     const t = map.get(d.dataset.aid);
     const fut = !!on && t != null && t > ms, now = !!on && !PL.audio.paused && t != null && t <= ms && ms - t < 1500;
