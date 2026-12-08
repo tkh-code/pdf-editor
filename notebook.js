@@ -206,6 +206,7 @@ function startPinch(e){
   const [a, b] = e.touches, m0 = tmid(a, b), pr = pagesEl.getBoundingClientRect();
   NB.pinch = {d0: Math.max(10, tdist(a, b)), m0, z0: S.zoom, sl: viewer.scrollLeft, st: viewer.scrollTop, vr: viewer.getBoundingClientRect(), k: 1, tx: 0, ty: 0, moved: false, t0: performance.now()};
   pagesEl.style.transformOrigin = `${m0.x - pr.left}px ${m0.y - pr.top}px`;
+  pagesEl.style.willChange = 'transform';
 }
 function movePinch(e){
   const P = NB.pinch; if (e.touches.length < 2) return;
@@ -213,12 +214,13 @@ function movePinch(e){
   P.k = Math.min(5, Math.max(0.2, P.z0 * tdist(a, b) / P.d0)) / P.z0;
   P.tx = m.x - P.m0.x; P.ty = m.y - P.m0.y;
   if (Math.abs(P.k - 1) > 0.04 || Math.hypot(P.tx, P.ty) > 10) P.moved = true;
-  if (P.moved) pagesEl.style.transform = `translate(${P.tx}px,${P.ty}px) scale(${P.k})`;
+  if (P.moved && !P.raf) P.raf = requestAnimationFrame(() => { P.raf = 0; if (NB.pinch === P) pagesEl.style.transform = `translate(${P.tx}px,${P.ty}px) scale(${P.k})`; });
 }
 function endPinch(){
   const P = NB.pinch; NB.pinch = null;
-  pagesEl.style.transform = ''; pagesEl.style.transformOrigin = '';
+  pagesEl.style.transform = ''; pagesEl.style.transformOrigin = ''; pagesEl.style.willChange = '';
   if (!P) return;
+  if (P.raf) cancelAnimationFrame(P.raf);
   if (!P.moved){ if (performance.now() - P.t0 < 350 && S.undo.length){ undo(); toast('元に戻しました（2本指タップ）', 1200); } return; }
   const cx = P.sl + (P.m0.x - P.vr.left), cy = P.st + (P.m0.y - P.vr.top);
   if (Math.abs(P.k - 1) > 0.01) setZoom(P.z0 * P.k, false);

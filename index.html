@@ -7,7 +7,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="very goodnote"><meta name="apple-mobile-web-app-status-bar-style" content="default"><meta name="theme-color" content="#ffffff">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="notebook.css?v=20261208b">
+<link rel="stylesheet" href="notebook.css?v=20261208c">
 <style>
 @font-face{font-family:"PE Gothic";src:url(fonts/BIZUDPGothic-Regular.ttf) format("truetype");font-weight:400;font-display:swap}
 @font-face{font-family:"PE Gothic";src:url(fonts/BIZUDPGothic-Bold.ttf) format("truetype");font-weight:700;font-display:swap}
@@ -184,7 +184,7 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
 #dwSetup summary{cursor:pointer;color:var(--sel)}
 #dwSetup ol{margin:6px 0 0;padding-left:20px;line-height:1.7}
 </style>
-<link rel="stylesheet" href="app.css?v=20261208b">
+<link rel="stylesheet" href="app.css?v=20261208c">
 </head>
 <body>
 <div id="app">
@@ -424,7 +424,7 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
 
 <script>
 'use strict';
-const APP_VER = '20261208b';
+const APP_VER = '20261208c';
 // ボタン・パネルの大きさ（端末ごと）。PC は既定で少し小さく
 (function(){ const def = matchMedia('(pointer:coarse)').matches ? '1' : '0.85';
   const set = v => { document.documentElement.style.setProperty('--ui', v); try{ localStorage.setItem('margin.ui', v); }catch(e){} };
@@ -1913,17 +1913,54 @@ viewer.addEventListener('scroll', () => {
   }, 80);
 });
 function setZoom(z, keepCenter=true){
+  if (ZP){ clearTimeout(ZP.t); commitZoom(); }
   z = Math.min(5, Math.max(0.2, z));
   const ratio = z / S.zoom; const cy = viewer.scrollTop + viewer.clientHeight/2, cx = viewer.scrollLeft + viewer.clientWidth/2;
   S.zoom = z; zoomPages();
   if (keepCenter){ viewer.scrollTop = cy*ratio - viewer.clientHeight/2; viewer.scrollLeft = cx*ratio - viewer.clientWidth/2; }
 }
 function fitWidth(render=true){ const p = pageById(S.cur) || S.pages[0]; if (!p) return; const [w] = vis(p); const z = viewer.clientWidth > 300 ? (viewer.clientWidth - 60) / w : 1; if (render) setZoom(z, false); else S.zoom = Math.min(5, Math.max(.2, z)); }
-$('#bZoomIn').onclick = () => setZoom(S.zoom * 1.2);
-$('#bZoomOut').onclick = () => setZoom(S.zoom / 1.2);
+$('#bZoomIn').onclick = () => smoothZoom(1.2, null, null, true);
+$('#bZoomOut').onclick = () => smoothZoom(1/1.2, null, null, true);
 $('#bFit').onclick = () => fitWidth();
 $('#bFitPage').onclick = () => { const p = pageById(S.cur) || S.pages[0]; if (!p) return; const [w,h] = vis(p); setZoom(Math.min((viewer.clientWidth-60)/w, (viewer.clientHeight-40)/h)); scrollToPage(p.id); };
-viewer.addEventListener('wheel', e => { if (e.ctrlKey){ e.preventDefault(); setZoom(S.zoom * (e.deltaY < 0 ? 1.1 : 1/1.1)); } }, {passive:false});
+// なめらかな拡大縮小：操作中は見た目だけ（transform）で拡大し、止まってから本当の大きさに切り替える
+var ZP = null;
+function smoothZoom(f, ax, ay, anim){
+  if (!S.pages.length) return;
+  const vr = viewer.getBoundingClientRect();
+  if (ax == null){ ax = vr.left + viewer.clientWidth/2; ay = vr.top + viewer.clientHeight/2; }
+  if (!ZP){
+    const pr = pagesEl.getBoundingClientRect();
+    ZP = {z0:S.zoom, k:1, ax, ay, sl:viewer.scrollLeft, st:viewer.scrollTop, vr, t:0};
+    pagesEl.style.transformOrigin = `${ax - pr.left}px ${ay - pr.top}px`;
+    pagesEl.style.willChange = 'transform';
+  }
+  ZP.k = Math.min(5, Math.max(0.2, ZP.z0 * ZP.k * f)) / ZP.z0;
+  pagesEl.style.transition = anim ? 'transform .16s ease-out' : '';
+  pagesEl.style.transform = `scale(${ZP.k})`;
+  $('#zoomLabel').textContent = Math.round(ZP.z0 * ZP.k * 100) + '%';
+  clearTimeout(ZP.t); ZP.t = setTimeout(commitZoom, anim ? 200 : 160);
+}
+function commitZoom(){
+  const P = ZP; if (!P) return; ZP = null;
+  // 切り替え前に、基準点（カーソル位置）の下にあるページとページ内の割合を覚える
+  let hit = null;
+  for (const el of pagesEl.children){ const r = el.getBoundingClientRect(); if (P.ay <= r.bottom + 8){ hit = {el, fx:(P.ax - r.left) / r.width, fy:(P.ay - r.top) / r.height}; break; } }
+  pagesEl.style.transition = ''; pagesEl.style.transform = ''; pagesEl.style.transformOrigin = ''; pagesEl.style.willChange = '';
+  S.zoom = Math.min(5, Math.max(0.2, P.z0 * P.k)); zoomPages();
+  if (hit && hit.el.isConnected){
+    const r = hit.el.getBoundingClientRect();
+    viewer.scrollLeft += r.left + hit.fx * r.width - P.ax;
+    viewer.scrollTop += r.top + hit.fy * r.height - P.ay;
+  }
+}
+viewer.addEventListener('wheel', e => {
+  if (!e.ctrlKey) return;
+  e.preventDefault();
+  const d = Math.max(-50, Math.min(50, e.deltaY * (e.deltaMode === 1 ? 33 : 1)));
+  smoothZoom(Math.exp(-d * 0.004), e.clientX, e.clientY);
+}, {passive:false});
 
 // ===== 保存 =====
 async function exportSpec(pages, opts){
@@ -2082,8 +2119,8 @@ addEventListener('keydown', e => {
   if (c && k === 'p'){ e.preventDefault(); printPDF(); return; }
   if (c && k === 'c'){ copyAnn(); return; }
   if (c && k === 'v') return;   // paste イベントで処理（スクショの画像・コピーした注釈）
-  if (c && (k === '+' || k === '=' || k === ';')){ e.preventDefault(); setZoom(S.zoom*1.2); return; }
-  if (c && k === '-'){ e.preventDefault(); setZoom(S.zoom/1.2); return; }
+  if (c && (k === '+' || k === '=' || k === ';')){ e.preventDefault(); smoothZoom(1.2, null, null, true); return; }
+  if (c && k === '-'){ e.preventDefault(); smoothZoom(1/1.2, null, null, true); return; }
   if (c && k === 'a' && document.activeElement === thumbsEl){ e.preventDefault(); S.selPages = new Set(S.pages.map(p => p.id)); renderThumbs(); return; }
   if (k === 'delete' || k === 'backspace'){
     if (S.sel){ e.preventDefault(); deleteSelectedAnn(); }
@@ -2600,8 +2637,8 @@ setTool('select'); updateButtons();
 $('#stMsg').textContent = 'PDFエンジンを準備中…（初回は10秒ほどかかります）';
 fontReady('gothic');
 </script>
-<script src="notebook.js?v=20261208b"></script>
-<script src="sync.js?v=20261208b"></script>
-<script src="support.js?v=20261208b"></script>
+<script src="notebook.js?v=20261208c"></script>
+<script src="sync.js?v=20261208c"></script>
+<script src="support.js?v=20261208c"></script>
 </body>
 </html>
