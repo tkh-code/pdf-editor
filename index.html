@@ -7,7 +7,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="very goodnote"><meta name="apple-mobile-web-app-status-bar-style" content="default"><meta name="theme-color" content="#ffffff">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="notebook.css?v=20261207e">
+<link rel="stylesheet" href="notebook.css?v=20261208a">
 <style>
 @font-face{font-family:"PE Gothic";src:url(fonts/BIZUDPGothic-Regular.ttf) format("truetype");font-weight:400;font-display:swap}
 @font-face{font-family:"PE Gothic";src:url(fonts/BIZUDPGothic-Bold.ttf) format("truetype");font-weight:700;font-display:swap}
@@ -184,7 +184,7 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
 #dwSetup summary{cursor:pointer;color:var(--sel)}
 #dwSetup ol{margin:6px 0 0;padding-left:20px;line-height:1.7}
 </style>
-<link rel="stylesheet" href="app.css?v=20261207e">
+<link rel="stylesheet" href="app.css?v=20261208a">
 </head>
 <body>
 <div id="app">
@@ -424,7 +424,7 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
 
 <script>
 'use strict';
-const APP_VER = '20261207e';
+const APP_VER = '20261208a';
 // ボタン・パネルの大きさ（端末ごと）。PC は既定で少し小さく
 (function(){ const def = matchMedia('(pointer:coarse)').matches ? '1' : '0.85';
   const set = v => { document.documentElement.style.setProperty('--ui', v); try{ localStorage.setItem('margin.ui', v); }catch(e){} };
@@ -505,7 +505,11 @@ function pageImage(p, scale){
 function loadImg(img, p, scale){
   const key = renderKey(p, scale); if (img.dataset.key === key) return;
   img.dataset.key = key;
-  pageImage(p, scale).then(url => { if (img.dataset.key === key) img.src = url; }).catch(() => {});
+  pageImage(p, scale).then(url => {
+    if (img.dataset.key !== key) return;
+    if (!img.getAttribute('src')){ img.src = url; return; }
+    const im = new Image(); im.onload = () => { if (img.dataset.key === key) img.src = url; }; im.src = url;
+  }).catch(() => {});
 }
 const imageURLs = {};   // 配置した画像 id → 表示用URL
 const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -662,6 +666,31 @@ function renderPages(){
   viewer.scrollTop = keepTop;
   $('#zoomLabel').textContent = Math.round(S.zoom*100) + '%';
 }
+// 拡大縮小：ページを作り直さず大きさだけ変える（古い画像を引き伸ばして見せ、止まってから細かく描き直す）
+let zoomT = 0;
+function zoomPages(){
+  const els = pagesEl.querySelectorAll('.page');
+  if (S.tool === 'edittext' || els.length !== S.pages.length || S.pages.some((p, i) => els[i].dataset.pid !== p.id)){ renderPages(); return; }
+  const z = S.zoom;
+  S.pages.forEach((p, i) => {
+    const el = els[i], [w, h] = vis(p), ly = el.querySelector('.layer');
+    el.style.width = (w*z) + 'px'; el.style.height = (h*z) + 'px';
+    const lz = +ly.dataset.z || z;
+    ly.style.cssText = lz === z ? '' : `right:auto;bottom:auto;width:${w*lz}px;height:${h*lz}px;transform:scale(${z/lz});transform-origin:0 0`;
+  });
+  $('#zoomLabel').textContent = Math.round(z*100) + '%';
+  clearTimeout(zoomT);
+  zoomT = setTimeout(() => {
+    if (S.zoom !== z) return;
+    const els2 = pagesEl.querySelectorAll('.page'); if (els2.length !== S.pages.length) return;
+    const vr = viewer.getBoundingClientRect();
+    S.pages.forEach((p, i) => {
+      const el = els2[i]; renderLayer(p, el);
+      const r = el.getBoundingClientRect();
+      if (r.bottom > vr.top - 800 && r.top < vr.bottom + 800) loadImg(el.querySelector('img'), p, Math.min(4, z * (window.devicePixelRatio||1)));
+    });
+  }, 180);
+}
 function pageEl(pid){ return pagesEl.querySelector(`.page[data-pid="${pid}"]`); }
 
 function annBox(a){
@@ -715,6 +744,7 @@ function renderLayer(p, el){
   el = el || pageEl(p.id); if (!el) return;
   const layer = el.querySelector('.layer'); layer.innerHTML = '';
   const z = S.zoom;
+  layer.dataset.z = z; layer.style.cssText = '';
   // 白塗り・マーカーは下、その他は上
   const order = a => ((a.type === 'whiteout' || a.type === 'redact') ? 0 : (a.type === 'highlight' || a.hl) ? 1 : 2);
   for (const a of p.anns) if (a.layer === undefined) a.layer = S.layer || '';   // レイヤー（新しく書いたものは今のレイヤーへ）
@@ -1885,7 +1915,7 @@ viewer.addEventListener('scroll', () => {
 function setZoom(z, keepCenter=true){
   z = Math.min(5, Math.max(0.2, z));
   const ratio = z / S.zoom; const cy = viewer.scrollTop + viewer.clientHeight/2, cx = viewer.scrollLeft + viewer.clientWidth/2;
-  S.zoom = z; renderPages();
+  S.zoom = z; zoomPages();
   if (keepCenter){ viewer.scrollTop = cy*ratio - viewer.clientHeight/2; viewer.scrollLeft = cx*ratio - viewer.clientWidth/2; }
 }
 function fitWidth(render=true){ const p = pageById(S.cur) || S.pages[0]; if (!p) return; const [w] = vis(p); const z = viewer.clientWidth > 300 ? (viewer.clientWidth - 60) / w : 1; if (render) setZoom(z, false); else S.zoom = Math.min(5, Math.max(.2, z)); }
@@ -2570,8 +2600,8 @@ setTool('select'); updateButtons();
 $('#stMsg').textContent = 'PDFエンジンを準備中…（初回は10秒ほどかかります）';
 fontReady('gothic');
 </script>
-<script src="notebook.js?v=20261207e"></script>
-<script src="sync.js?v=20261207e"></script>
-<script src="support.js?v=20261207e"></script>
+<script src="notebook.js?v=20261208a"></script>
+<script src="sync.js?v=20261208a"></script>
+<script src="support.js?v=20261208a"></script>
 </body>
 </html>
