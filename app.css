@@ -147,7 +147,16 @@ dialog .btns .ok{background:var(--accent);border-color:var(--accent)}
 .sy-rlive path{opacity:.85}
 
 /* ---- 幅が狭いとき・iPad ---- */
-@media (max-width:1500px){ .bar1 .grp:not(.zoom) .tb:not(.primary) .lbl{display:none} .bar1 .tb.primary .lbl{display:inline} }
+/* 幅が足りないときは名前を消さずに、アイコンの下に小さく出す（iPad ではマウスを乗せた説明が出ないため） */
+@media (max-width:1500px){
+  .bar1 .tb:has(.lbl):not(.sync){flex-direction:column;gap:1px;padding:4px 5px 3px;min-width:44px;font-size:10px;line-height:1.1}
+  .bar1 .tb:has(.lbl):not(.sync) svg{width:18px;height:18px}
+  .bar1 .tb .lbl{display:inline;white-space:nowrap}
+  .bar1 .tb .lbl-l{display:none} .bar1 .tb .lbl-s{display:inline}
+}
+.tb .lbl-s{display:none}
+/* マウスのない端末（iPad）では、乗せたときだけ出るボタンを最初から出す */
+@media (hover:none){ .lib-ops{opacity:1} }
 @media (max-width:1100px){ .bar1 .zoom #bFit,.bar1 .zoom #bFitPage{display:none} .brand .logo{display:none} .bar2{justify-content:flex-start} }
 @media (max-width:820px){ .tb.tool{min-width:44px} .tb.tool .lbl{display:none} .tb.sync .lbl{display:none} .wel-cards{grid-template-columns:1fr} }
 @media (pointer:coarse){

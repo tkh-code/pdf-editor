@@ -7,7 +7,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="very goodnote"><meta name="apple-mobile-web-app-status-bar-style" content="default"><meta name="theme-color" content="#ffffff">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="notebook.css?v=20261208e">
+<link rel="stylesheet" href="notebook.css?v=20261208f">
 <style>
 @font-face{font-family:"PE Gothic";src:url(fonts/BIZUDPGothic-Regular.ttf) format("truetype");font-weight:400;font-display:swap}
 @font-face{font-family:"PE Gothic";src:url(fonts/BIZUDPGothic-Bold.ttf) format("truetype");font-weight:700;font-display:swap}
@@ -185,7 +185,7 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
 #dwSetup summary{cursor:pointer;color:var(--sel)}
 #dwSetup ol{margin:6px 0 0;padding-left:20px;line-height:1.7}
 </style>
-<link rel="stylesheet" href="app.css?v=20261208e">
+<link rel="stylesheet" href="app.css?v=20261208f">
 </head>
 <body>
 <div id="app">
@@ -196,9 +196,9 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
     <button class="tb" id="bHome" title="保存したデータの一覧に戻る（開いているデータは自動で保存されています）"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg><span class="lbl">一覧</span></button>
     <div class="grp">
       <button class="tb" id="bOpen" title="PDFを開く (Ctrl+O)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7h6l2 2h10v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/></svg><span class="lbl">開く</span></button>
-      <button class="tb" id="bInsert" title="PDF・画像・空白ページを追加"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8z"/><path d="M12 11v6M9 14h6"/></svg><span class="lbl">ページ追加 ▾</span></button>
+      <button class="tb" id="bInsert" title="PDF・画像・空白ページを追加"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8z"/><path d="M12 11v6M9 14h6"/></svg><span class="lbl"><span class="lbl-l">ページ追加 ▾</span><span class="lbl-s">追加 ▾</span></span></button>
       <button class="tb primary" id="bSave" title="名前を付けて保存 (Ctrl+S)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 3h11l3 3v14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/><path d="M8 3v5h7V3M8 21v-7h8v7"/></svg><span class="lbl"><span id="bSaveLbl">保存</span></span></button>
-      <button class="tb" id="bSaveAs" title="名前を付けて保存（Ctrl+Shift+S）。ページ番号・透かし・パスワードなどもここで"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3h9l3 3v5"/><path d="M8 3v5h6"/><path d="M4 21V4a1 1 0 0 1 1-1"/><path d="m13 21 1-3.5 5.5-5.5 2.5 2.5-5.5 5.5z"/></svg><span class="lbl">名前を付けて保存</span></button>
+      <button class="tb" id="bSaveAs" title="名前を付けて保存（Ctrl+Shift+S）。ページ番号・透かし・パスワードなどもここで"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3h9l3 3v5"/><path d="M8 3v5h6"/><path d="M4 21V4a1 1 0 0 1 1-1"/><path d="m13 21 1-3.5 5.5-5.5 2.5 2.5-5.5 5.5z"/></svg><span class="lbl"><span class="lbl-l">名前を付けて保存</span><span class="lbl-s">別名保存</span></span></button>
       <button class="tb" id="bPrint" title="印刷 (Ctrl+P)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9V3h12v6M6 18H4a1 1 0 0 1-1-1v-6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v6a1 1 0 0 1-1 1h-2"/><rect x="6" y="14" width="12" height="7"/></svg><span class="lbl">印刷</span></button>
     </div>
     <div class="grp">
@@ -425,8 +425,8 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
 
 <script>
 'use strict';
-const APP_VER = '20261208e';
-const APP_INFO = {ver:'v1.0.38', date:'2026-12-08 18:51'};   // 公開のたびにバージョンと更新日時を上げる
+const APP_VER = '20261208f';
+const APP_INFO = {ver:'v1.0.39', date:'2026-12-08 18:58'};   // 公開のたびにバージョンと更新日時を上げる
 // ボタン・パネルの大きさ（端末ごと）。PC は既定で少し小さく
 (function(){ const def = matchMedia('(pointer:coarse)').matches ? '1' : '0.85';
   const set = v => { document.documentElement.style.setProperty('--ui', v); try{ localStorage.setItem('margin.ui', v); }catch(e){} };
@@ -2680,9 +2680,9 @@ setTool('select'); updateButtons();
 $('#stMsg').textContent = 'PDFエンジンを準備中…（初回は10秒ほどかかります）';
 fontReady('gothic');
 </script>
-<script src="notebook.js?v=20261208e"></script>
-<script src="sync.js?v=20261208e"></script>
-<script src="support.js?v=20261208e"></script>
-<script src="extras.js?v=20261208e"></script>
+<script src="notebook.js?v=20261208f"></script>
+<script src="sync.js?v=20261208f"></script>
+<script src="support.js?v=20261208f"></script>
+<script src="extras.js?v=20261208f"></script>
 </body>
 </html>

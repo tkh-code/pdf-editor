@@ -154,7 +154,7 @@ document.head.appendChild(css);
 function addButtons(){
   const after = document.getElementById('bIssues'); if (!after || document.getElementById('nxOpen')) return;
   const b1 = document.createElement('button'); b1.className = 'tb'; b1.id = 'nxOpen'; b1.title = 'このノートのタグ・リンク・タスク・録音・書き出し';
-  b1.innerHTML = IC.note + '<span class="lbl">ノート</span>';
+  b1.innerHTML = IC.note + '<span class="lbl">ノート情報</span>';
   const b2 = document.createElement('button'); b2.className = 'tb'; b2.id = 'nxRec'; b2.title = '録音（録音中に書いた線をタップすると、その時の音声を再生できます）';
   b2.innerHTML = IC.mic + '<span class="lbl">録音</span>';
   after.after(b1, b2);

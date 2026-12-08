@@ -151,6 +151,7 @@ function syncViewer(){
   viewer.classList.toggle('nb-fingerdraw', !NB.pencilOnly && S.tool !== 'select');
   viewer.classList.toggle('nb-draw', DRAW.has(S.tool));
 }
+const PEN_UI = 'button, a[href], input, select, textarea, label, .nb-lmenu, .nx-chip, [contenteditable="true"]';
 function setPencilOnly(on){ NB.pencilOnly = !!on; lsSet('pencilOnly', NB.pencilOnly); syncViewer(); renderPenBar(); }
 
 pagesEl.addEventListener('pointerdown', e => {
@@ -160,6 +161,7 @@ pagesEl.addEventListener('pointerdown', e => {
   }
   if (e.target.closest('.nb-lmenu')){ e.stopImmediatePropagation(); return; }   // 投げ縄メニューのボタン
   if (e.target.closest('.nb-lh')) return;   // 大きさのつまみ（つまみ自身で処理）
+  if (e.target.closest(PEN_UI)) return;     // ページの上のボタン・入力欄は、書く道具でもペンで押せるように
   if (e.pointerType === 'touch'){
     NB.touches.add(e.pointerId);
     const end = ev => { if (ev.pointerId !== e.pointerId) return; NB.touches.delete(e.pointerId); removeEventListener('pointerup', end); removeEventListener('pointercancel', end); };
@@ -186,10 +188,13 @@ pagesEl.addEventListener('pointerdown', e => {
 }, true);
 
 // Apple Pencil の操作でページがスクロールしないように（Safari は touch-action だけではペンでもスクロールする）
+// ただしボタン・入力欄・メニューの上では止めない（touchstart を止めるとペンで押してもクリックにならない。指では押せるのにペンでは押せない原因）。
+// 選択の道具で注釈をつかむときは、ダブルタップで文字を直せるよう touchstart は止めず、動かし始め（touchmove）で止める
 viewer.addEventListener('touchstart', e => {
   const stylus = [...e.changedTouches].some(t => t.touchType === 'stylus');
   if (stylus){
-    if (e.target.closest('#pages') && (S.tool !== 'select' || e.target.closest('.ann'))) e.preventDefault();
+    if (e.target.closest(PEN_UI)) return;
+    if (e.target.closest('#pages') && S.tool !== 'select') e.preventDefault();
     return;
   }
   if (NB.penActive){ e.preventDefault(); return; }       // 書いている間の手のひら
@@ -198,6 +203,7 @@ viewer.addEventListener('touchstart', e => {
 viewer.addEventListener('touchmove', e => {
   if (NB.pinch){ e.preventDefault(); movePinch(e); }
   else if (NB.penActive) e.preventDefault();
+  else if (S.tool === 'select' && e.target.closest('#pages .ann') && [...e.touches].some(t => t.touchType === 'stylus')) e.preventDefault();
 }, {passive:false});
 const touchEnd = e => { if (NB.pinch && e.touches.length < 2) endPinch(); };
 viewer.addEventListener('touchend', touchEnd); viewer.addEventListener('touchcancel', touchEnd);
@@ -473,6 +479,7 @@ function lassoOverlay(p, layer){
   selMenu(p, layer, lassoSel(p), b, {
     del(){ p.anns = p.anns.filter(a => !L.ids.includes(a.id)); L.pid = null; L.ids = []; },
     dup(sel){ const cp = sel.map(a => { const c = JSON.parse(JSON.stringify(a)); c.id = nid(); moveAnn(c, 12, 12); return c; }); p.anns.push(...cp); L.ids = cp.map(a => a.id); },
+    mirrored(cp){ L.ids = cp.map(a => a.id); },
     count: L.ids.length,
   });
 }
@@ -498,6 +505,16 @@ function scaleAnn(a, s, ox, oy){
     if (a.size) a.size = Math.max(4, Math.round(a.size * s * 2) / 2);
   }
 }
+// ミラー：左右（fx）または上下に反転する。手書き・線・面積は点ごとに折り返し、文字・画像・スタンプ・四角などは中身はそのままで位置だけ折り返す
+function flipAnn(a, horiz, c){
+  const F = v => 2 * c - v;
+  if (a.type === 'line' || a.type === 'arrow' || a.type === 'dim'){ if (horiz){ a.x1 = F(a.x1); a.x2 = F(a.x2); } else { a.y1 = F(a.y1); a.y2 = F(a.y2); } return; }
+  if (a.type === 'ink' || a.type === 'area' || a.type === 'angle'){ a.points = a.points.map(([x, y, ...r]) => horiz ? [r2(F(x)), y, ...r] : [x, r2(F(y)), ...r]); return; }
+  const b = annBox(a);
+  if (a.type === 'callout'){ if (horiz) a.x1 = F(a.x1); else a.y1 = F(a.y1); }
+  if (horiz) moveAnn(a, F(b.x + b.w) - b.x, 0); else moveAnn(a, 0, F(b.y + b.h) - b.y);
+  if (a.type === 'callout'){ if (horiz) a.x1 -= F(b.x + b.w) - b.x; else a.y1 -= F(b.y + b.h) - b.y; }
+}
 function boxOf(list){
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   for (const a of list){ const b = annBox(a); x0 = Math.min(x0, b.x); y0 = Math.min(y0, b.y); x1 = Math.max(x1, b.x + b.w); y1 = Math.max(y1, b.y + b.h); }
@@ -516,6 +533,7 @@ function selMenu(p, layer, sel, b, ops){
   if (ws.length) h += sep + `<span class="nb-lbl">太さ</span><button class="nb-pm" data-act="w-" title="細く">−</button><span class="nb-val">${fmtN(ws[0].width || 1)}</span><button class="nb-pm" data-act="w+" title="太く">＋</button>`;
   if (ts.length) h += sep + `<span class="nb-lbl">文字</span><button class="nb-pm" data-act="t-" title="文字を小さく">−</button><span class="nb-val">${fmtN(ts[0].size || 12)}</span><button class="nb-pm" data-act="t+" title="文字を大きく">＋</button>`;
   h += sep + `<span class="nb-lbl">大きさ</span><button class="nb-pm" data-act="s-" title="小さく">−</button><button class="nb-pm" data-act="s+" title="大きく">＋</button>`;
+  h += sep + `<span class="nb-lbl">ミラー</span><button class="nb-pm nb-flip" data-act="fx" title="左右反転（ミラー）">⇋</button><button class="nb-pm nb-flip" data-act="fy" title="上下反転">⇅</button><button class="nb-pm nb-flip" data-act="fxc" title="左右反転したコピーを右に作る">⇋＋</button>`;
   if (ds.length) h += sep + `<span class="nb-dashw"><button class="nb-dashb" data-act="dashmenu" title="線の種類">${dashIcon(dash)}<i>▾</i></button><span class="nb-dashl">${DASH_NAMES.map(([k, l]) => `<button data-dash="${k}"${k === dash ? ' class="on"' : ''}>${dashIcon(k)}<span>${l}</span></button>`).join('')}</span></span>`;
   const lys = layerList();
   if (lys.length > 1){ const cur = sel[0].layer || ''; h += sep + `<select class="nb-lysel" title="レイヤーを移す">${lys.map(n => `<option value="${esc(n)}"${n === cur ? ' selected' : ''}>${esc(layerLabel(n))}</option>`).join('')}</select>`; }
@@ -543,6 +561,11 @@ function selMenu(p, layer, sel, b, ops){
       a.size = Math.max(4, Math.min(300, Math.round((a.size || 12) * (act === 't+' ? 1.15 : 1 / 1.15) * 2) / 2));
       if (a.type === 'stamp' || a.type === 'note' || a.type === 'callout'){ fitStamp(a); if (a.type === 'callout') a.w = Math.max(a.w, a.size * 3); }
     }));
+    if (act === 'fx' || act === 'fy') return apply(cur => { const bb = boxOf(cur); cur.forEach(a => flipAnn(a, act === 'fx', act === 'fx' ? bb.x + bb.w / 2 : bb.y + bb.h / 2)); });
+    if (act === 'fxc') return apply(cur => {   // 右隣に左右反転のコピー（右端を軸に折り返す）
+      const bb = boxOf(cur), cp = cur.map(a => { const c = JSON.parse(JSON.stringify(a)); c.id = nid(); flipAnn(c, true, bb.x + bb.w); return c; });
+      p.anns.push(...cp); if (ops.mirrored) ops.mirrored(cp);
+    });
     if (act === 's+' || act === 's-') return apply(cur => { const bb = boxOf(cur), k = act === 's+' ? 1.15 : 1 / 1.15; cur.forEach(a => scaleAnn(a, k, bb.x + bb.w / 2, bb.y + bb.h / 2)); });
   };
   m.addEventListener('change', ev => {
