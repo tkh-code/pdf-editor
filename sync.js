@@ -330,7 +330,7 @@ function markThumbs(){
 { const o = window.renderThumbs; window.renderThumbs = function(){ const r = o.apply(this, arguments); markThumbs(); return r; }; }
 
 // ===== 元に戻す：自分の操作だけを戻す（相手の変更は写しにも当てる） =====
-window.snapshot = () => JSON.stringify({pages: S.pages, marks: S.marks, rseq: SY.seq});
+{ const o = window.snapshot; window.snapshot = () => { const s = o(); return s.slice(0, -1) + ',"rseq":' + (SY.seq || 0) + '}'; }; }   // 本体の速い書き出し（線ごとの記憶つき）に rseq を足すだけ
 const _restore = window.restore;
 window.restore = json => {
   const o = JSON.parse(json), from = o.rseq || 0;

@@ -182,6 +182,7 @@ pagesEl.addEventListener('pointerdown', e => {
   if (document.activeElement?.isContentEditable) document.activeElement.blur();
   if (S.sel){ const op = pageById(S.sel.pid); S.sel = null; op && renderLayer(op); renderProps(); }
   const tool = eraserBtn ? 'eraser' : S.tool;
+  NB.shield?.(e);
   if (tool === 'eraser') return startErase(e, pel, p);
   if (tool === 'lasso') return startLasso(e, pel, p);
   return startStroke(e, pel, p, tool);
@@ -243,11 +244,42 @@ function endPinch(){
   viewer.scrollTop = cy * k - (P.m0.y + P.ty - P.vr.top);
 }
 
+// 位置の取得を軽く：書いている間はページの位置が変わらないので、getBoundingClientRect を毎回呼ばない（呼ぶたびにレイアウトの計算が走る）
+{ let rc = null; const clr = () => { rc = null; };
+  for (const t of ['pointerdown', 'pointerup', 'pointercancel', 'wheel', 'resize']) addEventListener(t, clr, {capture:true, passive:true});
+  addEventListener('scroll', clr, {capture:true, passive:true});
+  window.ptFromEvent = function(e, el){ if (!rc || rc.el !== el || NB.pinch || ZP) rc = {el, r: el.getBoundingClientRect()}; const r = rc.r; return [(e.clientX - r.left) / S.zoom, (e.clientY - r.top) / S.zoom]; };
+}
+// 書いている間は画面の一番上に透明な板を置く（ペン・マウスが動くたびに、数百本の線のどれの上かを調べ直す処理が走って重くなるのを防ぐ）
+{ const shield = document.createElement('div'); shield.id = 'nbShield';
+  shield.addEventListener('touchstart', e => e.preventDefault(), {passive:false});
+  shield.addEventListener('touchmove', e => e.preventDefault(), {passive:false});
+  NB.shield = e => { document.body.appendChild(shield); try { viewer.setPointerCapture(e.pointerId); } catch(_){} };   // 書き始め（下の pointerdown）から呼ぶ
+  const off = () => shield.remove();
+  addEventListener('pointerup', off, true); addEventListener('pointercancel', off, true);
+}
 // ===== ペン・蛍光ペン =====
 function liveSVG(pel, p){
   const [W, H] = vis(p), sv = document.createElementNS(SVGNS, 'svg');
   sv.setAttribute('class', 'nb-live'); sv.setAttribute('viewBox', `0 0 ${W} ${H}`); sv.setAttribute('preserveAspectRatio', 'none');
   pel.appendChild(sv); return sv;
+}
+// 書いている途中の線は canvas に描く（SVG の path を毎回書き換えると、ページ全体の描き直しと当たり判定が走ってかくつく）
+// canvas は画面に見えている範囲だけの大きさにする（拡大しても重くならない）
+function liveCanvas(pel, p){
+  const [W] = vis(p), pr = pel.getBoundingClientRect(), vr = viewer.getBoundingClientRect();
+  const x0 = Math.max(pr.left, vr.left), y0 = Math.max(pr.top, vr.top);
+  const cw = Math.max(1, Math.min(pr.right, vr.right) - x0), ch = Math.max(1, Math.min(pr.bottom, vr.bottom) - y0);
+  let dpr = Math.min(3, window.devicePixelRatio || 1); if (cw * ch * dpr * dpr > 12e6) dpr = Math.sqrt(12e6 / (cw * ch));
+  const cv = document.createElement('canvas'); cv.className = 'nb-live nb-livec';
+  cv.width = Math.ceil(cw * dpr); cv.height = Math.ceil(ch * dpr);
+  Object.assign(cv.style, {inset:'auto', left:(x0 - pr.left) + 'px', top:(y0 - pr.top) + 'px', width:cw + 'px', height:ch + 'px'});
+  pel.appendChild(cv);
+  const ctx = cv.getContext('2d'), k = pr.width / W * dpr;
+  const reset = () => ctx.setTransform(k, 0, 0, k, -(x0 - pr.left) * dpr, -(y0 - pr.top) * dpr);
+  reset();
+  return {cv, ctx, clear(){ ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, cv.width, cv.height); reset(); },
+    clearBox(x, y, w, h){ ctx.clearRect(x, y, w, h); }};   // 一部だけ消す（全体を消すと Safari では毎回 canvas 全体の描き直しになる）
 }
 function startStroke(e, pel, p, tool){
   const st = S.styles[tool], hl = tool === 'hlpen', pen = e.pointerType === 'pen';
@@ -255,14 +287,37 @@ function startStroke(e, pel, p, tool){
   if (!hl && st.dash && st.dash !== 'solid') a.dash = st.dash;
   if (hl){ a.opacity = st.opacity; a.hl = true; if (st.stack) a.stack = true; }
   if (a.layer === undefined) a.layer = S.layer || '';
-  const sv = liveSVG(pel, p), path = document.createElementNS(SVGNS, 'path');
-  if (hl){
-    path.setAttribute('fill', 'none'); path.setAttribute('stroke-width', a.width || 10); path.setAttribute('stroke-linecap', 'round'); path.setAttribute('stroke-linejoin', 'round');
-    if (a.stack){ path.setAttribute('stroke', a.color); path.setAttribute('stroke-opacity', a.opacity); }
-    else { path.setAttribute('stroke', flatColor(a.color, a.opacity)); sv.style.mixBlendMode = 'darken'; }
-  } else if (inkDashed(a)){ path.setAttribute('fill', 'none'); path.setAttribute('stroke', a.color); path.setAttribute('stroke-width', a.width || 2); path.setAttribute('stroke-linecap', 'round'); path.setAttribute('stroke-linejoin', 'round'); const da = dashAttr(a).match(/"([^"]+)"/); if (da) path.setAttribute('stroke-dasharray', da[1]); }
-  else { path.setAttribute('fill', a.color); if (hl) path.setAttribute('fill-opacity', a.opacity); }
-  sv.appendChild(path);
+  const LC = liveCanvas(pel, p), sv = LC.cv, ctx = LC.ctx, dashed = inkDashed(a);
+  if (hl && !a.stack) sv.style.mixBlendMode = 'darken';
+  let drawn = 0;
+  const dot = (q, r) => { ctx.moveTo(q[0] + r, q[1]); ctx.arc(q[0], q[1], r, 0, Math.PI * 2); };
+  const seg = (q0, q1) => {   // 筆圧で太さが変わる線：端の丸と、2 点をつなぐ四角形
+    const r0 = inkRadius(a, q0[2]), r1 = inkRadius(a, q1[2]), dx = q1[0] - q0[0], dy = q1[1] - q0[1], d = Math.hypot(dx, dy);
+    ctx.beginPath(); dot(q1, r1); ctx.fill();
+    if (d > 1e-6){ const nx = -dy / d, ny = dx / d; ctx.beginPath();
+      ctx.moveTo(q0[0] + nx * r0, q0[1] + ny * r0); ctx.lineTo(q1[0] + nx * r1, q1[1] + ny * r1); ctx.lineTo(q1[0] - nx * r1, q1[1] - ny * r1); ctx.lineTo(q0[0] - nx * r0, q0[1] - ny * r0); ctx.closePath(); ctx.fill(); }
+  };
+  if (hl){ if (a.stack) sv.style.opacity = a.opacity ?? .4; }   // 重ねる蛍光ペンは canvas ごと半透明にして、線は不透明で描き足す（継ぎ目が濃くならない）
+  let dashLen = 0;
+  const paintLive = sh => {
+    const P = sh.points; if (!P.length) return;
+    if (sh !== a){ LC.clear(); drawn = 0; dashLen = 0; }   // 直線にしたときだけ描き直す
+    if (hl || dashed){   // 太さ一定の線：増えた区間だけ引き足す（点線は続きの位置から）
+      ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+      if (hl){ ctx.lineWidth = a.width || 10; ctx.strokeStyle = a.stack ? a.color : flatColor(a.color, a.opacity); }
+      else { ctx.lineWidth = a.width || 2; ctx.strokeStyle = a.color; const u = Math.max(+a.width || 1, 0.75); ctx.setLineDash((DASH_PAT[a.dash] || []).map(v => v * u)); }
+      if (!drawn && !dashed){ ctx.beginPath(); ctx.moveTo(P[0][0], P[0][1]); ctx.lineTo(P[0][0] + 0.01, P[0][1]); ctx.stroke(); }
+      for (let i = Math.max(1, drawn); i < P.length; i++){
+        const q0 = P[i - 1], q1 = P[i]; ctx.beginPath(); ctx.lineDashOffset = -dashLen; ctx.moveTo(q0[0], q0[1]); ctx.lineTo(q1[0], q1[1]); ctx.stroke();
+        dashLen += Math.hypot(q1[0] - q0[0], q1[1] - q0[1]);
+      }
+      drawn = P.length; return;
+    }
+    ctx.fillStyle = a.color;   // 丸と四角は向きが逆になることがあり、1 つの path にまとめると重なりが抜けるので 1 つずつ塗る
+    if (!drawn){ ctx.beginPath(); dot(P[0], inkRadius(a, P[0][2])); ctx.fill(); }
+    for (let i = Math.max(1, drawn); i < P.length; i++) seg(P[i - 1], P[i]);
+    drawn = P.length;
+  };
   const minD = 0.6 / S.zoom;
   const add = ev => {
     const [x, y] = ptFromEvent(ev, pel), pr = pen ? (ev.pressure || 0.5) : 0.5, l = a.points[a.points.length - 1];
@@ -272,7 +327,7 @@ function startStroke(e, pel, p, tool){
   // 書き終わりでペンを止めると直線になる（Shift でも直線）
   let straight = null, holdT = 0, armAt = null, raf = 0;
   const shape = () => straight ? {...a, points:[a.points[0], straight]} : a;
-  const draw = () => { raf = 0; const sh = shape(); path.setAttribute('d', hl ? hlCenterD(sh) : inkDashed(sh) ? 'M' + inkCenter(sh).map(q => f2(q[0]) + ' ' + f2(q[1])).join('L') : polyD(inkOutline(sh))); window.NBX?.onLive?.(p.id, sh); };
+  const draw = () => { raf = 0; const sh = shape(); paintLive(sh); sv.dataset.n = sh.points.length + (straight ? 's' : ''); window.NBX?.onLive?.(p.id, sh); };
   const arm = (x, y) => {
     armAt = [x, y]; clearTimeout(holdT);
     holdT = setTimeout(() => {
@@ -357,14 +412,20 @@ function eraseAt(p, x, y, r, mode, before){
 }
 function startErase(e, pel, p){
   const st = S.styles.eraser, r = st.r / S.zoom;
-  const cur = document.createElement('div'); cur.className = 'nb-ecur';
-  Object.assign(cur.style, {width: st.r * 2 + 'px', height: st.r * 2 + 'px'}); pel.appendChild(cur);
+  // 消しゴムの丸は canvas に描く（要素を動かすとページ全体の合成し直しが毎回走る）
+  const LC = liveCanvas(pel, p), cur = LC.cv, cctx = LC.ctx;
+  let rb = null;
+  const ring = (x, y) => { const m = r + 3 / S.zoom; if (rb) LC.clearBox(...rb); rb = [x - m, y - m, m * 2, m * 2]; cctx.beginPath(); cctx.arc(x, y, r, 0, Math.PI * 2); cctx.fillStyle = 'rgba(255,255,255,.45)'; cctx.fill(); cctx.lineWidth = 1.5 / S.zoom; cctx.strokeStyle = '#555'; cctx.stroke(); };
   let pushed = false, last = null, rq = 0;
   const before = () => { if (!pushed){ pushUndo(); pushed = true; } };
-  const paint = () => { rq = 0; renderLayer(p); };   // 描き直しは 1 フレームに 1 回
+  // 描き直しは 1 フレームに 1 回。線ごと消すときは消えた線の要素を外すだけにし（ページ全体を描き直さない）、離したときに 1 回描き直す
+  const layerEl = pel.querySelector('.layer');
+  const paint = () => { rq = 0;
+    if (st.mode !== 'part' && layerEl){ const alive = new Set(p.anns); for (const c of [...layerEl.children]) if (c._ink && !alive.has(c._ink.a)) c.remove(); return; }
+    renderLayer(p); };
   const at = ev => {
     const [x, y] = ptFromEvent(ev, pel);
-    cur.style.left = x * S.zoom + 'px'; cur.style.top = y * S.zoom + 'px';
+    ring(x, y);
     let changed = false;
     const from = last || [x, y], L = Math.hypot(x - from[0], y - from[1]), n = Math.max(1, Math.ceil(L / (r / 2)));
     for (let k = 1; k <= n; k++) changed = eraseAt(p, from[0] + (x - from[0]) * k / n, from[1] + (y - from[1]) * k / n, r, st.mode, before) || changed;
@@ -378,8 +439,8 @@ function startErase(e, pel, p){
     if (ev.pointerId !== e.pointerId) return;
     removeEventListener('pointermove', mv); removeEventListener('pointerup', up); removeEventListener('pointercancel', up);
     cur.remove(); NB.penActive = false; NB.stroke = null;
-    if (rq){ cancelAnimationFrame(rq); paint(); }
-    if (pushed){ renderThumbBadge(p); updateButtons(); }
+    if (rq) cancelAnimationFrame(rq);
+    if (pushed){ renderLayer(p); renderThumbBadge(p); updateButtons(); }
   };
   NB.stroke = {cancel: () => up({pointerId: e.pointerId})};
   addEventListener('pointermove', mv); addEventListener('pointerup', up); addEventListener('pointercancel', up);
@@ -396,7 +457,8 @@ function inPoly(x, y, poly){
   }
   return c;
 }
-function lassoHit(a, poly){
+function lassoHit(a, poly, bb){
+  if (bb){ const b = annBox(a); if (b.x > bb[2] || b.y > bb[3] || b.x + b.w < bb[0] || b.y + b.h < bb[1]) return false; }   // 囲みの外の線は点を調べない
   if ((a.type === 'ink' || a.type === 'area') && a.points.length){
     const n = a.points.filter(q => inPoly(q[0], q[1], poly)).length; return n >= a.points.length * 0.5;
   }
@@ -414,23 +476,25 @@ function startLasso(e, pel, p){
   const box = lassoBox(p);
   if (box && x0 >= box.x && x0 <= box.x + box.w && y0 >= box.y && y0 <= box.y + box.h) return moveLasso(e, pel, p, x0, y0);
   clearLasso();
-  const sv = liveSVG(pel, p), path = document.createElementNS(SVGNS, 'path'), z = S.zoom;
-  path.setAttribute('fill', 'rgba(26,115,232,.06)'); path.setAttribute('stroke', '#1a73e8');
-  path.setAttribute('stroke-width', 1.2 / z); path.setAttribute('stroke-dasharray', `${5 / z} ${4 / z}`);
-  sv.appendChild(path);
-  const pts = [[x0, y0]];
+  const LC = liveCanvas(pel, p), sv = LC.cv, ctx = LC.ctx, z = S.zoom;
+  const pts = [[x0, y0]]; let raf = 0;
+  let drawnL = 1, dl = 0;   // 囲みの線は増えた区間だけ描き足す
+  const show = () => { raf = 0; ctx.lineWidth = 1.2 / z; ctx.setLineDash([5 / z, 4 / z]); ctx.strokeStyle = '#1a73e8';
+    for (let i = drawnL; i < pts.length; i++){ const q0 = pts[i - 1], q1 = pts[i]; ctx.beginPath(); ctx.lineDashOffset = -dl; ctx.moveTo(q0[0], q0[1]); ctx.lineTo(q1[0], q1[1]); ctx.stroke(); dl += Math.hypot(q1[0] - q0[0], q1[1] - q0[1]); }
+    drawnL = pts.length; sv.dataset.n = pts.length; };
   const mv = ev => {
     if (ev.pointerId !== e.pointerId) return;
     const [x, y] = ptFromEvent(ev, pel), l = pts[pts.length - 1];
     if (Math.hypot(x - l[0], y - l[1]) * z < 2) return;
-    pts.push([x, y]); path.setAttribute('d', 'M' + pts.map(q => f2(q[0]) + ' ' + f2(q[1])).join('L') + 'Z');
+    pts.push([x, y]); if (!raf) raf = requestAnimationFrame(show);
   };
   const up = ev => {
     if (ev.pointerId !== e.pointerId) return;
     removeEventListener('pointermove', mv); removeEventListener('pointerup', up); removeEventListener('pointercancel', up);
-    sv.remove(); NB.penActive = false; NB.stroke = null;
+    cancelAnimationFrame(raf); sv.remove(); NB.penActive = false; NB.stroke = null;
     if (pts.length < 3) return;
-    const sel = p.anns.filter(a => !hiddenAnn(a) && lassoHit(a, pts));
+    const bb = [Math.min(...pts.map(q => q[0])), Math.min(...pts.map(q => q[1])), Math.max(...pts.map(q => q[0])), Math.max(...pts.map(q => q[1]))];
+    const sel = p.anns.filter(a => !hiddenAnn(a) && lassoHit(a, pts, bb));
     if (!sel.length) return;
     L.pid = p.id; L.ids = sel.map(a => a.id); renderLayer(p);
   };
@@ -440,15 +504,18 @@ function startLasso(e, pel, p){
 }
 // 動かしている間は選んだ要素を transform でずらすだけにし（描き直さない）、離したときに位置を書き換えて 1 回描く
 function moveLasso(e, pel, p, x0, y0){
-  let dx = 0, dy = 0, moved = false, els = [], raf = 0;
-  const show = () => { raf = 0; const t = `translate(${dx * S.zoom}px,${dy * S.zoom}px)`; for (const el of els) el.style.transform = t; };
+  // 選んだ要素は 1 つの入れ物に移して入れ物だけを動かす（要素ごとに動かすと、合成のし直しが要素数×線の数で重くなる）
+  let dx = 0, dy = 0, moved = false, els = [], raf = 0, wrap = null;
+  const show = () => { raf = 0; if (wrap) wrap.style.transform = `translate(${dx * S.zoom}px,${dy * S.zoom}px)`; };
+  const unwrap = () => { if (!wrap) return; const ly = wrap.parentNode; for (const el of els) ly.insertBefore(el, wrap); wrap.remove(); wrap = null; };
   const mv = ev => {
     if (ev.pointerId !== e.pointerId) return;
     const [x, y] = ptFromEvent(ev, pel);
     if (!moved){
       if (Math.hypot(x - x0, y - y0) * S.zoom < 3) return; pushUndo(); moved = true;
       els = [...pel.querySelectorAll('.layer > .ann.lsel, .layer > .nb-lbox, .layer > .nb-lmenu, .layer > .nb-lh')];
-      els.forEach(el => { el.style.willChange = 'transform'; });
+      const ly = pel.querySelector('.layer');
+      if (ly && els.length){ wrap = document.createElement('div'); wrap.className = 'nb-movewrap'; ly.appendChild(wrap); for (const el of els) wrap.appendChild(el); }
     }
     dx = x - x0; dy = y - y0;
     if (!raf) raf = requestAnimationFrame(show);
@@ -460,7 +527,7 @@ function moveLasso(e, pel, p, x0, y0){
     if (raf) cancelAnimationFrame(raf);
     if (moved){
       for (const a of lassoSel(p)) moveAnn(a, dx, dy);
-      els.forEach(el => { el.style.transform = ''; el.style.willChange = ''; });
+      unwrap();
       renderLayer(p); renderThumbBadge(p); updateButtons();
     }
   };
