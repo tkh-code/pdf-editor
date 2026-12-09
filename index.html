@@ -7,7 +7,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="very goodnote"><meta name="apple-mobile-web-app-status-bar-style" content="default"><meta name="theme-color" content="#ffffff">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="notebook.css?v=20261209i">
+<link rel="stylesheet" href="notebook.css?v=20261209j">
 <style>
 @font-face{font-family:"PE Gothic";src:url(fonts/BIZUDPGothic-Regular.ttf) format("truetype");font-weight:400;font-display:swap}
 @font-face{font-family:"PE Gothic";src:url(fonts/BIZUDPGothic-Bold.ttf) format("truetype");font-weight:700;font-display:swap}
@@ -185,7 +185,7 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
 #dwSetup summary{cursor:pointer;color:var(--sel)}
 #dwSetup ol{margin:6px 0 0;padding-left:20px;line-height:1.7}
 </style>
-<link rel="stylesheet" href="app.css?v=20261209i">
+<link rel="stylesheet" href="app.css?v=20261209j">
 </head>
 <body>
 <div id="app">
@@ -202,6 +202,8 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
       <button class="tb" id="bPrint" title="印刷 (Ctrl+P)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9V3h12v6M6 18H4a1 1 0 0 1-1-1v-6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v6a1 1 0 0 1-1 1h-2"/><rect x="6" y="14" width="12" height="7"/></svg><span class="lbl">印刷</span></button>
     </div>
     <div class="grp">
+      <button class="tb" id="bRotL" title="表示中のページを左に 90° 回転（左のパネルで選んだページがあればそのページ）"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4v5h5"/><path d="M4.6 9A8 8 0 1 1 4 13"/></svg><span class="lbl">左回転</span></button>
+      <button class="tb" id="bRotR" title="表示中のページを右に 90° 回転（左のパネルで選んだページがあればそのページ）"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 4v5h-5"/><path d="M19.4 9A8 8 0 1 0 20 13"/></svg><span class="lbl">右回転</span></button>
       <button class="tb" id="bSplit" title="ページを分割・抽出して保存"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4 8.1 15.9M14.5 14.5 20 20M8.1 8.1 12 12"/></svg><span class="lbl">分割・抽出</span></button>
       <button class="tb" id="bConvert" title="画像・テキストへの変換など"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h13l-3-3M20 16H7l3 3"/></svg><span class="lbl">変換 ▾</span></button>
       <button class="tb" id="bCompare" title="2つのPDF（図面の改訂前後など）の違いを色分けして表示"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="7" height="16" rx="1"/><rect x="14" y="4" width="7" height="16" rx="1"/><path d="M12 2v20"/></svg><span class="lbl">比較</span></button>
@@ -230,11 +232,7 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
       <button class="tb tool" data-tool="hlpen" title="蛍光ペン (K)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m9 15 6-6 3 3-6 6H9z"/><path d="M4 21h8" stroke-width="3" stroke-opacity=".5"/></svg><span class="lbl">蛍光ペン</span></button>
       <button class="tb tool" data-tool="eraser" title="消しゴム (X)：手書きの線を消す"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m7 21-4-4L14 6l6 6-9 9z"/><path d="M7 21h13M9 11l6 6"/></svg><span class="lbl">消しゴム</span></button>
       <button class="tb tool" data-tool="lasso" title="投げ縄 (Q)：囲んで選んで移動・削除・複製・色変更"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="3 2"><ellipse cx="12" cy="10" rx="8" ry="6"/><path d="M8 15c-1 3 1 5 3 5" stroke-dasharray="0"/></svg><span class="lbl">投げ縄</span></button>
-      <button class="tb tool" data-tool="textsel" title="文字を囲んでコピー (C)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7V4h3M17 4h3v3M20 17v3h-3M7 20H4v-3"/><path d="M9 9h6M12 9v7"/></svg><span class="lbl">文字コピー</span></button>
-      <button class="tb tool" data-tool="text" title="文字を追加 (T)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 5h14M12 5v14M9 19h6"/></svg><span class="lbl">文字追加</span></button>
-      <button class="tb tool" data-tool="edittext" title="既存の文字を書き換え (E)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13 7 4 4"/></svg><span class="lbl">文字修正</span></button>
-      <button class="tb tool" data-tool="whiteout" title="白塗り（修正テープ） (W)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="7" width="18" height="10" rx="1"/><path d="M7 7v10" stroke-dasharray="2 2"/></svg><span class="lbl">白塗り</span></button>
-      <button class="tb tool" data-tool="redact" title="墨消し：下の文字や図を完全に消して黒く塗る (B)"><svg viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="2"><rect x="3" y="8" width="18" height="8" rx="1"/></svg><span class="lbl">墨消し</span></button>
+      <button class="tb tool" data-tool="text" title="文字 (T)：クリックで文字を追加／PDF の文字（青い枠）をクリックで書き換え／ドラッグで囲んで文字をコピー"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 5h14M12 5v14M9 19h6"/></svg><span class="lbl">文字</span></button>
       <button class="tb tool" data-tool="highlight" title="マーカー (H)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m9 11 6 6M4 20l3-1 11-11-3-3L4 16z"/></svg><span class="lbl">マーカー</span></button>
       <button class="tb tool" data-tool="rect" title="四角 (R)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="5" width="16" height="14"/></svg><span class="lbl">四角</span></button>
       <button class="tb tool" data-tool="ellipse" title="楕円 (O)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><ellipse cx="12" cy="12" rx="9" ry="7"/></svg><span class="lbl">楕円</span></button>
@@ -426,8 +424,8 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
 
 <script>
 'use strict';
-const APP_VER = '20261209i';
-const APP_INFO = {ver:'v1.0.51', date:'2026-12-09 15:00'};   // 公開のたびにバージョンと更新日時を上げる
+const APP_VER = '20261209j';
+const APP_INFO = {ver:'v1.0.52', date:'2026-12-09 17:00'};   // 公開のたびにバージョンと更新日時を上げる
 // ボタン・パネルの大きさ（端末ごと）。PC は既定で少し小さく
 (function(){ const def = matchMedia('(pointer:coarse)').matches ? '1' : '0.85';
   const set = v => { document.documentElement.style.setProperty('--ui', v); try{ localStorage.setItem('margin.ui', v); }catch(e){} };
@@ -671,7 +669,7 @@ function renderPages(){
     const el = e.target, p = pageById(el.dataset.pid); if (!p) return;
     if (e.isIntersecting){
       loadImg(el.querySelector('img'), p, Math.min(4, S.zoom * (window.devicePixelRatio||1)));
-      if (S.tool === 'edittext') loadSpans(p, el);
+      if (SPAN_T(S.tool)) loadSpans(p, el);
     }
   }), {root: viewer, rootMargin: '800px'});
   S.pages.forEach((p, i) => {
@@ -691,7 +689,7 @@ function renderPages(){
 let zoomT = 0;
 function zoomPages(){
   const els = pagesEl.querySelectorAll('.page');
-  if (S.tool === 'edittext' || els.length !== S.pages.length || S.pages.some((p, i) => els[i].dataset.pid !== p.id)){ renderPages(); return; }
+  if (SPAN_T(S.tool) || els.length !== S.pages.length || S.pages.some((p, i) => els[i].dataset.pid !== p.id)){ renderPages(); return; }
   const z = S.zoom;
   S.pages.forEach((p, i) => {
     const el = els[i], [w, h] = vis(p), ly = el.querySelector('.layer');
@@ -791,7 +789,7 @@ function renderLayer(p, el){
     Object.assign(m.style, {left:a.ox0*z+'px', top:a.oy0*z+'px', width:(a.ox1-a.ox0)*z+'px', height:(a.oy1-a.oy0)*z+'px'});
     put(m);
   }
-  if (S.tool === 'edittext') drawSpans(p, {appendChild: put});
+  if (SPAN_T(S.tool)) drawSpans(p, {appendChild: put});
   for (const a of list){
     if (a.by === undefined) a.by = myAuthor();   // 書いた人（共有中の色分け・表示の切り替えに使う）
     if (a.by && S.hideBy.has(a.by) && !(S.sel && S.sel.aid === a.id)) continue;
@@ -1287,9 +1285,10 @@ async function loadSpans(p, el){
     spanCache.set(key, null);
     try { spanCache.set(key, await call('spans', {src:p.src, index:p.index, rot:p.rot})); }
     catch(e){ spanCache.delete(key); return; }
-    if (S.tool === 'edittext') renderLayer(p);
+    if (SPAN_T(S.tool)) renderLayer(p);
   }
 }
+function SPAN_T(t){ return t === 'text' || t === 'edittext'; }   // 文字ツールで PDF の文字（青い枠）を出す
 function drawSpans(p, layer){
   const spans = spanCache.get(`${p.src}|${p.index}|${p.rot}`);
   if (!spans) return;
@@ -1401,11 +1400,40 @@ pagesEl.addEventListener('pointerdown', e => {
     return;
   }
 
-  // 文字修正：既存テキストのクリック
-  if (S.tool === 'edittext'){
-    const sp = e.target.closest('.span');
-    if (sp){ e.preventDefault(); startSpanEdit(p, spanCache.get(`${p.src}|${p.index}|${p.rot}`)[+sp.dataset.si]); }
-    else if (S.sel){ S.sel = null; renderLayer(p); renderProps(); }
+  // 文字：クリックで追加／PDF の文字（青い枠）をクリックで書き換え／ドラッグで囲んでコピー
+  if (S.tool === 'text'){
+    e.preventDefault();
+    const sp = e.target.closest('.span'), layer = pel.querySelector('.layer'), z = S.zoom;
+    let ghost = null, r = [x0, y0, x0, y0], dragged = false;
+    const mv = ev => {
+      const [x,y] = ptFromEvent(ev, pel);
+      if (!dragged && Math.hypot(x-x0, y-y0)*z < 6) return;
+      dragged = true;
+      if (!ghost){ ghost = document.createElement('div'); ghost.className = 'ghost'; layer.appendChild(ghost); }
+      r = [Math.min(x,x0), Math.min(y,y0), Math.max(x,x0), Math.max(y,y0)];
+      Object.assign(ghost.style, {left:r[0]*z+'px', top:r[1]*z+'px', width:(r[2]-r[0])*z+'px', height:(r[3]-r[1])*z+'px'});
+    };
+    const up = async () => {
+      removeEventListener('pointermove', mv); removeEventListener('pointerup', up);
+      if (dragged){
+        try {
+          const t = (await call('textin', {src:p.src, index:p.index, rot:p.rot, rect:r})) || ocrTextIn(p, r);
+          ghost && ghost.remove();
+          if (!t) return toast('この範囲に文字データがありません（スキャンPDFの文字は「変換」→ OCR のあとでコピーできます）', 3500);
+          await navigator.clipboard.writeText(t);
+          toast(`${t.length} 文字をコピーしました：${t.length > 30 ? t.slice(0, 30) + '…' : t}`, 3500);
+        } catch(err){ ghost && ghost.remove(); toast('コピーできませんでした: ' + err.message); }
+        return;
+      }
+      if (sp){ startSpanEdit(p, spanCache.get(`${p.src}|${p.index}|${p.rot}`)[+sp.dataset.si]); return; }
+      pushUndo();
+      const st = S.styles.text;
+      const a = {id:nid(), type:'text', text:'', font:st.font, size:st.size, color:st.color, x:x0, y:y0 - st.size*LH/2};
+      p.anns.push(a); S.sel = {pid:p.id, aid:a.id};
+      renderLayer(p); renderProps();
+      setTimeout(() => beginEdit(p, a), 30);
+    };
+    addEventListener('pointermove', mv); addEventListener('pointerup', up);
     return;
   }
   if (S.tool === 'select'){ if (S.sel){ const op = pageById(S.sel.pid); S.sel = null; op && renderLayer(op); renderProps(); } return; }
@@ -1450,28 +1478,6 @@ pagesEl.addEventListener('pointerdown', e => {
     addEventListener('pointermove', mv); addEventListener('pointerup', up);
     return;
   }
-  if (S.tool === 'textsel'){
-    e.preventDefault();
-    const layer = pel.querySelector('.layer'), z = S.zoom;
-    const ghost = document.createElement('div'); ghost.className = 'ghost'; layer.appendChild(ghost);
-    let r = [x0, y0, x0, y0];
-    const mv = ev => { const [x,y] = ptFromEvent(ev, pel); r = [Math.min(x,x0), Math.min(y,y0), Math.max(x,x0), Math.max(y,y0)];
-      Object.assign(ghost.style, {left:r[0]*z+'px', top:r[1]*z+'px', width:(r[2]-r[0])*z+'px', height:(r[3]-r[1])*z+'px'}); };
-    const up = async () => {
-      removeEventListener('pointermove', mv); removeEventListener('pointerup', up);
-      if ((r[2]-r[0])*z < 4 || (r[3]-r[1])*z < 4){ ghost.remove(); return; }
-      try {
-        const t = (await call('textin', {src:p.src, index:p.index, rot:p.rot, rect:r})) || ocrTextIn(p, r);
-        ghost.remove();
-        if (!t) return toast('この範囲に文字データがありません（スキャンPDFの文字は取り出せません）', 3500);
-        await navigator.clipboard.writeText(t);
-        toast(`${t.length} 文字をコピーしました：${t.length > 30 ? t.slice(0, 30) + '…' : t}`, 3500);
-      } catch(err){ ghost.remove(); toast('コピーできませんでした: ' + err.message); }
-    };
-    addEventListener('pointermove', mv); addEventListener('pointerup', up);
-    return;
-  }
-
   if (S.tool === 'note'){
     e.preventDefault();
     pushUndo();
@@ -1483,17 +1489,6 @@ pagesEl.addEventListener('pointerdown', e => {
     editAfterRelease(p, a);
     return;
   }
-  if (S.tool === 'text'){
-    e.preventDefault();
-    pushUndo();
-    const st = S.styles.text;
-    const a = {id:nid(), type:'text', text:'', font:st.font, size:st.size, color:st.color, x:x0, y:y0 - st.size*LH/2};
-    p.anns.push(a); S.sel = {pid:p.id, aid:a.id};
-    renderLayer(p); renderProps();
-    editAfterRelease(p, a);
-    return;
-  }
-
   // ドラッグで作図
   e.preventDefault();
   const layer = pel.querySelector('.layer'); const z = S.zoom;
@@ -1566,10 +1561,10 @@ function setTool(t){
   S.tool = t;
   document.querySelectorAll('#tools [data-tool]').forEach(b => b.classList.toggle('on', b.dataset.tool === t));
   viewer.className = 'tool-' + t;
-  if (t === 'edittext') toast('書き換えたい文字（青い枠）をクリックしてください');
-  if (t === 'textsel') toast('コピーしたい文字をドラッグで囲んでください');
+  if (t === 'textsel' || t === 'edittext' || t === 'whiteout' || t === 'redact') return setTool('text');
+  if (t === 'text') toast('クリックで文字を追加／青い枠の文字をクリックで書き換え／ドラッグで囲んでコピー', 3500);
   S.pages.forEach(p => { const el = pageEl(p.id); if (el){ renderLayer(p, el); } });
-  if (t === 'edittext'){ // 表示中ページの文字を読み込み
+  if (SPAN_T(t)){ // 表示中ページの文字を読み込み
     pagesEl.querySelectorAll('.page').forEach(el => { const r = el.getBoundingClientRect(), v = viewer.getBoundingClientRect();
       if (r.bottom > v.top - 800 && r.top < v.bottom + 800) loadSpans(pageById(el.dataset.pid), el); });
   }
@@ -1680,7 +1675,7 @@ function renderProps(){
 function hintFor(k){
   return {
     select: '注釈をクリックで選択、ドラッグで移動。文字はダブルクリックで書き換え。',
-    text: 'ページ上をクリックして文字を入力。Escか外側クリックで確定。',
+    text: 'クリックで文字を追加（Esc か外側クリックで確定）。<br>PDF にもとからある文字は青い枠で表示され、クリックすると書き換えられます。<br>ドラッグで囲むと、その範囲の文字をコピーします（Ctrl+V で Excel や Word に貼れます）。<br>置いた文字を直すときは、選択ツールでダブルクリック。',
     edittext: 'PDFにもとからある文字の行が青枠で表示されます。クリックすると書き換えできます。<br>※スキャンPDF（画像）の文字は対象外です。白塗り＋文字追加を使ってください。',
     whiteout: 'ドラッグで白い四角を置き、下の文字や図を隠します。',
     highlight: 'ドラッグで蛍光マーカーを引きます。',
@@ -1870,6 +1865,8 @@ function rotatePages(delta){
 }
 $('#pRotL').onclick = () => rotatePages(-90);
 $('#pRotR').onclick = () => rotatePages(90);
+$('#bRotL').onclick = () => rotatePages(-90);
+$('#bRotR').onclick = () => rotatePages(90);
 $('#pDup').onclick = () => {
   const idx = selectedIndexes(); if (!idx.length) return;
   pushUndo();
@@ -2195,7 +2192,7 @@ addEventListener('keydown', e => {
   }
   if (k === 'escape'){ if (S.sel){ const p = pageById(S.sel.pid); S.sel = null; p && renderLayer(p); renderProps(); } else setTool('select'); return; }
   if (c || e.altKey) return;
-  const map = {k:'hlpen', x:'eraser', q:'lasso', v:'select', t:'text', e:'edittext', w:'whiteout', h:'highlight', r:'rect', o:'ellipse', l:'line', a:'arrow', p:'ink', b:'redact', n:'note', c:'textsel', m:'dim', g:'area', u:'angle', d:'cloud', j:'callout', i:'issue', z:'laser'};
+  const map = {k:'hlpen', x:'eraser', q:'lasso', v:'select', t:'text', e:'text', h:'highlight', r:'rect', o:'ellipse', l:'line', a:'arrow', p:'ink', n:'note', c:'text', m:'dim', g:'area', u:'angle', d:'cloud', j:'callout', i:'issue', z:'laser'};
   if (map[k]) setTool(map[k]);
 });
 $('#bUndo').onclick = undo; $('#bRedo').onclick = redo;
@@ -2696,11 +2693,11 @@ setTool('select'); updateButtons();
 $('#stMsg').textContent = 'PDFエンジンを準備中…（初回は10秒ほどかかります）';
 fontReady('gothic');
 </script>
-<script src="notebook.js?v=20261209i"></script>
-<script src="sync.js?v=20261209i"></script>
-<script src="support.js?v=20261209i"></script>
-<script src="extras.js?v=20261209i"></script>
-<script src="cloud.js?v=20261209i"></script>
-<script src="bake.js?v=20261209i"></script>
+<script src="notebook.js?v=20261209j"></script>
+<script src="sync.js?v=20261209j"></script>
+<script src="support.js?v=20261209j"></script>
+<script src="extras.js?v=20261209j"></script>
+<script src="cloud.js?v=20261209j"></script>
+<script src="bake.js?v=20261209j"></script>
 </body>
 </html>

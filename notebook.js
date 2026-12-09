@@ -644,6 +644,16 @@ function flipAnn(a, horiz, c){
   if (horiz) moveAnn(a, F(b.x + b.w) - b.x, 0); else moveAnn(a, 0, F(b.y + b.h) - b.y);
   if (a.type === 'callout'){ if (horiz) a.x1 -= F(b.x + b.w) - b.x; else a.y1 -= F(b.y + b.h) - b.y; }
 }
+// 回転：(cx, cy) を中心に 90° 回す（cw = 右回り）。手書き・線・面積は点ごと、四角・楕円・雲・マーカーは縦横を入れ替え、文字・画像・スタンプ・付箋は向きはそのままで位置だけ回す
+function rotAnn(a, cw, cx, cy){
+  const R = (x, y) => cw ? [r2(cx - (y - cy)), r2(cy + (x - cx))] : [r2(cx + (y - cy)), r2(cy - (x - cx))];
+  if (a.type === 'line' || a.type === 'arrow' || a.type === 'dim'){ [a.x1, a.y1] = R(a.x1, a.y1); [a.x2, a.y2] = R(a.x2, a.y2); return; }
+  if (a.type === 'ink' || a.type === 'area' || a.type === 'angle'){ a.points = a.points.map(([x, y, ...r]) => [...R(x, y), ...r]); return; }
+  const b = annBox(a), [nx, ny] = R(b.x + b.w / 2, b.y + b.h / 2);
+  if (a.type === 'callout'){ const [px, py] = R(a.x1, a.y1); moveAnn(a, nx - (b.x + b.w / 2), ny - (b.y + b.h / 2)); a.x1 = px; a.y1 = py; return; }
+  if (['rect', 'ellipse', 'cloud', 'highlight', 'whiteout', 'redact'].includes(a.type) && a.w != null){ const w = a.w; a.w = a.h; a.h = w; a.x = nx - a.w / 2; a.y = ny - a.h / 2; return; }
+  moveAnn(a, nx - (b.x + b.w / 2), ny - (b.y + b.h / 2));
+}
 function boxOf(list){
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   for (const a of list){ const b = annBox(a); x0 = Math.min(x0, b.x); y0 = Math.min(y0, b.y); x1 = Math.max(x1, b.x + b.w); y1 = Math.max(y1, b.y + b.h); }
@@ -663,6 +673,7 @@ function selMenu(p, layer, sel, b, ops){
   if (ts.length) h += sep + `<span class="nb-lbl">文字</span><button class="nb-pm" data-act="t-" title="文字を小さく">−</button><span class="nb-val">${fmtN(ts[0].size || 12)}</span><button class="nb-pm" data-act="t+" title="文字を大きく">＋</button>`;
   h += sep + `<span class="nb-lbl">大きさ</span><button class="nb-pm" data-act="s-" title="小さく">−</button><button class="nb-pm" data-act="s+" title="大きく">＋</button>`;
   if (sel.some(a => a.type === 'ink' && a.points && a.points.length > 2)) h += sep + `<button data-act="straight" title="選んだ手書きの線を、始点と終点を結ぶ直線にする">直線に</button>`;
+  h += sep + `<span class="nb-lbl">回転</span><button class="nb-pm nb-flip" data-act="rl" title="左に 90° 回転">↺</button><button class="nb-pm nb-flip" data-act="rr" title="右に 90° 回転">↻</button>`;
   h += sep + `<span class="nb-lbl">ミラー</span><button class="nb-pm nb-flip" data-act="fx" title="左右反転（ミラー）">⇋</button><button class="nb-pm nb-flip" data-act="fy" title="上下反転">⇅</button><button class="nb-pm nb-flip" data-act="fxc" title="左右反転したコピーを右に作る">⇋＋</button>`;
   if (ds.length) h += sep + `<span class="nb-dashw"><button class="nb-dashb" data-act="dashmenu" title="線の種類">${dashIcon(dash)}<i>▾</i></button><span class="nb-dashl">${DASH_NAMES.map(([k, l]) => `<button data-dash="${k}"${k === dash ? ' class="on"' : ''}>${dashIcon(k)}<span>${l}</span></button>`).join('')}</span></span>`;
   const lys = layerList();
@@ -697,6 +708,7 @@ function selMenu(p, layer, sel, b, ops){
       if (a.type === 'stamp' || a.type === 'note' || a.type === 'callout'){ fitStamp(a); if (a.type === 'callout') a.w = Math.max(a.w, a.size * 3); }
     }));
     if (act === 'fx' || act === 'fy') return apply(cur => { const bb = boxOf(cur); cur.forEach(a => flipAnn(a, act === 'fx', act === 'fx' ? bb.x + bb.w / 2 : bb.y + bb.h / 2)); });
+    if (act === 'rl' || act === 'rr') return apply(cur => { const bb = boxOf(cur); cur.forEach(a => rotAnn(a, act === 'rr', bb.x + bb.w / 2, bb.y + bb.h / 2)); });
     if (act === 'fxc') return apply(cur => {   // 右隣に左右反転のコピー（右端を軸に折り返す）
       const bb = boxOf(cur), cp = cur.map(a => { const c = JSON.parse(JSON.stringify(a)); c.id = nid(); flipAnn(c, true, bb.x + bb.w); return c; });
       p.anns.push(...cp); if (ops.mirrored) ops.mirrored(cp);
