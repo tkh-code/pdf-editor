@@ -37,6 +37,7 @@ const C = {
   oldTrash: jg('oldTrash', []),         // 送り直しが済んだら、ごみ箱へ移す旧い置き方のファイル ID
   rename: true,                         // PDF のファイル名をノート名に合わせ直す
   state: 'off', err: '', at: +lg('at') || 0, n: 0, total: 0,
+  scopeBad: lg('scopeBad') === '1',     // 隠し場所（appDataFolder）の許可が足りない（v1.0.43・44 のログインのまま、または許可の画面でチェックを外した）
 };
 const saveQ = () => { ls('oldTrash', JSON.stringify(C.oldTrash)); ls('remote', JSON.stringify(C.remote)); ls('pending', JSON.stringify([...C.pending])); ls('dels', JSON.stringify([...C.dels])); };
 const tokOK = () => C.token && C.exp > Date.now() + 30000;
@@ -90,8 +91,13 @@ function askToken(select){
   if (!tc){ loadGIS().catch(() => {}); return Promise.reject(new Error(clientId() ? '準備中です。もう一度押してください' : 'noid')); }
   return new Promise((res, rej) => {
     tokWait = {res, rej};
-    tc.requestAccessToken({prompt: select ? 'select_account' : '', login_hint: select ? undefined : (C.email || undefined)});
-  }).then(r => { C.token = r.access_token; C.exp = Date.now() + (+r.expires_in || 3600) * 1000; ls('tok', JSON.stringify({t:C.token, exp:C.exp})); return r; });
+    tc.requestAccessToken({prompt: select ? 'select_account' : C.scopeBad ? 'consent' : '', login_hint: select ? undefined : (C.email || undefined)});
+  }).then(r => {
+    // 許可の画面で項目のチェックを外すと、隠し場所に書けないトークンが来る → 送れないまま止まるので、はっきり知らせる
+    const oa = window.google && google.accounts && google.accounts.oauth2;
+    if (oa && oa.hasGrantedAllScopes && !oa.hasGrantedAllScopes(r, ...SCOPE.split(' ').filter(x => /drive/.test(x)))){ C.scopeBad = true; ls('scopeBad', '1'); throw new Error('scope'); }
+    C.scopeBad = false; ls('scopeBad', null);
+    C.token = r.access_token; C.exp = Date.now() + (+r.expires_in || 3600) * 1000; ls('tok', JSON.stringify({t:C.token, exp:C.exp})); return r; });
 }
 async function login(select){
   try {
@@ -116,6 +122,7 @@ function logout(){
 function fail(e){
   const m = String(e && e.message || e);
   if (m === 'closed') return setState(tokOK() ? 'ok' : C.email ? 'need' : 'off');
+  if (m === 'scope'){ setState(C.email ? 'need' : 'off'); alert('Google の許可の画面で、表示された項目すべてにチェックを入れてください。\n（「Google ドライブのファイル」と「アプリの設定データ」の両方が要ります。片方だけだとドライブに保存できません）\n\n「再接続」を押すと、許可の画面をもう一度出します。'); return; }
   if (m === 'noid'){ alert('ログインの準備（Google Cloud の設定）がまだです。README の「アカウント（Google ドライブ保存）の準備」を行ってください。'); return; }
   C.err = m; setState(C.email ? (tokOK() ? 'err' : 'need') : 'off'); if (m !== 'auth') toast('ログイン・保存できませんでした: ' + m);
 }
@@ -126,7 +133,7 @@ async function api(url, opt = {}){
   const r = await fetch(url.startsWith('http') ? url : DRV + url, {...opt, headers:{...(opt.headers || {}), Authorization:'Bearer ' + C.token}});
   if (r.status === 401){ C.token = ''; C.exp = 0; ls('tok', null); throw new Error('auth'); }
   if (!r.ok){ const t = await r.text().catch(() => '');
-    if (r.status === 403 && /insufficient|SCOPE/i.test(t)){ C.token = ''; C.exp = 0; ls('tok', null); throw new Error('auth'); }   // 前の版のログイン（隠し場所の権限なし）
+    if (r.status === 403 && /insufficient|SCOPE/i.test(t)){ C.token = ''; C.exp = 0; ls('tok', null); if (!C.scopeBad) toast('ドライブに保存する許可が足りません。上段の「再接続」を押して、許可の画面で項目すべてにチェックを入れてください'); C.scopeBad = true; ls('scopeBad', '1'); throw new Error('auth'); }   // 前の版のログイン（隠し場所の権限なし）
     const e = new Error('ドライブ ' + r.status + ' ' + t.slice(0, 160)); e.status = r.status; throw e; }
   return r;
 }
@@ -356,6 +363,7 @@ const sy = document.getElementById('bSync'); if (sy) sy.before(btn); else docume
 const fmtAt = t => { if (!t) return ''; const d = new Date(t), hm = d.getHours() + ':' + String(d.getMinutes()).padStart(2, '0'); return d.toDateString() === new Date().toDateString() ? hm : (d.getMonth() + 1) + '/' + d.getDate() + ' ' + hm; };
 function stateText(){
   if (!C.email) return 'ログインすると、ノートを自分の Google ドライブ（「' + FOLDER + '」フォルダ）に保存し、どの端末でも同じノートを開けます。';
+  if (C.state === 'need' && C.scopeBad) return '<span class="err">ドライブに保存する許可が足りません。「再接続」を押し、Google の許可の画面で表示された項目すべてにチェックを入れてください。</span>' + (C.pending.size ? 'まだ送っていない変更が ' + C.pending.size + ' 件あります（この端末には保存済み）。' : '');
   if (C.state === 'need') return 'ログインの期限（1 時間）が切れました。画面のどこかを押すと自動でつなぎ直します（「再接続」でも可）。' + (C.pending.size ? 'まだ送っていない変更が ' + C.pending.size + ' 件あります（この端末には保存済み）。' : '');
   if (C.state === 'sync') return 'ドライブと合わせています' + (C.total ? '（' + Math.min(C.n, C.total) + ' / ' + C.total + '）' : '') + '…';
   if (C.state === 'err') return '<span class="err">ドライブに送れませんでした。30 秒後にもう一度送ります。</span>';
@@ -408,7 +416,7 @@ document.addEventListener('click', e => {
 }, true);
 let autoAt = 0;
 function autoRefresh(){
-  if (!C.email || !tc || tokWait || busyNow()) return;
+  if (!C.email || !tc || tokWait || busyNow() || C.scopeBad) return;   // 許可が足りないときは勝手に許可の画面を出さず、「再接続」を押してもらう
   if (C.token && C.exp - Date.now() > 10 * 60e3) return;
   if (Date.now() - autoAt < 90e3) return;
   autoAt = Date.now();
@@ -423,5 +431,5 @@ if (clientId()) loadGIS().catch(() => {});
 setState(!C.email ? 'off' : tokOK() ? 'ok' : 'need');
 if (C.email && tokOK()) (LIB.ready || Promise.resolve()).then(() => kick(300, true));
 
-window.CLOUD = {get email(){ return C.email; }, get state(){ return C.state; }, run:() => kick(0, true), _C:C, _raw:raw, _auto:autoRefresh, _setToken(t, ms){ C.token = t; C.exp = Date.now() + (ms || 3600e3); }};
+window.CLOUD = {get email(){ return C.email; }, get state(){ return C.state; }, get scopeBad(){ return C.scopeBad; }, run:() => kick(0, true), _C:C, _raw:raw, _auto:autoRefresh, _setToken(t, ms){ C.token = t; C.exp = Date.now() + (ms || 3600e3); }};
 })();
