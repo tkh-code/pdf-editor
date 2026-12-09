@@ -1,7 +1,10 @@
 // ===== アカウント（Google アカウントでログインし、ノートを本人の Google ドライブに保存する）=====
 // ・この端末の IndexedDB はそのまま使い（すぐ開ける控え）、変わったデータをドライブの「very goodnote」フォルダへ送る
 // ・ドライブ側で増えた・変わった・消えたデータは、この端末にも取り込む（別の端末で書いたノートも一覧に出る）
-// ・データ 1 件（doc:/meta:/file:/audio:/folders）＝ドライブのファイル 1 つ。ファイル名がキー
+// ・データ 1 件（doc:/meta:/file:/audio:/folders）＝ドライブのファイル 1 つ
+//   - 元の PDF（file: のうち PDF）だけ「very goodnote」フォルダに「ノート名.pdf」で置く（キーは appProperties.vgnk）
+//   - 書き込み・一覧用・録音・画像などはアプリ専用の隠し場所（appDataFolder、ファイル名＝キー）に置き、ドライブの画面には出さない
+//   - v1.0.43 でフォルダにキー名のまま置いたファイルは、取り込んでから新しい置き方で送り直し、ごみ箱へ移す
 // ・権限は drive.file（このアプリが作ったファイルだけ読み書きできる。ほかのドライブのファイルは見えない）
 // ・ログインの有効期限は約 1 時間。切れたら一覧や上段の「再接続」を押すとつなぎ直す（その間の変更は端末に貯めて後で送る）
 (() => {
@@ -11,7 +14,7 @@ const {IDB, AS, LIB} = X;
 
 // Google Cloud で作った OAuth クライアント ID（README「アカウント（Google ドライブ保存）の準備」）
 const CLIENT_ID = '1081100500842-jau5lt8i3b9ur15l1e01opo39l1bs0lk.apps.googleusercontent.com';
-const SCOPE = 'https://www.googleapis.com/auth/drive.file openid email';
+const SCOPE = 'https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/drive.appdata openid email';
 const FOLDER = 'very goodnote';
 const DRV = 'https://www.googleapis.com/drive/v3/', UP = 'https://www.googleapis.com/upload/drive/v3/files';
 const SYNC_RE = /^(doc|meta|file|audio):|^folders$/;
@@ -31,9 +34,11 @@ const C = {
   remote: jg('remote', {}),             // キー → {id, v}：ドライブのファイルと、最後に合わせた版
   pending: new Set(jg('pending', [])),  // ドライブへまだ送っていないキー
   dels: new Set(jg('dels', [])),        // ドライブでも消すキー
+  oldTrash: jg('oldTrash', []),         // 送り直しが済んだら、ごみ箱へ移す旧い置き方のファイル ID
+  rename: true,                         // PDF のファイル名をノート名に合わせ直す
   state: 'off', err: '', at: +lg('at') || 0, n: 0, total: 0,
 };
-const saveQ = () => { ls('remote', JSON.stringify(C.remote)); ls('pending', JSON.stringify([...C.pending])); ls('dels', JSON.stringify([...C.dels])); };
+const saveQ = () => { ls('oldTrash', JSON.stringify(C.oldTrash)); ls('remote', JSON.stringify(C.remote)); ls('pending', JSON.stringify([...C.pending])); ls('dels', JSON.stringify([...C.dels])); };
 const tokOK = () => C.token && C.exp > Date.now() + 30000;
 const on = () => !!C.email;
 
@@ -58,7 +63,7 @@ IDB.put = async (k, v) => {
   if (on() && SYNC_RE.test(k)){
     const g = sigOf(k, v);
     if (!C.pending.has(k) && C.remote[k] && SIG.get(k) === g) return r;
-    C.dels.delete(k); C.pending.add(k); saveQ(); kick(4000);
+    C.dels.delete(k); C.pending.add(k); saveQ(); kick(4000); if (k.startsWith('meta:') || k.startsWith('file:')) NAMES = null;
   }
   return r;
 };
@@ -120,7 +125,9 @@ async function api(url, opt = {}){
   if (!tokOK()) throw new Error('auth');
   const r = await fetch(url.startsWith('http') ? url : DRV + url, {...opt, headers:{...(opt.headers || {}), Authorization:'Bearer ' + C.token}});
   if (r.status === 401){ C.token = ''; C.exp = 0; ls('tok', null); throw new Error('auth'); }
-  if (!r.ok){ const t = await r.text().catch(() => ''); const e = new Error('ドライブ ' + r.status + ' ' + t.slice(0, 160)); e.status = r.status; throw e; }
+  if (!r.ok){ const t = await r.text().catch(() => '');
+    if (r.status === 403 && /insufficient|SCOPE/i.test(t)){ C.token = ''; C.exp = 0; ls('tok', null); throw new Error('auth'); }   // 前の版のログイン（隠し場所の権限なし）
+    const e = new Error('ドライブ ' + r.status + ' ' + t.slice(0, 160)); e.status = r.status; throw e; }
   return r;
 }
 const qs = o => Object.entries(o).map(([k, v]) => k + '=' + encodeURIComponent(v)).join('&');
@@ -135,15 +142,55 @@ async function ensureFolder(){
   }
   C.folder = id; ls('folder', id); return id;
 }
-async function listRemote(){
-  const out = {}; let pt = '';
+async function listIn(q, space){
+  const out = []; let pt = '';
   do {
-    const p = {q:`'${C.folder}' in parents and trashed=false`, fields:'nextPageToken,files(id,name,version,mimeType)', pageSize:1000, spaces:'drive'}; if (pt) p.pageToken = pt;
+    const p = {q, fields:'nextPageToken,files(id,name,version,mimeType,appProperties)', pageSize:1000, spaces:space}; if (pt) p.pageToken = pt;
     const j = await (await api('files?' + qs(p))).json();
-    for (const f of j.files || []) if (SYNC_RE.test(f.name) && (!out[f.name] || +f.version > +out[f.name].v)) out[f.name] = {id:f.id, v:String(f.version), type:f.mimeType};
-    pt = j.nextPageToken;
+    out.push(...(j.files || [])); pt = j.nextPageToken;
   } while (pt);
   return out;
+}
+async function listRemote(){
+  const rem = {}, old = {};
+  const add = (o, k, f, sp) => { if (!o[k] || +f.version > +o[k].v) o[k] = {id:f.id, v:String(f.version), type:f.mimeType, name:f.name, sp}; };
+  for (const f of await listIn(`'appDataFolder' in parents and trashed=false`, 'appDataFolder')) if (SYNC_RE.test(f.name)) add(rem, f.name, f, 'app');
+  for (const f of await listIn(`'${C.folder}' in parents and trashed=false`, 'drive')){
+    const k = f.appProperties && f.appProperties.vgnk;
+    if (k && SYNC_RE.test(k)) add(rem, k, f, 'pdf');
+    else if (SYNC_RE.test(f.name) && f.appProperties && f.appProperties.vgn) add(old, f.name, f, 'old');
+  }
+  return {rem, old};
+}
+// PDF のファイル名：ノート名.pdf（1 冊に PDF が複数あれば 2 つ目から「 (2)」）
+const isPdf = (k, v) => k.startsWith('file:') && v instanceof Blob && /pdf/i.test(v.type || '');
+const clean = t => String(t || '無題').replace(/\.pdf$/i, '').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').trim().slice(0, 120) || '無題';
+let NAMES = null;
+async function pdfNames(){
+  if (NAMES) return NAMES;
+  const mp = new Map(), metas = [];
+  for (const k of await raw.keys()) if (String(k).startsWith('meta:')){ const m = await raw.get(k); if (m && m.id) metas.push(m); }
+  metas.sort((a, b) => (a.created || 0) - (b.created || 0));
+  for (const m of metas){
+    let i = 0;
+    for (const fk of m.fileKeys || []){
+      if (mp.has(fk)) continue;
+      const r = C.remote[fk]; let pdf = !!(r && r.sp === 'pdf');
+      if (!r || !r.sp){ const v = await raw.get(fk).catch(() => null); pdf = isPdf(fk, v); }
+      if (!pdf) continue;
+      i++; mp.set(fk, clean(m.title || m.fileName) + (i > 1 ? ' (' + i + ')' : '') + '.pdf');
+    }
+  }
+  return (NAMES = mp);
+}
+async function fixNames(){
+  if (!C.rename) return; C.rename = false; NAMES = null;
+  const mp = await pdfNames();
+  for (const [k, r] of Object.entries(C.remote)){
+    if (r.sp !== 'pdf' || !mp.has(k) || r.name === mp.get(k) || C.pending.has(k)) continue;
+    const j = await (await api('files/' + r.id + '?fields=id,version,name', {method:'PATCH', headers:{'Content-Type':'application/json'}, body:JSON.stringify({name:mp.get(k)})})).json();
+    C.remote[k] = {...r, name:j.name || mp.get(k), v:String(j.version)}; saveQ();
+  }
 }
 // 値 ⇔ ドライブのファイル。オブジェクトは JSON（中の Blob は base64 にして入れる）、Blob はそのまま
 const b2b64 = b => new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(',')[1] || ''); fr.onerror = () => rej(fr.error); fr.readAsDataURL(b); });
@@ -167,8 +214,11 @@ async function decode(res, k, r){
 async function upload(k){
   const v = await raw.get(k);
   if (v === undefined) return;
-  const {body, type} = await encode(v), r = C.remote[k];
-  const meta = r ? {} : {name:k, parents:[C.folder], mimeType:type, appProperties:{vgn:'1'}};
+  const {body, type} = await encode(v), r = C.remote[k], pdf = isPdf(k, v);
+  const nm = pdf ? ((await pdfNames()).get(k) || '無題.pdf') : k;
+  const meta = r ? (pdf && r.name !== nm ? {name:nm} : {})
+    : pdf ? {name:nm, parents:[C.folder], mimeType:type, appProperties:{vgn:'1', vgnk:k}}
+    : {name:k, parents:['appDataFolder'], mimeType:type, appProperties:{vgn:'1'}};
   let res;
   if (body.size < 4.5e6){
     const bd = 'vgn' + Math.random().toString(36).slice(2);
@@ -179,7 +229,8 @@ async function upload(k){
     const loc = init.headers.get('Location'); if (!loc) throw new Error('大きなファイルを送れませんでした');
     res = await api(loc, {method:'PUT', headers:{'Content-Type':type}, body});
   }
-  const j = await res.json(); C.remote[k] = {id:j.id, v:String(j.version), type}; SIG.set(k, sigOf(k, v));
+  const j = await res.json(); C.remote[k] = {id:j.id, v:String(j.version), type, name:nm, sp:pdf ? 'pdf' : 'app'}; SIG.set(k, sigOf(k, v));
+  if (k.startsWith('meta:')) C.rename = true;
 }
 
 // ---- 合わせる（取り込み → 送る → 消す）----
@@ -199,10 +250,18 @@ async function run(){
     setState('sync');
     try {
       await ensureFolder();
-      let rem;
-      try { rem = await listRemote(); }
-      catch(e){ if (e.status === 404){ C.folder = ''; ls('folder', null); await ensureFolder(); rem = await listRemote(); } else throw e; }
-      const changed = await pull(rem);
+      let L;
+      try { L = await listRemote(); }
+      catch(e){ if (e.status === 404){ C.folder = ''; ls('folder', null); await ensureFolder(); L = await listRemote(); } else throw e; }
+      const rem = L.rem;
+      const changed = await pull({...L.old, ...rem});
+      // 旧い置き方（v1.0.43：フォルダにキー名で見えていた）→ 取り込んだので新しい置き方で送り直し、送り終えたらごみ箱へ
+      for (const [k, o] of Object.entries(L.old)){
+        if (!C.oldTrash.includes(o.id)) C.oldTrash.push(o.id);
+        if (C.remote[k] && C.remote[k].id === o.id) delete C.remote[k];
+      }
+      for (const k of Object.keys(C.remote)) if (!C.remote[k].sp && !rem[k]) delete C.remote[k];
+      saveQ();
       // この端末にだけあるデータ（ログイン前に作ったノートなど）も送る
       for (const k of await raw.keys()) if (SYNC_RE.test(k) && !rem[k] && !C.remote[k]) C.pending.add(k);
       for (const k of Object.keys(C.remote)) if (rem[k]) C.remote[k] = {...C.remote[k], id:rem[k].id};
@@ -215,8 +274,14 @@ async function run(){
       }
       for (const k of [...C.dels]){
         const r = C.remote[k];
-        if (r) await api('files/' + r.id + '?fields=id', {method:'PATCH', headers:{'Content-Type':'application/json'}, body:JSON.stringify({trashed:true})}).catch(e => { if (e.status !== 404) throw e; });
+        if (r) await (r.sp === 'pdf' ? api('files/' + r.id + '?fields=id', {method:'PATCH', headers:{'Content-Type':'application/json'}, body:JSON.stringify({trashed:true})})
+          : api('files/' + r.id, {method:'DELETE'})).catch(e => { if (e.status !== 404) throw e; });   // 隠し場所のファイルはごみ箱に入れられないので削除
         delete C.remote[k]; C.dels.delete(k); C.n++; saveQ();
+      }
+      await fixNames();
+      if (!C.pending.size) for (const id of [...C.oldTrash]){
+        await api('files/' + id + '?fields=id', {method:'PATCH', headers:{'Content-Type':'application/json'}, body:JSON.stringify({trashed:true})}).catch(e => { if (e.status !== 404) throw e; });
+        C.oldTrash = C.oldTrash.filter(x => x !== id); saveQ();
       }
       C.at = Date.now(); ls('at', String(C.at)); C.err = '';
       setState(C.pending.size || C.dels.size ? 'sync' : 'ok');
@@ -241,7 +306,8 @@ async function pull(rem){
     const isOpen = openId && (k === 'doc:' + openId || k === 'meta:' + openId);
     if (isOpen && busyNow()) continue;                        // 書いている途中は取り込まない（次の回に）
     const v = await decode(await api('files/' + r.id + '?alt=media'), k, r);
-    await raw.put(k, v); C.remote[k] = {id:r.id, v:r.v, type:r.type}; SIG.set(k, sigOf(k, v)); changed = true; saveQ();
+    await raw.put(k, v); C.remote[k] = {id:r.id, v:r.v, type:r.type, name:r.name, sp:r.sp === 'old' ? '' : r.sp}; SIG.set(k, sigOf(k, v)); changed = true; saveQ();
+    if (k.startsWith('meta:')) C.rename = true;
     if (isOpen){ if (k.startsWith('meta:')) AS.meta = v; else reopen = openId; }
   }
   // ドライブで消えた（別の端末で削除した）データ
