@@ -294,3 +294,43 @@ dialog .btns .ok{background:var(--accent);border-color:var(--accent)}
 .sy-flist label span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sy-flist label i{font-style:normal;font-size:11px;color:#2563eb}
 .sy-flist input{width:18px;height:18px}
+
+/* ===== ページ一覧（pgview.js、v1.0.61） ===== */
+#pgv{position:fixed;inset:0;z-index:9000;background:#f3f3f5;display:flex;flex-direction:column}
+#pgv[hidden]{display:none}
+.pgvHead{display:flex;align-items:center;gap:14px;padding:10px 16px;border-bottom:1px solid #dcdce2;background:#fff}
+.pgvClose{width:40px;height:40px;border-radius:50%;border:1px solid #d5d5dc;background:#fff;font-size:18px;cursor:pointer}
+.pgvSeg{display:flex;margin:0 auto;border:1px solid #d0d0d8;border-radius:22px;overflow:hidden;background:#ececf0}
+.pgvSeg button{display:flex;align-items:center;gap:6px;border:0;background:transparent;padding:8px 18px;font-size:14px;cursor:pointer;color:#333}
+.pgvSeg button+button{border-left:1px solid #d0d0d8}
+.pgvSeg button.on{background:#fff;color:var(--accent,#4a50d8)}
+.pgvSeg svg{width:20px;height:20px}
+.pgvInfo{font-size:12.5px;color:#777;min-width:120px;text-align:right}
+.pgvBody{flex:1;overflow:auto;padding:22px 20px 60px;-webkit-overflow-scrolling:touch}
+.pgvBody.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:26px 18px;align-content:start}
+.pgvCard{display:flex;flex-direction:column;align-items:center;cursor:pointer}
+.pgvTh{position:relative;background:#fff;border-radius:10px;overflow:hidden;box-shadow:0 1px 4px rgba(0,0,0,.18);border:2px solid transparent}
+.pgvCard.cur .pgvTh{border-color:var(--accent,#4a50d8)}
+.pgvTh img{display:block}
+.pgvLy{position:absolute;inset:0;overflow:hidden;pointer-events:none}
+.pgvBm{position:absolute;top:6px;right:6px;width:34px;height:40px;border:0;background:transparent;padding:2px;cursor:pointer}
+.pgvBm svg{width:28px;height:34px;filter:drop-shadow(0 1px 1px rgba(0,0,0,.2))}
+.pgvFoot{display:flex;align-items:center;gap:8px;width:100%;max-width:250px;margin-top:8px}
+.pgvNo{font-size:16px;color:#222}
+.pgvName{flex:1;font-size:12.5px;color:#b9351f;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pgvMore{border:0;background:transparent;font-size:16px;letter-spacing:1px;padding:6px 8px;cursor:pointer;color:#333;border-radius:8px}
+.pgvMore:hover,.pgvClose:hover{background:#ececf0}
+.pgvBody.list{max-width:720px;margin:0 auto;width:100%}
+.pgvRow{display:flex;align-items:center;gap:12px;background:#fff;border-radius:10px;padding:12px 14px;margin-bottom:8px;cursor:pointer;box-shadow:0 1px 2px rgba(0,0,0,.1)}
+.pgvRow.cur{outline:2px solid var(--accent,#4a50d8)}
+.pgvRowName{flex:1;font-size:15px}
+.pgvRowNo{color:#777;font-size:13px}
+.pgvEmpty{color:#777;text-align:center;margin-top:60px;font-size:14px}
+.pgvMenu{position:fixed;z-index:9001;width:230px;background:#fff;border-radius:12px;box-shadow:0 6px 24px rgba(0,0,0,.22);padding:6px;display:flex;flex-direction:column}
+.pgvMenu[hidden]{display:none}
+.pgvMenu .pgvMt{font-size:12px;color:#888;padding:6px 10px}
+.pgvMenu button{border:0;background:transparent;text-align:left;padding:10px 12px;font-size:14px;border-radius:8px;cursor:pointer}
+.pgvMenu button:hover{background:#f0f0f4}
+.pgvMenu button.danger{color:#c62828}
+.pgvMenu hr{border:0;border-top:1px solid #eee;margin:4px 0}
+@media (max-width:700px){.pgvSeg span{display:none}.pgvBody.grid{grid-template-columns:repeat(auto-fill,minmax(150px,1fr))}.pgvInfo{display:none}}
