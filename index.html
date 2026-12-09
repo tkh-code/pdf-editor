@@ -7,7 +7,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="very goodnote"><meta name="apple-mobile-web-app-status-bar-style" content="default"><meta name="theme-color" content="#ffffff">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="notebook.css?v=20261209h">
+<link rel="stylesheet" href="notebook.css?v=20261209i">
 <style>
 @font-face{font-family:"PE Gothic";src:url(fonts/BIZUDPGothic-Regular.ttf) format("truetype");font-weight:400;font-display:swap}
 @font-face{font-family:"PE Gothic";src:url(fonts/BIZUDPGothic-Bold.ttf) format("truetype");font-weight:700;font-display:swap}
@@ -185,7 +185,7 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
 #dwSetup summary{cursor:pointer;color:var(--sel)}
 #dwSetup ol{margin:6px 0 0;padding-left:20px;line-height:1.7}
 </style>
-<link rel="stylesheet" href="app.css?v=20261209h">
+<link rel="stylesheet" href="app.css?v=20261209i">
 </head>
 <body>
 <div id="app">
@@ -226,7 +226,7 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
     </div>
     <div class="bar2"><div class="grp" id="tools">
       <button class="tb tool on" data-tool="select" title="選択・移動 (V)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m4 3 7 17 2-7 7-2z"/></svg><span class="lbl">選択</span></button>
-      <button class="tb tool" data-tool="ink" title="ペン (P)：Apple Pencil・ペンは筆圧で太さが変わる。書き終わりで止めると直線"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 20l1-4L16 5l3 3L8 19z"/><path d="m14 7 3 3"/></svg><span class="lbl">ペン</span></button>
+      <button class="tb tool" data-tool="ink" title="ペン (P)：Apple Pencil・ペンは筆圧で太さが変わる。Shift で直線"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 20l1-4L16 5l3 3L8 19z"/><path d="m14 7 3 3"/></svg><span class="lbl">ペン</span></button>
       <button class="tb tool" data-tool="hlpen" title="蛍光ペン (K)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m9 15 6-6 3 3-6 6H9z"/><path d="M4 21h8" stroke-width="3" stroke-opacity=".5"/></svg><span class="lbl">蛍光ペン</span></button>
       <button class="tb tool" data-tool="eraser" title="消しゴム (X)：手書きの線を消す"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m7 21-4-4L14 6l6 6-9 9z"/><path d="M7 21h13M9 11l6 6"/></svg><span class="lbl">消しゴム</span></button>
       <button class="tb tool" data-tool="lasso" title="投げ縄 (Q)：囲んで選んで移動・削除・複製・色変更"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="3 2"><ellipse cx="12" cy="10" rx="8" ry="6"/><path d="M8 15c-1 3 1 5 3 5" stroke-dasharray="0"/></svg><span class="lbl">投げ縄</span></button>
@@ -426,8 +426,8 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
 
 <script>
 'use strict';
-const APP_VER = '20261209h';
-const APP_INFO = {ver:'v1.0.50', date:'2026-12-09 17:30'};   // 公開のたびにバージョンと更新日時を上げる
+const APP_VER = '20261209i';
+const APP_INFO = {ver:'v1.0.51', date:'2026-12-09 15:00'};   // 公開のたびにバージョンと更新日時を上げる
 // ボタン・パネルの大きさ（端末ごと）。PC は既定で少し小さく
 (function(){ const def = matchMedia('(pointer:coarse)').matches ? '1' : '0.85';
   const set = v => { document.documentElement.style.setProperty('--ui', v); try{ localStorage.setItem('margin.ui', v); }catch(e){} };
@@ -2696,11 +2696,11 @@ setTool('select'); updateButtons();
 $('#stMsg').textContent = 'PDFエンジンを準備中…（初回は10秒ほどかかります）';
 fontReady('gothic');
 </script>
-<script src="notebook.js?v=20261209h"></script>
-<script src="sync.js?v=20261209h"></script>
-<script src="support.js?v=20261209h"></script>
-<script src="extras.js?v=20261209h"></script>
-<script src="cloud.js?v=20261209h"></script>
-<script src="bake.js?v=20261209h"></script>
+<script src="notebook.js?v=20261209i"></script>
+<script src="sync.js?v=20261209i"></script>
+<script src="support.js?v=20261209i"></script>
+<script src="extras.js?v=20261209i"></script>
+<script src="cloud.js?v=20261209i"></script>
+<script src="bake.js?v=20261209i"></script>
 </body>
 </html>

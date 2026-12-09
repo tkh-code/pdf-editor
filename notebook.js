@@ -23,7 +23,7 @@ S.styles.hlpen = {color:'#ffe600', width:10, opacity:0.4, ...ls('hlpen', {})};
 S.styles.eraser = {r:12, mode:'stroke', ...ls('eraser', {})};
 S.styles.lasso = {};
 { const sv = ls('shapes', {}); for (const k of SHAPES) if (S.styles[k] && sv[k]) Object.assign(S.styles[k], sv[k]); }
-const saveStyles = () => { lsSet('ink', {color:S.styles.ink.color, width:S.styles.ink.width, dash:S.styles.ink.dash || 'solid'}); lsSet('hlpen', S.styles.hlpen); lsSet('eraser', S.styles.eraser); };
+const saveStyles = () => { lsSet('ink', {color:S.styles.ink.color, width:S.styles.ink.width, dash:S.styles.ink.dash || 'solid', ...(S.styles.ink.snap ? {snap:true} : {})}); lsSet('hlpen', S.styles.hlpen); lsSet('eraser', S.styles.eraser); };
 
 // ===== 線の形（筆圧つきの輪郭） =====
 function inkRadius(a, p){ const w = (a.width || 2) / 2; return a.pen ? w * (0.35 + 1.3 * Math.min(1, Math.max(0, p))) : w; }
@@ -382,12 +382,14 @@ function startStroke(e, pel, p, tool){
     if (l && Math.hypot(x - l[0], y - l[1]) < minD) return;
     a.points.push([r2(x), r2(y), r3(pr)]);
   };
-  // 書き終わりでペンを止めると直線になる（Shift でも直線）
+  // 「止めて直線」をオンにしたときだけ、書き終わりでペンを止めると直線になる（Shift はいつでも直線）
+  const snapOn = !!st.snap;
   let straight = null, holdT = 0, armAt = null, raf = 0;
   const shape = () => straight ? {...a, points:[a.points[0], straight]} : a;
   const draw = () => { raf = 0; const sh = shape(); paintLive(sh); sv.dataset.n = sh.points.length + (straight ? 's' : ''); window.NBX?.onLive?.(p.id, sh); };
   const arm = (x, y) => {
     armAt = [x, y]; clearTimeout(holdT);
+    if (!snapOn) return;
     holdT = setTimeout(() => {
       if (straight || a.points.length < 5) return;
       const f = a.points[0], l = a.points[a.points.length - 1];
@@ -660,6 +662,7 @@ function selMenu(p, layer, sel, b, ops){
   if (ws.length) h += sep + `<span class="nb-lbl">太さ</span><button class="nb-pm" data-act="w-" title="細く">−</button><span class="nb-val">${fmtN(ws[0].width || 1)}</span><button class="nb-pm" data-act="w+" title="太く">＋</button>`;
   if (ts.length) h += sep + `<span class="nb-lbl">文字</span><button class="nb-pm" data-act="t-" title="文字を小さく">−</button><span class="nb-val">${fmtN(ts[0].size || 12)}</span><button class="nb-pm" data-act="t+" title="文字を大きく">＋</button>`;
   h += sep + `<span class="nb-lbl">大きさ</span><button class="nb-pm" data-act="s-" title="小さく">−</button><button class="nb-pm" data-act="s+" title="大きく">＋</button>`;
+  if (sel.some(a => a.type === 'ink' && a.points && a.points.length > 2)) h += sep + `<button data-act="straight" title="選んだ手書きの線を、始点と終点を結ぶ直線にする">直線に</button>`;
   h += sep + `<span class="nb-lbl">ミラー</span><button class="nb-pm nb-flip" data-act="fx" title="左右反転（ミラー）">⇋</button><button class="nb-pm nb-flip" data-act="fy" title="上下反転">⇅</button><button class="nb-pm nb-flip" data-act="fxc" title="左右反転したコピーを右に作る">⇋＋</button>`;
   if (ds.length) h += sep + `<span class="nb-dashw"><button class="nb-dashb" data-act="dashmenu" title="線の種類">${dashIcon(dash)}<i>▾</i></button><span class="nb-dashl">${DASH_NAMES.map(([k, l]) => `<button data-dash="${k}"${k === dash ? ' class="on"' : ''}>${dashIcon(k)}<span>${l}</span></button>`).join('')}</span></span>`;
   const lys = layerList();
@@ -676,6 +679,11 @@ function selMenu(p, layer, sel, b, ops){
     const act = btn.dataset.act;
     if (act === 'dashmenu'){ m.classList.toggle('dash-open'); return; }
     if (act === 'del') return apply(() => ops.del());
+    if (act === 'straight') return apply(cur => cur.forEach(a => {
+      if (a.type !== 'ink' || !a.points || a.points.length < 3) return;
+      const f = a.points[0], l = a.points[a.points.length - 1], avg = Math.round(a.points.reduce((s2, q) => s2 + (q[2] || 0.5), 0) / a.points.length * 1000) / 1000;
+      a.points = [[f[0], f[1], avg], [l[0], l[1], avg]];
+    }));
     if (act === 'dup') return apply(cur => ops.dup(cur));
     if (btn.dataset.col) return apply(cur => cur.forEach(a => { if (hasColor(a)) a.color = btn.dataset.col; }));
     if (btn.dataset.dash) return apply(cur => cur.forEach(a => { if (DASHABLE(a)) a.dash = btn.dataset.dash === 'solid' ? undefined : btn.dataset.dash; if (a.dash === undefined) delete a.dash; }));
@@ -810,6 +818,7 @@ function renderPenBar(){
     h += `<input type="color" class="nb-cc" value="${st.color}" title="ほかの色">` + sep;
     if (t === 'ink') h += `<select class="nb-dsel" title="線の種類">${DASH_NAMES.map(([k, l]) => `<option value="${k}"${(st.dash || 'solid') === k ? ' selected' : ''}>${l}</option>`).join('')}</select>` + sep;
     h += PB_WIDTH[t].map((w, i) => `<button class="nb-wd${+st.width === w ? ' on' : ''}" data-w="${w}" title="太さ ${w}pt"><i style="width:${[4, 7, 11][i] + (t === 'hlpen' ? 4 : 0)}px;height:${[4, 7, 11][i] + (t === 'hlpen' ? 4 : 0)}px;background:${st.color}"></i></button>`).join('');
+    h += sep + `<button class="nb-tx${st.snap ? ' on' : ''}" data-snap title="オン：書き終わりでペンを止めると直線になる&#10;オフ：書いたとおりの線（Shift を押しながらならいつでも直線）">止めて直線</button>`;
     if (t === 'hlpen') h += sep + `<button class="nb-tx${st.stack ? ' on' : ''}" data-stack title="オン：重なった所が濃くなる　オフ：重なっても同じ濃さ">重ね塗り</button>`;
   } else if (t === 'eraser'){
     const st = S.styles.eraser;
@@ -834,6 +843,7 @@ bar.addEventListener('click', e => {
   else if (b.dataset.em){ st.mode = b.dataset.em; }
   else if (b.dataset.er){ st.r = +b.dataset.er; }
   else if ('stack' in b.dataset){ st.stack = !st.stack; if (!st.stack) delete st.stack; }
+  else if ('snap' in b.dataset){ st.snap = !st.snap; if (!st.snap) delete st.snap; toast(st.snap ? '止めて直線：オン（書き終わりで止めると直線）' : '止めて直線：オフ（書いたとおりの線）'); }
   else if ('pencil' in b.dataset){ setPencilOnly(!NB.pencilOnly); toast(NB.pencilOnly ? 'ペンで書き、指はスクロール・拡大' : '指でも書けます（2本指で拡大・移動）'); return; }
   saveStyles(); renderPenBar(); renderProps();
 });

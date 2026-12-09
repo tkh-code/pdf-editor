@@ -248,7 +248,7 @@ function kick(ms = 4000, now){
   if (timer) return;
   timer = setTimeout(() => { timer = 0; run(); }, ms);
 }
-function busyNow(){ const NB = X.NB || {}; return !!(NB.stroke || NB.pinch || NB.pan); }
+function busyNow(){ const NB = X.NB || {}; return !!(NB.stroke || NB.pinch || NB.pan || document.querySelector('#pages [contenteditable=true]')); }   // 書いている・文字を入力している途中
 async function run(){
   if (running){ again = true; return running; }
   running = (async () => {
@@ -261,6 +261,8 @@ async function run(){
       try { L = await listRemote(); }
       catch(e){ if (e.status === 404){ C.folder = ''; ls('folder', null); await ensureFolder(); L = await listRemote(); } else throw e; }
       const rem = L.rem;
+      // 開いているデータのまだ保存していない変更を先に保存する（送る列に入るので、ドライブの古い中身で開き直さない）
+      if (AS.docId && LIB.autosave) await LIB.autosave().catch(() => {});
       const changed = await pull({...L.old, ...rem});
       // 旧い置き方（v1.0.43：フォルダにキー名で見えていた）→ 取り込んだので新しい置き方で送り直し、送り終えたらごみ箱へ
       for (const [k, o] of Object.entries(L.old)){
@@ -313,6 +315,8 @@ async function pull(rem){
     const isOpen = openId && (k === 'doc:' + openId || k === 'meta:' + openId);
     if (isOpen && busyNow()) continue;                        // 書いている途中は取り込まない（次の回に）
     const v = await decode(await api('files/' + r.id + '?alt=media'), k, r);
+    if (C.pending.has(k) || (isOpen && busyNow())) continue;   // 取り込む間に書き足した
+    if (kn && SIG.get(k) === sigOf(k, v)){ C.remote[k] = {...kn, id:r.id, v:r.v, name:r.name}; saveQ(); continue; }   // 中身が同じ（ドライブ側で版の番号だけ進んだ）なら開き直さない
     await raw.put(k, v); C.remote[k] = {id:r.id, v:r.v, type:r.type, name:r.name, sp:r.sp === 'old' ? '' : r.sp}; SIG.set(k, sigOf(k, v)); changed = true; saveQ();
     if (k.startsWith('meta:')) C.rename = true;
     if (isOpen){ if (k.startsWith('meta:')) AS.meta = v; else reopen = openId; }
