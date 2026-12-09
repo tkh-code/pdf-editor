@@ -7,7 +7,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="very goodnote"><meta name="apple-mobile-web-app-status-bar-style" content="default"><meta name="theme-color" content="#ffffff">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="notebook.css?v=20261209k">
+<link rel="stylesheet" href="notebook.css?v=20261209l">
 <style>
 @font-face{font-family:"PE Gothic";src:url(fonts/BIZUDPGothic-Regular.ttf) format("truetype");font-weight:400;font-display:swap}
 @font-face{font-family:"PE Gothic";src:url(fonts/BIZUDPGothic-Bold.ttf) format("truetype");font-weight:700;font-display:swap}
@@ -25,6 +25,7 @@ button,select,input{font:inherit}
 .brand img{width:26px;height:26px;border-radius:6px}
 .brand .logo{font-size:15px;letter-spacing:.18em;font-weight:800;color:#c8402a}
 .brand .sub{font-size:11px;color:var(--muted)}
+.brand .ver,.wel-ver{font-size:10px;font-weight:600;color:var(--muted);letter-spacing:0;align-self:flex-end;margin-bottom:3px}
 #toolbar{grid-column:1/4;display:flex;flex-wrap:wrap;align-items:center;gap:4px;padding:6px 8px;background:var(--panel);border-bottom:1px solid var(--line)}
 .grp{display:flex;align-items:center;gap:2px;padding-right:6px;margin-right:4px;border-right:1px solid var(--line)}
 .grp:last-child{border-right:none}
@@ -83,7 +84,7 @@ button,select,input{font:inherit}
 .row input[type=color]{width:40px;height:26px;padding:0;border:1px solid var(--line);border-radius:4px;background:none}
 .hint{color:var(--muted);font-size:12px;line-height:1.6;margin-top:14px;border-top:1px solid var(--line);padding-top:10px}
 .hint kbd{border:1px solid var(--line);border-bottom-width:2px;border-radius:3px;padding:0 4px;font-size:11px;background:#f8f9fa}
-#stVer{white-space:nowrap;opacity:.8}
+
 #status{grid-column:1/4;display:flex;gap:16px;padding:3px 10px;background:var(--panel);border-top:1px solid var(--line);color:var(--muted);font-size:12px}
 #empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:12px;color:var(--muted);pointer-events:none}
 #empty .big{font-size:18px;color:var(--text)}
@@ -185,14 +186,14 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
 #dwSetup summary{cursor:pointer;color:var(--sel)}
 #dwSetup ol{margin:6px 0 0;padding-left:20px;line-height:1.7}
 </style>
-<link rel="stylesheet" href="app.css?v=20261209k">
+<link rel="stylesheet" href="app.css?v=20261209l">
 </head>
 <body>
 <div id="app">
   <div id="toolbar">
     <div id="tabBar"></div>
     <div class="bar1">
-    <h1 class="brand" title="very goodnote：PDF に手書きで書き込む。PC と iPad で同時に編集"><img src="icon_192.png?v=pp1" alt=""><span class="logo"><b>very</b> <i>goodnote</i></span></h1>
+    <h1 class="brand" title="very goodnote：PDF に手書きで書き込む。PC と iPad で同時に編集"><img src="icon_192.png?v=pp1" alt=""><span class="logo"><b>very</b> <i>goodnote</i></span><span class="ver" id="brVer" title="バージョンと更新日時"></span></h1>
     <button class="tb" id="bHome" title="保存したデータの一覧に戻る（開いているデータは自動で保存されています）"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg><span class="lbl">一覧</span></button>
     <div class="grp">
       <button class="tb" id="bOpen" title="PDFを開く (Ctrl+O)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7h6l2 2h10v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/></svg><span class="lbl">開く</span></button>
@@ -269,7 +270,7 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
     <div id="pages"></div>
     <div id="empty">
       <div class="wel">
-        <div class="wel-head"><img src="icon_192.png?v=pp1" alt=""><div><div class="wel-name"><b>very</b> <i>goodnote</i></div><div class="wel-sub">PDF に書き込む。PC と iPad で、同時に。</div></div></div>
+        <div class="wel-head"><img src="icon_192.png?v=pp1" alt=""><div><div class="wel-name"><b>very</b> <i>goodnote</i> <span class="wel-ver" id="welVer"></span></div><div class="wel-sub">PDF に書き込む。PC と iPad で、同時に。</div></div></div>
         <div class="wel-cards">
           <div class="wcard"><div class="wc-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h6l2 2h10v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/></svg></div><div class="wc-t">PDF を開く</div><div class="wc-d">ここにドラッグ＆ドロップしても開けます。複数の PDF・画像は結合します。</div><button class="tb primary" id="bOpen2">ファイルを選ぶ</button></div>
           <div class="wcard" id="welNote"><div class="wc-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h9l4 4v14H6z"/><path d="M9 11h7M9 15h7"/></svg></div><div class="wc-t">新しいノート</div><div class="wc-d">白紙・方眼・罫線・ドットの紙に手書きします。</div></div>
@@ -284,7 +285,7 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
 
   <div id="props"></div>
 
-  <div id="status"><span id="stFile">ファイルなし</span><span id="stNav"><button id="navFirst" title="最初のページ (Home)">⏮</button><button id="navPrev" title="前のページ (PageUp)">◀</button><input id="navPage" type="number" min="1"> / <span id="navTotal">0</span><button id="navNext" title="次のページ (PageDown)">▶</button><button id="navLast" title="最後のページ (End)">⏭</button></span><span id="stPage"></span><span id="stMsg"></span><label id="uiSizeL" title="ボタンやパネルの大きさ（この端末だけ）">画面の大きさ <select id="uiSize"><option value="0.75">小</option><option value="0.85">中</option><option value="1">大</option></select></label><span id="stVer" title="バージョンと更新日時"></span></div>
+  <div id="status"><span id="stFile">ファイルなし</span><span id="stNav"><button id="navFirst" title="最初のページ (Home)">⏮</button><button id="navPrev" title="前のページ (PageUp)">◀</button><input id="navPage" type="number" min="1"> / <span id="navTotal">0</span><button id="navNext" title="次のページ (PageDown)">▶</button><button id="navLast" title="最後のページ (End)">⏭</button></span><span id="stPage"></span><span id="stMsg"></span><label id="uiSizeL" title="ボタンやパネルの大きさ（この端末だけ）">画面の大きさ <select id="uiSize"><option value="0.75">小</option><option value="0.85">中</option><option value="1">大</option></select></label></div>
   <div id="findBar"><input id="findQ" placeholder="文字を検索（Enter で次へ）"><span id="findCnt"></span><button id="findPrev" title="前 (Shift+Enter)">▲</button><button id="findNext" title="次 (Enter)">▼</button><button id="findClose" title="閉じる (Esc)">×</button></div>
   <div id="cmp"><div id="cmpBar"><b id="cmpTitle">比較</b>
     <button id="cmpPrev">◀</button><span id="cmpPage"></span><button id="cmpNext">▶</button>
@@ -424,8 +425,8 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
 
 <script>
 'use strict';
-const APP_VER = '20261209k';
-const APP_INFO = {ver:'v1.0.53', date:'2026-12-09 18:00'};   // 公開のたびにバージョンと更新日時を上げる
+const APP_VER = '20261209l';
+const APP_INFO = {ver:'v1.0.54', date:'2026-12-09 18:30'};   // 公開のたびにバージョンと更新日時を上げる
 // ボタン・パネルの大きさ（端末ごと）。PC は既定で少し小さく
 (function(){ const def = matchMedia('(pointer:coarse)').matches ? '1' : '0.85';
   const set = v => { document.documentElement.style.setProperty('--ui', v); try{ localStorage.setItem('margin.ui', v); }catch(e){} };
@@ -469,7 +470,7 @@ const S = {
 const spanCache = new Map();
 let uid = 1; const nid = () => 'a' + Date.now().toString(36) + (uid++);
 const $ = s => document.querySelector(s);
-$('#stVer').textContent = `${APP_INFO.ver}（${APP_INFO.date} 更新）`;
+$('#brVer').textContent = APP_INFO.ver; $('#brVer').title = `バージョン ${APP_INFO.ver}（${APP_INFO.date} 更新）`; $('#welVer').textContent = APP_INFO.ver;
 const pagesEl = $('#pages'), viewer = $('#viewer'), thumbsEl = $('#thumbs');
 
 // ===== ユーティリティ =====
@@ -2693,11 +2694,11 @@ setTool('select'); updateButtons();
 $('#stMsg').textContent = 'PDFエンジンを準備中…（初回は10秒ほどかかります）';
 fontReady('gothic');
 </script>
-<script src="notebook.js?v=20261209k"></script>
-<script src="sync.js?v=20261209k"></script>
-<script src="support.js?v=20261209k"></script>
-<script src="extras.js?v=20261209k"></script>
-<script src="cloud.js?v=20261209k"></script>
-<script src="bake.js?v=20261209k"></script>
+<script src="notebook.js?v=20261209l"></script>
+<script src="sync.js?v=20261209l"></script>
+<script src="support.js?v=20261209l"></script>
+<script src="extras.js?v=20261209l"></script>
+<script src="cloud.js?v=20261209l"></script>
+<script src="bake.js?v=20261209l"></script>
 </body>
 </html>
