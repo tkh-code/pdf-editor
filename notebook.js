@@ -29,13 +29,57 @@ const saveStyles = () => { lsSet('ink', {color:S.styles.ink.color, width:S.style
 function inkRadius(a, p){ const w = (a.width || 2) / 2; return a.pen ? w * (0.55 + 0.9 * Math.min(1, Math.max(0, p))) : w; }   // 筆圧での太さの幅は 0.55〜1.45 倍（v1.0.58 で狭めた。前は 0.35〜1.65 倍で部分的に太く見えた）
 function circlePts(cx, cy, r, n){ const o = []; for (let i = 0; i < n; i++){ const t = i / n * Math.PI * 2; o.push([cx + Math.cos(t) * r, cy + Math.sin(t) * r]); } return o; }
 // 点列 → 塗りつぶしの輪郭（左側・終端の丸・右側・始端の丸）
-// 中心線：書いたとおりの点を使う（v1.0.56 で手ぶれのならしをやめた。書いている途中の線と書き終わりの線が同じ形になる）
+// 中心線：書いたとおりの形を保ち、1 画素未満のぶれだけを除く（v1.0.60）
+// 端末から届く位置には 1 画素未満のぶれがあり、そのままだと線のふちが細かく波打って点線のように見える。
+// 書いた形から tol（書いたときの画面で 0.8 画素）以上は離れない点だけを残し（間引き）、その間を曲線でつなぐ。角（50° 以上の折れ）は丸めない
+function inkRdp(P, eps){
+  const n = P.length; if (n < 3) return P.slice();
+  const keep = new Uint8Array(n); keep[0] = keep[n - 1] = 1; const st = [[0, n - 1]];
+  while (st.length){
+    const [i0, i1] = st.pop(), a = P[i0], b = P[i1], vx = b[0] - a[0], vy = b[1] - a[1], L = Math.hypot(vx, vy);
+    let md = -1, mi = -1;
+    for (let i = i0 + 1; i < i1; i++){
+      const d = L ? Math.abs((P[i][0] - a[0]) * vy - (P[i][1] - a[1]) * vx) / L : Math.hypot(P[i][0] - a[0], P[i][1] - a[1]);
+      if (d > md){ md = d; mi = i; }
+    }
+    if (md > eps){ keep[mi] = 1; st.push([i0, mi], [mi, i1]); }
+  }
+  return P.filter((_, i) => keep[i]);
+}
 function inkCenter(a){
   const raw = a.points || []; if (!raw.length) return [];
   const P = raw.map(q => [q[0], q[1], q[2] ?? 0.5]);
   const R = [P[0]];
   for (let i = 1; i < P.length; i++){ const l = R[R.length - 1]; if (Math.hypot(P[i][0] - l[0], P[i][1] - l[1]) > 0.05) R.push(P[i]); }
-  return R;
+  if (R.length < 3 || a.v !== 2) return R;
+  const tol = a.tol || 0.4, K = inkRdp(R, tol), n = K.length;
+  if (n < 3) return K;
+  // 残した点を通る曲線（Catmull-Rom）。角では向きを 0 にして折れをそのまま残す
+  const T = K.map((q, i) => {
+    if (i === 0 || i === n - 1) return [0, 0];
+    const p0 = K[i - 1], p1 = K[i + 1], ax = q[0] - p0[0], ay = q[1] - p0[1], bx = p1[0] - q[0], by = p1[1] - q[1];
+    const la = Math.hypot(ax, ay), lb = Math.hypot(bx, by);
+    if (!la || !lb) return [0, 0];
+    // 角：両側の区間がぶれの幅より十分長く、50° 以上折れているとき（短い区間どうしの折れはぶれなので角にしない）
+    if (la > tol * 4 && lb > tol * 4 && (ax * bx + ay * by) / (la * lb) < Math.cos(50 * Math.PI / 180)) return [0, 0];
+    const m = Math.min(la, lb);   // 短い側に合わせて、行き過ぎ（ふくらみ）を出さない
+    const tx = (p1[0] - p0[0]) / (la + lb) * m, ty = (p1[1] - p0[1]) / (la + lb) * m;
+    return [tx, ty];
+  });
+  const out = [K[0]], step = Math.max(0.15, tol * 1.2);
+  for (let i = 0; i < n - 1; i++){
+    const p = K[i], q = K[i + 1], L = Math.hypot(q[0] - p[0], q[1] - p[1]), k = Math.max(1, Math.ceil(L / step));
+    const m0 = (i === 0) ? [q[0] - p[0], q[1] - p[1]] : T[i], m1 = (i + 1 === n - 1) ? [q[0] - p[0], q[1] - p[1]] : T[i + 1];
+    const c0 = (i === 0 || (T[i][0] === 0 && T[i][1] === 0)) ? null : 1, c1 = (i + 1 === n - 1 || (T[i + 1][0] === 0 && T[i + 1][1] === 0)) ? null : 1;
+    for (let j = 1; j <= k; j++){
+      const t = j / k, t2 = t * t, t3 = t2 * t;
+      const h00 = 2 * t3 - 3 * t2 + 1, h10 = t3 - 2 * t2 + t, h01 = -2 * t3 + 3 * t2, h11 = t3 - t2;
+      const u0 = c0 ? m0 : [0, 0], u1 = c1 ? m1 : [0, 0];
+      // 端や角の側は向きを 0 に（直線で近づく）
+      out.push([h00 * p[0] + h10 * u0[0] + h01 * q[0] + h11 * u1[0], h00 * p[1] + h10 * u0[1] + h01 * q[1] + h11 * u1[1], p[2] + (q[2] - p[2]) * t]);
+    }
+  }
+  return out;
 }
 const inkDashed = a => !a.hl && !!(a.dash && DASH_PAT[a.dash]);
 function inkOutline(a){
@@ -341,7 +385,7 @@ function liveCanvas(pel, p){
 }
 function startStroke(e, pel, p, tool){
   const st = S.styles[tool], hl = tool === 'hlpen', pen = e.pointerType === 'pen';
-  const a = {type:'ink', v:2, points:[], color:st.color, width:st.width, pen: pen && !hl};
+  const a = {type:'ink', v:2, points:[], color:st.color, width:st.width, pen: pen && !hl, tol: Math.round(0.8 / S.zoom * 1000) / 1000};   // tol：ぶれを除く幅（書いたときの画面で 0.8 画素）
   if (!hl && st.dash && st.dash !== 'solid') a.dash = st.dash;
   if (hl){ a.opacity = st.opacity; a.hl = true; if (st.stack) a.stack = true; }
   if (a.layer === undefined) a.layer = S.layer || '';
