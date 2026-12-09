@@ -7,7 +7,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="very goodnote"><meta name="apple-mobile-web-app-status-bar-style" content="default"><meta name="theme-color" content="#ffffff">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="notebook.css?v=20261209p">
+<link rel="stylesheet" href="notebook.css?v=20261209q">
 <style>
 @font-face{font-family:"PE Gothic";src:url(fonts/BIZUDPGothic-Regular.ttf) format("truetype");font-weight:400;font-display:swap}
 @font-face{font-family:"PE Gothic";src:url(fonts/BIZUDPGothic-Bold.ttf) format("truetype");font-weight:700;font-display:swap}
@@ -186,7 +186,7 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
 #dwSetup summary{cursor:pointer;color:var(--sel)}
 #dwSetup ol{margin:6px 0 0;padding-left:20px;line-height:1.7}
 </style>
-<link rel="stylesheet" href="app.css?v=20261209p">
+<link rel="stylesheet" href="app.css?v=20261209q">
 </head>
 <body>
 <div id="app">
@@ -425,8 +425,8 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
 
 <script>
 'use strict';
-const APP_VER = '20261209p';
-const APP_INFO = {ver:'v1.0.58', date:'2026-12-09 21:30'};   // 公開のたびにバージョンと更新日時を上げる
+const APP_VER = '20261209q';
+const APP_INFO = {ver:'v1.0.59', date:'2026-12-09 17:30'};   // 公開のたびにバージョンと更新日時を上げる
 // ボタン・パネルの大きさ（端末ごと）。PC は既定で少し小さく
 (function(){ const def = matchMedia('(pointer:coarse)').matches ? '1' : '0.85';
   const set = v => { document.documentElement.style.setProperty('--ui', v); try{ localStorage.setItem('margin.ui', v); }catch(e){} };
@@ -2694,11 +2694,36 @@ setTool('select'); updateButtons();
 $('#stMsg').textContent = 'PDFエンジンを準備中…（初回は10秒ほどかかります）';
 fontReady('gothic');
 </script>
-<script src="notebook.js?v=20261209p"></script>
-<script src="sync.js?v=20261209p"></script>
-<script src="support.js?v=20261209p"></script>
-<script src="extras.js?v=20261209p"></script>
-<script src="cloud.js?v=20261209p"></script>
-<script src="bake.js?v=20261209p"></script>
+<script src="notebook.js?v=20261209q"></script>
+<script src="sync.js?v=20261209q"></script>
+<script src="support.js?v=20261209q"></script>
+<script src="extras.js?v=20261209q"></script>
+<script src="cloud.js?v=20261209q"></script>
+<script src="bake.js?v=20261209q"></script>
+<script>
+// 新しい版の知らせ：開いたままの画面（iPad など）が古い版のまま動き続けないように
+(function(){
+  let shown = false;
+  async function check(){
+    if (shown || document.visibilityState !== 'visible') return;
+    try {
+      const t = await (await fetch('./?vchk=' + Date.now(), {cache:'no-store'})).text();
+      const m = t.match(/const APP_VER = '([^']+)'/), v = t.match(/ver:'(v[\d.]+)'/);
+      if (!m || m[1] === APP_VER) return;
+      shown = true;
+      const b = document.createElement('button'); b.id = 'newVer'; b.type = 'button';
+      b.textContent = '新しい版 ' + (v ? v[1] : '') + ' があります（押すと更新）';
+      b.style.cssText = 'position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:99999;padding:12px 20px;border-radius:22px;border:0;background:#2f7cf6;color:#fff;font-size:15px;box-shadow:0 4px 14px rgba(0,0,0,.35);cursor:pointer';
+      b.onclick = async () => { b.textContent = '保存して更新しています…';
+        try { const L = window.NBX && NBX.LIB; if (L && L.autosave) await Promise.race([L.autosave(true), new Promise(r => setTimeout(r, 4000))]); } catch(e){}
+        location.reload(); };
+      document.body.appendChild(b);
+    } catch(e){}
+  }
+  addEventListener('load', () => setTimeout(check, 5000));
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') setTimeout(check, 1500); });
+  setInterval(check, 5 * 60e3);
+})();
+</script>
 </body>
 </html>
