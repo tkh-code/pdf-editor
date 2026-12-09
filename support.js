@@ -1,8 +1,21 @@
-// サポート（よくある質問・ショートカット・問い合わせ）
+// サポート（使い方・よくある質問・ショートカット・問い合わせ）
 (() => {
+  // 使い方（機能ごとに 2〜3 行）
+  const HELP = [
+    ['はじめる', ['PDF を開く：「ファイルを選ぶ」か、画面に PDF をドラッグ。複数の PDF・画像は 1 つにまとめます。', '新しいノート：紙（白紙・方眼・罫線・ドット）と大きさを選んで「作成」。', '左上のアプリ名でスタート画面、上段の「一覧」で保存したデータの一覧に戻ります。']],
+    ['保存', ['書いた内容は自動で保存されます。保存ボタンを押す必要はありません。', 'Google でログインしていると、ドライブの「very goodnote」フォルダに「ノート名.pdf」で保存され、ほかの端末でも開けます。', 'PDF として手元に残すときは「保存」（Ctrl+S）。']],
+    ['一覧・フォルダ', ['データを押すと開きます。上に開いたデータがタブで並び、× で閉じても一覧には残ります。', '「＋ フォルダ」で作り、データのフォルダボタンかドラッグで入れます。', '鉛筆ボタンで名前の変更、ごみ箱ボタンで削除。']],
+    ['手書き', ['ペン（P）・蛍光ペン（K）で書きます。Apple Pencil は筆圧で太さが変わります。', '書き終わりでペンを止めると直線になります（Shift でも直線）。', '消しゴム（X）で線を消し、投げ縄（Q）で囲んで移動・削除・色変更。']],
+    ['文字・図形', ['文字（T）で書き足し、既存の文字は書き換え（E）。白塗り（W）は隠すだけ、墨消し（B）は文字ごと消します。', '四角・楕円・線・矢印・雲マーク・引出線付きの文字。選ぶと上のバーで色・太さ・塗りを変えられます。', '付箋（N）・スタンプ・日付印・画像も置けます。']],
+    ['測る・指摘', ['距離（M）・面積（G）・角度（U）を測れます。縮尺は右の欄で設定。', '指摘番号（I）で番号付きの丸を置き、内容を書きます。「指摘一覧」で一覧と Excel 用の書き出し。']],
+    ['ページ', ['「パネル」で左にページの一覧。ドラッグで並べ替え、回転・複製・空白ページ・削除。', '「ページ追加」で PDF・画像・空白ページを足し、「分割・抽出」でページを抜き出して保存。']],
+    ['つなぐ・共有', ['右上の「つなぐ」→「共有を始める」でリンクと QR が出ます。もう片方の端末で開くと、同じデータに同時に書けます。', '共有するデータは「つなぐ」の一覧でチェックして選べます。', 'レーザーポインター（Z）は相手の画面にも出ます。']],
+    ['iPad の操作', ['Apple Pencil で書き、指 1 本でスクロール、指 2 本で拡大・移動。', '2 本指タップで元に戻す（やり直しは上段の矢印）。', 'Safari の共有 →「ホーム画面に追加」でアプリのように使えます。']],
+    ['変換・比べる・印刷', ['「変換」で画像・テキストへの書き出し、OCR（スキャンの文字を読む）、DocuWorks → PDF。', '「比較」で 2 つの PDF の違いを色分け。', '「印刷」（Ctrl+P）。ページ番号・透かし・パスワードは「名前を付けて保存」から。']],
+  ];
   const FAQ = [
     ['開くのに時間がかかる', '初回は準備に 10 秒ほどかかります。2 回目からは速くなります。一覧はすぐ出るので、準備中もデータを選べます。'],
-    ['書いたものはどこに保存される？', 'この端末のブラウザに 4 秒ごとに自動で保存され、最初の画面の一覧に並びます。ブラウザのデータを消すと消えるので、残したいものは「保存」で PDF にしてください。'],
+    ['書いたものはどこに保存される？', '自動で保存され、一覧に並びます。Google でログインしていればドライブ（very goodnote フォルダ）にも保存され、ほかの端末でも開けます。ログインしていないときはこの端末のブラウザだけに残ります。'],
     ['PDF はどこかに送られる？', '送られません。処理はすべてこの端末の中で行います。PC と iPad をつなぐときも端末どうしで直接やりとりします。'],
     ['iPad で使いたい', 'Safari で開き、共有 →「ホーム画面に追加」でアプリのように使えます。Apple Pencil で書き、指 1 本でスクロール、2 本で拡大・移動、2 本指タップで元に戻します。'],
     ['手のひらで線が引かれる', 'ペンバーの「ペンだけで書く」をオンにしてください。Apple Pencil を使うと自動でオンになります。'],
@@ -44,6 +57,12 @@
 .sp-faq summary{cursor:pointer;font-weight:600;font-size:13px}
 .sp-faq p{margin:6px 0 2px;font-size:13px;line-height:1.6;color:#333}
 .sp-none{color:var(--muted);font-size:13px;padding:8px 0}
+.sp-help{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.sp-help section{border:1px solid var(--line);border-radius:10px;padding:9px 12px}
+.sp-help h3{margin:0 0 4px;font-size:13.5px;color:var(--accent)}
+.sp-help ul{margin:0;padding-left:16px}
+.sp-help li{font-size:12.5px;line-height:1.6;color:#333}
+@media (max-width:600px){.sp-help{grid-template-columns:1fr}}
 .sp-keys{width:100%;border-collapse:collapse;font-size:13px}
 .sp-keys td{padding:5px 4px;border-bottom:1px solid var(--line)}
 .sp-keys td:first-child{width:45%}
@@ -80,14 +99,15 @@
   dlg.id = 'dSupport';
   dlg.innerHTML = `<form method="dialog" onsubmit="return false">
     <div class="sp-head"><h2>サポート</h2>
-      <button type="button" class="sp-tab on" data-sp="faq">よくある質問</button>
+      <button type="button" class="sp-tab on" data-sp="help">使い方</button>
+      <button type="button" class="sp-tab" data-sp="faq">よくある質問</button>
       <button type="button" class="sp-tab" data-sp="keys">ショートカット</button>
       <button type="button" class="sp-tab" data-sp="ask">問い合わせ</button>
       <button type="button" class="sp-x" title="閉じる">×</button></div>
     <div class="sp-body"></div></form>`;
   document.body.appendChild(dlg);
   const body = dlg.querySelector('.sp-body');
-  let tab = 'faq', kind = '不具合', draft = '', files = [];
+  let tab = 'help', kind = '不具合', draft = '', files = [];
   const MAX_FILES = 5, MAX_TOTAL = 10 * 1024 * 1024;   // 1 回 5 つ・合計 10MB まで
   const kb = n => n < 1048576 ? Math.max(1, Math.round(n / 1024)) + 'KB' : (n / 1048576).toFixed(1) + 'MB';
   const readB64 = f => new Promise((ok, ng) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1]); r.onerror = ng; r.readAsDataURL(f); });
@@ -113,7 +133,17 @@
 
   function render() {
     dlg.querySelectorAll('.sp-tab').forEach(b => b.classList.toggle('on', b.dataset.sp === tab));
-    if (tab === 'faq') {
+    if (tab === 'help') {
+      body.innerHTML = `<input class="sp-q" type="search" placeholder="機能を探す（例：直線、共有、フォルダ）"><div class="sp-help"></div>`;
+      const q = body.querySelector('.sp-q'), list = body.querySelector('.sp-help');
+      const draw = () => {
+        const w = q.value.trim().toLowerCase();
+        const hit = HELP.map(([t, ls]) => [t, w && !t.toLowerCase().includes(w) ? ls.filter(x => x.toLowerCase().includes(w)) : ls]).filter(([, ls]) => ls.length);
+        list.innerHTML = hit.length ? hit.map(([t, ls]) => `<section><h3>${h(t)}</h3><ul>${ls.map(x => `<li>${h(x)}</li>`).join('')}</ul></section>`).join('')
+          : `<div class="sp-none">見つかりませんでした。「よくある質問」か<a href="#" data-goask>問い合わせ</a>へ。</div>`;
+      };
+      q.oninput = draw; draw();
+    } else if (tab === 'faq') {
       body.innerHTML = `<input class="sp-q" type="search" placeholder="困っていることを入力（例：iPad、保存）"><div class="sp-faq"></div>`;
       const q = body.querySelector('.sp-q'), list = body.querySelector('.sp-faq');
       const draw = () => {
@@ -200,7 +230,7 @@
 
   // 右上のボタン
   const btn = document.createElement('button');
-  btn.className = 'tb'; btn.id = 'bSupport'; btn.title = 'サポート（よくある質問・ショートカット・問い合わせ）';
+  btn.className = 'tb'; btn.id = 'bSupport'; btn.title = 'サポート（使い方・よくある質問・ショートカット・問い合わせ）。F1 でも開きます';
   btn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.6"/><circle cx="12" cy="17" r=".6" fill="currentColor"/></svg><span class="lbl">サポート</span>';
   btn.onclick = () => window.openSupport();
   const sync = document.getElementById('bSync');

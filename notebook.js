@@ -1218,7 +1218,11 @@ async function openDoc(id){
   const rec = await IDB.get('doc:' + id); if (!rec){ toast('データが見つかりません'); renderLib(); return; }
   await restoreSession(rec, id);
 }
-async function goHome(){
+// 最初の画面は 2 つ：スタート（案内＋一覧）と一覧だけ。上段の「一覧」で一覧、左上のアプリ名でスタート
+function setHomeMode(m){ const e = $('#empty'); if (e) e.classList.toggle('libmode', m === 'lib'); document.body.dataset.home = m; }
+async function goHome(mode){
+  setHomeMode(mode === 'start' ? 'start' : 'lib');
+  if (!S.pages.length && !AS.docId){ renderLib(); TABS.render(); return; }
   // 共有中でも接続は切らない（相手には「一覧を表示中」と伝わる）
   dispatchEvent(new Event('margin:home'));
   if (S.pages.length) await autosave(true);
@@ -1255,7 +1259,7 @@ async function renderLib(){
   const SY = window.SYNC, nowId = SY && SY.role && SY.sharedLocalId ? SY.sharedLocalId() : null, nLive = SY ? SY.conns.filter(c => c.ok && c.up).length : 0;
   const folders = await folderList(list);
   let cur = lsg(LS_FOLDER) || ''; if (cur && !folders.includes(cur)){ cur = ''; lss(LS_FOLDER, null); }
-  if (!list.length && !folders.length){ box.innerHTML = ''; return; }
+  if (!list.length && !folders.length){ box.innerHTML = document.body.dataset.home === 'lib' ? '<div class="lib-none big">保存したデータはまだありません。「PDF を開く」か「新しいノート」から始めてください。</div>' : ''; return; }
   const shown = cur ? list.filter(m => m.folder === cur) : list;
   const cnt = f => list.filter(m => m.folder === f).length;
   box.innerHTML = `<div class="lib-head"><b>保存したデータ</b><span>${list.length} 件・${window.CLOUD && CLOUD.email ? 'Google ドライブに自動で保存されます' : 'この端末に自動で保存されます'}</span></div>
@@ -1365,13 +1369,15 @@ addEventListener('margin:switch', () => { AS.prevTab = AS.docId; });
 addEventListener('margin:docopen', () => { if (AS.docId) TABS.add(AS.docId); AS.prevTab = null; TABS.render(); });
 document.addEventListener('click', e => {
   if (!e.target.closest('#tabBar')) return;
-  if (e.target.closest('[data-tabhome]')){ if (S.pages.length) goHome(); return; }
+  if (e.target.closest('[data-tabhome]')){ goHome('lib'); return; }
   const t = e.target.closest('[data-tab]'); if (!t) return;
   if (e.target.closest('[data-tabx]')){ TABS.close(t.dataset.tab); return; }
   if (t.dataset.tab !== AS.docId || !S.pages.length){ AS.prevTab = AS.docId; openDoc(t.dataset.tab); }
 });
 document.addEventListener('auxclick', e => { const t = e.button === 1 && e.target.closest('#tabBar [data-tab]'); if (t){ e.preventDefault(); TABS.close(t.dataset.tab); } });
-$('#bHome') && ($('#bHome').onclick = goHome);
+$('#bHome') && ($('#bHome').onclick = () => goHome('lib'));
+{ const br = document.querySelector('.brand'); if (br){ br.style.cursor = 'pointer'; br.title = 'スタート画面に戻る（開いているデータは自動で保存されています）'; br.onclick = () => goHome('start'); } }
+document.addEventListener('click', e => { const b = e.target.closest('[data-libgo]'); if (!b) return; const k = b.dataset.libgo; if (k === 'start') goHome('start'); else if (k === 'open') $('#bOpen2').click(); else if (k === 'note'){ const n = document.querySelector('#welNote .nb-new button, #nbNew'); n && n.click(); } });
 // 4 秒ごとの自動保存は、書いている・スクロールや拡大の操作中は先送りする（画面がかくつかないように）。ただし 20 秒以上たまったら区切りで保存
 const UI = {t: 0, saved: Date.now()};
 const touchUI = e => { if (e.type !== 'pointermove' || e.buttons) UI.t = performance.now(); };

@@ -86,6 +86,19 @@ html,body{font-family:-apple-system,"Segoe UI","Yu Gothic UI","Hiragino Sans","M
 .wcard .tb{margin-top:4px;padding:8px 16px;border:1px solid var(--line2)}
 .wcard .tb.primary{border-color:var(--accent)}
 .wel-foot{font-size:12px;color:var(--muted);text-align:center}
+/* 一覧だけの画面（上段の「一覧」） */
+.wel-libbar{display:none;width:100%;align-items:center;gap:8px}
+.wel-libbar b{font-size:20px;color:var(--text)}
+.wel-libbar .sp{flex:1}
+.wel-libbar .tb{padding:7px 14px;border:1px solid var(--line2)}
+.wel-libbar .tb.primary{border-color:var(--accent)}
+#empty.libmode .wel{max-width:1200px;gap:14px}
+#empty.libmode .wel-head,#empty.libmode .wel-cards,#empty.libmode .wel-foot{display:none}
+#empty.libmode .wel-libbar{display:flex}
+#empty.libmode .lib-head b{display:none}
+#empty.libmode{justify-content:flex-start;overflow-y:auto;padding:22px 0}
+#empty.libmode .wel{margin:0}
+.lib-none.big{font-size:14px;padding:40px 0;text-align:center}
 #welNote .nb-new{margin:4px 0 0;padding:0;border:none;background:none;display:flex;flex-wrap:wrap;gap:6px}
 #welNote .nb-new>b{display:none}
 #welNote .nb-new select{padding:6px 4px;border:1px solid var(--line2);border-radius:8px;background:#fff}

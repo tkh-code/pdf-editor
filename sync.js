@@ -51,12 +51,13 @@ SY.sharedLocalId = () => SY.role === 'host' ? SY.hdoc : SY.role === 'guest' && S
 // ===== 状態の差分 =====
 const metaOf = p => { const m = {}; for (const k in p) if (k !== 'anns') m[k] = p[k]; return m; };
 // 現在の状態と基準（前回送った／受け取った状態）を比べて差分を作る。同時に新しい基準も作る
-function computeDiff(base){
+function computeDiff(base, only){   // only：見直すページ id の Set（ほかのページは前回のまま）
   const d = {}; let any = false;
   const nb = {order: S.pages.map(p => p.id), pages: new Map(), marks: JSON.stringify(S.marks || []), fileName: S.fileName};
   if (!base || nb.order.join(',') !== base.order.join(',')){ d.order = nb.order; any = true; }
   for (const p of S.pages){
     const b = base && base.pages.get(p.id);
+    if (only && b && !only.has(p.id)){ nb.pages.set(p.id, b); continue; }
     const meta = metaOf(p), ms = JSON.stringify(meta);
     const e = {meta: ms, anns: new Map(), aorder: ''};
     if (!b || b.meta !== ms){ (d.pages || (d.pages = {}))[p.id] = meta; any = true; }
@@ -149,10 +150,17 @@ async function sendAssets(c, d){
 async function sendDiff(c, d){ await sendAssets(c, d); c.send({t: 'diff', d: toWire(d)}); }
 
 // ===== 送る =====
-function schedule(){ if (SY.tmr || !live().length) return; SY.tmr = setTimeout(() => { SY.tmr = 0; flush(); }, 60); }
-function flush(){
+// 変わったら次のフレームで送る。描き直したページだけを見比べるので、ページや線が多くても重くならない
+SY.dirty = null;   // null：なし／Set：そのページだけ／true：全部
+function schedule(pid){
+  if (!live().length) return;
+  if (pid && SY.dirty !== true) (SY.dirty || (SY.dirty = new Set())).add(pid); else SY.dirty = true;
+  if (!SY.tmr) SY.tmr = setTimeout(() => { SY.tmr = 0; flush(SY.dirty === true ? null : SY.dirty); }, 16);
+}
+function flush(only){
   const cs = live(); if (!cs.length || !SY.base || SY.switching || SY.hostAway || !localShared()) return;
-  const {d, nb} = computeDiff(SY.base); if (!d) return;
+  if (!only) SY.dirty = null; else if (SY.dirty === only) SY.dirty = null;
+  const {d, nb} = computeDiff(SY.base, only); if (!d) return;
   SY.base = nb;
   for (const c of cs) SY.q = SY.q.then(() => sendDiff(c, d)).catch(err => console.warn(err));
 }
@@ -189,7 +197,7 @@ function applyRemote(d, from){
   SY.log.push({seq: ++SY.seq, d}); if (SY.log.length > 4000) SY.log.splice(0, 1000);
   fixSelection();
   S.dirty = true;
-  SY.base = computeDiff(null).nb;
+  SY.base = computeDiff(SY.base, SY.base ? new Set([...Object.keys(d.anns || {}), ...Object.keys(d.pages || {})]) : null).nb;   // 届いたページだけ見直す
   rerender(d);
   for (const c of live()) if (c !== from) SY.q = SY.q.then(() => sendDiff(c, d)).catch(err => console.warn(err));   // ホストは他の端末へ中継
 }
@@ -247,7 +255,7 @@ async function onData(m, c){
       SY.imgLocal.set(m.w, info.id); SY.imgWire.set(info.id, m.w);
       return;
     }
-    case 'live': return showRemoteLive(c, m);
+    case 'live': if (localShared()) showRemoteLive(c, m); relay(m, c); return;
     case 'laser':
       if (localShared() && m.x != null && pageById(m.pid)) laserDot(m.pid, m.x, m.y, '#ff1a1a', m.who);
       relay(m, c); return;
@@ -277,29 +285,38 @@ function onHello(m, c){
 
 // ===== 書いている途中の線 =====
 const SVGNS = 'http://www.w3.org/2000/svg';
-let liveLast = 0, liveT = 0, livePend = null;
+// 本体は 1 フレームに 1 回呼ぶ。そのたびに送る（間引かない）。同じ線の続きは増えた点だけ送る（直線の形は小さいので毎回全体）
+let liveSid = 0, liveObj = null, liveSent = 0, liveOn = false;
 X.onLive = (pid, a) => {
-  if (!live().length) return;
-  livePend = {pid, a: a && {color: a.color, width: a.width, pen: a.pen, hl: a.hl, opacity: a.opacity, dash: a.dash, v: 2, type: 'ink', points: a.points}};
-  const now = performance.now();
-  const go = () => { liveT = 0; liveLast = performance.now(); const m = {t: 'live', ...livePend}; for (const c of live()) c.send(m); };
-  if (!a){ clearTimeout(liveT); go(); return; }
-  if (now - liveLast > 50) go(); else if (!liveT) liveT = setTimeout(go, 50);
+  if (!live().length || !localShared()) return;
+  let m;
+  if (!a){ if (!liveOn) return; liveOn = false; liveObj = null; m = {t: 'live', who: devId, pid, sid: liveSid, a: null}; }
+  else {
+    if (!liveOn){ liveOn = true; liveSid++; liveObj = null; }
+    if (a === liveObj){ if (a.points.length <= liveSent) return; m = {t: 'live', who: devId, pid, sid: liveSid, from: liveSent, pts: a.points.slice(liveSent)}; }
+    else m = {t: 'live', who: devId, pid, sid: liveSid, a: {color: a.color, width: a.width, pen: a.pen, hl: a.hl, opacity: a.opacity, dash: a.dash, v: 2, type: 'ink', points: a.points}};
+    liveObj = a; liveSent = a.points.length;
+  }
+  for (const c of live()) c.send(m);
 };
-const remoteLive = new Map();   // pid → {el, t}
-function clearRemoteLive(pid){ const r = remoteLive.get(pid); if (r){ clearTimeout(r.t); r.el.remove(); remoteLive.delete(pid); } }
+const remoteLive = new Map();   // 送り手＋ページ → {el, t, sid, a}（2 人が同じページに書いても混ざらない）
+function clearRemoteLive(pid){ for (const [k, r] of remoteLive) if (r.pid === pid && r.done){ clearTimeout(r.t); r.el.remove(); remoteLive.delete(k); } }
 function showRemoteLive(c, m){
   const p = pageById(m.pid), pel = p && pageEl(p.id); if (!pel) return;
-  let r = remoteLive.get(m.pid);
-  if (!m.a){ if (r){ clearTimeout(r.t); r.t = setTimeout(() => clearRemoteLive(m.pid), 1200); } return; }
+  const k = (m.who || c.peer) + '|' + m.pid;
+  let r = remoteLive.get(k);
+  if (m.a === null){ if (r){ r.done = true; clearTimeout(r.t); r.t = setTimeout(() => { r.el.remove(); remoteLive.delete(k); }, 1200); } return; }
+  if (m.pts){ if (!r || r.sid !== m.sid || !r.a || r.a.points.length !== m.from) return; r.a.points.push(...m.pts); }
   if (!r || !r.el.isConnected){
     const [W, H] = vis(p), sv = document.createElementNS(SVGNS, 'svg');
     sv.setAttribute('class', 'nb-live sy-rlive'); sv.setAttribute('viewBox', `0 0 ${W} ${H}`); sv.setAttribute('preserveAspectRatio', 'none');
-    sv.appendChild(document.createElementNS(SVGNS, 'path')); pel.appendChild(sv);
-    r = {el: sv, t: 0}; remoteLive.set(m.pid, r);
+    pel.appendChild(sv);
+    r = {el: sv, t: 0, pid: m.pid, sid: m.sid, a: r && r.a}; remoteLive.set(k, r);
   }
-  clearTimeout(r.t); r.t = setTimeout(() => clearRemoteLive(m.pid), 5000);
-  r.el.innerHTML = window.inkSVG(m.a);
+  if (m.a){ r.a = m.a; r.sid = m.sid; r.done = false; }
+  if (!r.a) return;
+  clearTimeout(r.t); r.t = setTimeout(() => { r.el.remove(); remoteLive.delete(k); }, 5000);
+  if (!r.raf) r.raf = requestAnimationFrame(() => { r.raf = 0; r.el.innerHTML = window.inkSVG(r.a); });   // 描き直しは 1 フレームに 1 回
 }
 
 // ===== レーザーポインター・相手が見ているページ =====
@@ -347,7 +364,7 @@ window.restore = json => {
 // 変更を見張る（描き直しのたびに差分を確認）
 for (const fn of ['renderLayer', 'renderAll', 'updateButtons']){
   const orig = window[fn];
-  window[fn] = function(){ const r = orig.apply(this, arguments); schedule(); return r; };
+  window[fn] = function(){ const r = orig.apply(this, arguments); schedule(fn === 'renderLayer' && arguments[0] && arguments[0].id); return r; };
 }
 setInterval(flush, 1500);
 
@@ -359,7 +376,8 @@ function conn(c){
     c.up = true; SY.conns.push(c); ui();
     if (SY.role === 'guest') c.send({t: 'hello', dev: devId, name: myName(), token: SY.token, docId: SY.docId, hasDoc: S.pages.length > 0, pending: !!(SY.docId && SY.base && computeDiff(SY.base).d)});
   });
-  c.on('data', m => { SY.q = SY.q.then(() => onData(m, c)).catch(err => { console.warn(err); toast('受け取りでエラー: ' + err.message, 4000); }); });
+  c.on('data', m => { if (m && c.ok && (m.t === 'live' || m.t === 'laser' || m.t === 'view')){ onData(m, c).catch(err => console.warn(err)); return; }   // 書いている途中の線などは待たせない
+    SY.q = SY.q.then(() => onData(m, c)).catch(err => { console.warn(err); toast('受け取りでエラー: ' + err.message, 4000); }); });
   const gone = () => {
     if (!c.up && !SY.conns.includes(c)) return;
     c.up = false; SY.conns = SY.conns.filter(x => x !== c);

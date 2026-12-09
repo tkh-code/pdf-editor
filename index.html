@@ -7,7 +7,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="very goodnote"><meta name="apple-mobile-web-app-status-bar-style" content="default"><meta name="theme-color" content="#ffffff">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="notebook.css?v=20261209g">
+<link rel="stylesheet" href="notebook.css?v=20261209h">
 <style>
 @font-face{font-family:"PE Gothic";src:url(fonts/BIZUDPGothic-Regular.ttf) format("truetype");font-weight:400;font-display:swap}
 @font-face{font-family:"PE Gothic";src:url(fonts/BIZUDPGothic-Bold.ttf) format("truetype");font-weight:700;font-display:swap}
@@ -185,7 +185,7 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
 #dwSetup summary{cursor:pointer;color:var(--sel)}
 #dwSetup ol{margin:6px 0 0;padding-left:20px;line-height:1.7}
 </style>
-<link rel="stylesheet" href="app.css?v=20261209g">
+<link rel="stylesheet" href="app.css?v=20261209h">
 </head>
 <body>
 <div id="app">
@@ -277,6 +277,7 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
           <div class="wcard" id="welNote"><div class="wc-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h9l4 4v14H6z"/><path d="M9 11h7M9 15h7"/></svg></div><div class="wc-t">新しいノート</div><div class="wc-d">白紙・方眼・罫線・ドットの紙に手書きします。</div></div>
           <div class="wcard"><div class="wc-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg></div><div class="wc-t">つなぐ・共有する</div><div class="wc-d">PC と iPad、ほかの人とも同じデータに同時に書き込めます。リンクを送るだけで参加できます。</div><button class="tb" id="welSync">つなぐ</button></div>
         </div>
+        <div class="wel-libbar"><b>保存したデータ</b><span class="sp"></span><button class="tb primary" data-libgo="open">PDF を開く</button><button class="tb" data-libgo="note">新しいノート</button><button class="tb" data-libgo="start">スタート画面</button></div>
         <div class="wel-lib" id="welLib"></div>
         <div class="wel-foot">SVG・XPS・テキスト（.txt）も PDF にして開きます。DocuWorks（.xdw / .xbd）も開けます（<a href="#" id="lnkDW">準備・設定</a>）。</div>
       </div>
@@ -425,8 +426,8 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
 
 <script>
 'use strict';
-const APP_VER = '20261209g';
-const APP_INFO = {ver:'v1.0.49', date:'2026-12-09 15:30'};   // 公開のたびにバージョンと更新日時を上げる
+const APP_VER = '20261209h';
+const APP_INFO = {ver:'v1.0.50', date:'2026-12-09 17:30'};   // 公開のたびにバージョンと更新日時を上げる
 // ボタン・パネルの大きさ（端末ごと）。PC は既定で少し小さく
 (function(){ const def = matchMedia('(pointer:coarse)').matches ? '1' : '0.85';
   const set = v => { document.documentElement.style.setProperty('--ui', v); try{ localStorage.setItem('margin.ui', v); }catch(e){} };
@@ -2695,11 +2696,11 @@ setTool('select'); updateButtons();
 $('#stMsg').textContent = 'PDFエンジンを準備中…（初回は10秒ほどかかります）';
 fontReady('gothic');
 </script>
-<script src="notebook.js?v=20261209g"></script>
-<script src="sync.js?v=20261209g"></script>
-<script src="support.js?v=20261209g"></script>
-<script src="extras.js?v=20261209g"></script>
-<script src="cloud.js?v=20261209g"></script>
-<script src="bake.js?v=20261209g"></script>
+<script src="notebook.js?v=20261209h"></script>
+<script src="sync.js?v=20261209h"></script>
+<script src="support.js?v=20261209h"></script>
+<script src="extras.js?v=20261209h"></script>
+<script src="cloud.js?v=20261209h"></script>
+<script src="bake.js?v=20261209h"></script>
 </body>
 </html>
