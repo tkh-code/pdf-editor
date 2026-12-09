@@ -366,3 +366,9 @@ body.vg-doc #tbox{display:flex}
 #moreMenu .tb.primary,#moreMenu .tb.accent{background:none;color:var(--text);border-color:transparent}
 .bar1 .tbx-keep{gap:2px}
 @media (max-width:900px){ .acct .tb .lbl{display:none !important} .acct .tb{padding:6px 9px} .brand .ver{display:none} }
+
+/* v1.0.63 色・太さの帯を上の帯の 2 段目に固定 */
+#toolbar>#penBar{position:static;transform:none;left:auto;top:auto;max-width:none;border:0;border-top:1px solid var(--line);border-radius:0;box-shadow:none;justify-content:flex-start;padding:3px 12px;height:50px;box-sizing:border-box;flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;background:#fbfbfd;z-index:auto}
+#toolbar>#penBar>*{flex:none}
+#toolbar>#penBar .nb-grip{display:none}
+body:not(.vg-doc) #toolbar>#penBar{display:none}

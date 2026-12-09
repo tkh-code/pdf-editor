@@ -838,7 +838,8 @@ document.addEventListener('keydown', e => {
 const PB_COLORS = {ink:['#1a1a1a', '#0033cc', '#e00000', '#0a8a3a', '#ff8c00'], hlpen:['#ffe600', '#ff7eb6', '#6fd3ff', '#9cf06b', '#ffb347']};
 const PB_WIDTH = {ink:[1, 2, 3.5], hlpen:[6, 10, 16]};
 const ER_SIZE = [[6, '小'], [12, '中'], [24, '大']];
-const bar = document.createElement('div'); bar.id = 'penBar'; document.body.appendChild(bar);
+const bar = document.createElement('div'); bar.id = 'penBar'; ($('#toolbar') || document.body).appendChild(bar);
+// v1.0.63：上の帯の 2 段目に固定（データを開いている間はいつも出し、道具を変えても図面がずれない）
 // パレットはつまみ（⠿）をドラッグで動かせる。位置は端末に残し、つまみのダブルクリック（ダブルタップ）で元の位置へ
 let barPos = ls('barPos', null);
 function clampBar(){
@@ -849,6 +850,7 @@ function clampBar(){
   bar.style.left = barPos.x + 'px'; bar.style.top = barPos.y + 'px';
 }
 function placeBar(){
+  if (bar.parentNode && bar.parentNode.id === 'toolbar'){ bar.style.left = bar.style.top = ''; bar.classList.remove('moved'); return; }
   if (!bar.querySelector('.nb-grip')) bar.insertAdjacentHTML('afterbegin', '<span class="nb-grip" title="ドラッグで移動（ダブルクリックで元の位置）">⠿</span>');
   bar.classList.toggle('moved', !!barPos);
   if (barPos){ clampBar(); return; }
@@ -867,7 +869,10 @@ bar.addEventListener('pointerdown', e => {
 bar.addEventListener('dblclick', e => { if (!e.target.closest('.nb-grip')) return; barPos = null; lsSet('barPos', null); placeBar(); });
 function renderPenBar(){
   const t = S.tool, sh = shapeTarget();
-  if (!DRAW.has(t) && !sh){ bar.classList.remove('show'); return; }
+  if (!DRAW.has(t) && !sh){
+    bar.innerHTML = '<span class="nb-hint">' + (t === 'select' ? '選択：書いた線や図形を選ぶと、ここで色・太さを直せます' : '') + '</span>';
+    bar.classList.add('show'); return;
+  }
   const sep = '<span class="nb-sep"></span>';
   let h = '';
   if (sh){ bar.innerHTML = shapeBarHTML(sh, sep); placeBar(); bar.classList.add('show'); return; }
@@ -877,7 +882,7 @@ function renderPenBar(){
     h += `<input type="color" class="nb-cc" value="${st.color}" title="ほかの色">` + sep;
     if (t === 'ink') h += `<select class="nb-dsel" title="線の種類">${DASH_NAMES.map(([k, l]) => `<option value="${k}"${(st.dash || 'solid') === k ? ' selected' : ''}>${l}</option>`).join('')}</select>` + sep;
     h += PB_WIDTH[t].map((w, i) => `<button class="nb-wd${+st.width === w ? ' on' : ''}" data-w="${w}" title="太さ ${w}pt"><i style="width:${[4, 7, 11][i] + (t === 'hlpen' ? 4 : 0)}px;height:${[4, 7, 11][i] + (t === 'hlpen' ? 4 : 0)}px;background:${st.color}"></i></button>`).join('');
-    h += sep + `<button class="nb-tx${st.snap ? ' on' : ''}" data-snap title="オン：書き終わりでペンを止めると直線になる&#10;オフ：書いたとおりの線（Shift を押しながらならいつでも直線）">止めて直線</button>`;
+    h += sep + `<button class="nb-tx${st.snap ? ' on' : ''}" data-snap title="オン：書き終わりでペンを少し止めると直線になる（Shift を押しながらでも直線）">直線</button>`;
     if (t === 'hlpen') h += sep + `<button class="nb-tx${st.stack ? ' on' : ''}" data-stack title="オン：重なった所が濃くなる　オフ：重なっても同じ濃さ">重ね塗り</button>`;
   } else if (t === 'eraser'){
     const st = S.styles.eraser;
@@ -888,7 +893,7 @@ function renderPenBar(){
   }
   const lys = layerList();
   if (lys.length > 1) h += sep + `<select class="nb-lsel" title="書くレイヤー">${lys.map(n => `<option value="${esc(n)}"${n === (S.layer || '') ? ' selected' : ''}>${esc(layerLabel(n))}</option>`).join('')}</select>`;
-  h += sep + `<button class="nb-tx nb-pencil${NB.pencilOnly ? ' on' : ''}" data-pencil title="オン：ペンで書き、指はスクロール・2本指で拡大（手のひらで線が引かれません）&#10;オフ：指でも書けます（2本指で拡大・移動）">✎ ペンだけで書く</button>`;
+  // 「ペンだけで書く」ボタンは外した（Apple Pencil を使うと自動でオン）
   bar.innerHTML = h; placeBar(); bar.classList.add('show');
 }
 bar.addEventListener('click', e => {
@@ -902,7 +907,7 @@ bar.addEventListener('click', e => {
   else if (b.dataset.em){ st.mode = b.dataset.em; }
   else if (b.dataset.er){ st.r = +b.dataset.er; }
   else if ('stack' in b.dataset){ st.stack = !st.stack; if (!st.stack) delete st.stack; }
-  else if ('snap' in b.dataset){ st.snap = !st.snap; if (!st.snap) delete st.snap; toast(st.snap ? '止めて直線：オン（書き終わりで止めると直線）' : '止めて直線：オフ（書いたとおりの線）'); }
+  else if ('snap' in b.dataset){ st.snap = !st.snap; if (!st.snap) delete st.snap; toast(st.snap ? '直線：オン（書き終わりで止めると直線）' : '直線：オフ（書いたとおりの線）'); }
   else if ('pencil' in b.dataset){ setPencilOnly(!NB.pencilOnly); toast(NB.pencilOnly ? 'ペンで書き、指はスクロール・拡大' : '指でも書けます（2本指で拡大・移動）'); return; }
   saveStyles(); renderPenBar(); renderProps();
 });
