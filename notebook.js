@@ -1123,8 +1123,9 @@ async function makeThumb(){
   const [W, H] = vis(p), sc = 260 / Math.max(W, H);
   const cv = document.createElement('canvas'); cv.width = Math.max(1, Math.round(W * sc)); cv.height = Math.max(1, Math.round(H * sc));
   const g = cv.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height);
-  const load = url => new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = rej; im.src = url; });
-  try { if (p.src !== 'blank') g.drawImage(await load(await pageImage(p, sc * 1.5)), 0, 0, cv.width, cv.height); } catch(e){}
+  const lim = (pr, ms) => Promise.race([pr, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);   // 返ってこないと自動保存が止まるので時間で切る
+  const load = url => lim(new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = rej; im.src = url; }), 4000);
+  try { if (p.src !== 'blank') g.drawImage(await load(await lim(pageImage(p, sc * 1.5), 6000)), 0, 0, cv.width, cv.height); } catch(e){}
   const el = pageEl(p.id);
   if (el){
     const r0 = el.getBoundingClientRect(), k = r0.width ? cv.width / r0.width : 0;

@@ -241,7 +241,7 @@ async function upload(k){
 }
 
 // ---- 合わせる（取り込み → 送る → 消す）----
-let timer = 0, running = null, again = false;
+let timer = 0, running = null, again = false, runAt = 0;
 function kick(ms = 4000, now){
   if (!on()) return;
   if (now){ clearTimeout(timer); timer = 0; }
@@ -250,8 +250,9 @@ function kick(ms = 4000, now){
 }
 function busyNow(){ const NB = X.NB || {}; return !!(NB.stroke || NB.pinch || NB.pan || document.querySelector('#pages [contenteditable=true]')); }   // 書いている・文字を入力している途中
 async function run(){
-  if (running){ again = true; return running; }
-  running = (async () => {
+  if (running && Date.now() - runAt < 180000){ again = true; return running; }   // 3 分たっても終わらない回は見捨てて、新しく始める
+  runAt = Date.now();
+  const me = running = (async () => {
     if (!on()) return;
     if (!tokOK()){ setState('need'); return; }
     setState('sync');
@@ -262,7 +263,8 @@ async function run(){
       catch(e){ if (e.status === 404){ C.folder = ''; ls('folder', null); await ensureFolder(); L = await listRemote(); } else throw e; }
       const rem = L.rem;
       // 開いているデータのまだ保存していない変更を先に保存する（送る列に入るので、ドライブの古い中身で開き直さない）
-      if (AS.docId && LIB.autosave) await LIB.autosave().catch(() => {});
+      // 保存が返ってこない（iPad で縮小画像づくりが止まるなど）ときも 3 秒で先へ進む。止まると送る処理がずっと動かなくなる
+      if (AS.docId && LIB.autosave) await Promise.race([LIB.autosave().catch(() => {}), new Promise(r => setTimeout(r, 3000))]);
       const changed = await pull({...L.old, ...rem});
       // 旧い置き方（v1.0.43：フォルダにキー名で見えていた）→ 取り込んだので新しい置き方で送り直し、送り終えたらごみ箱へ
       for (const [k, o] of Object.entries(L.old)){
@@ -300,7 +302,7 @@ async function run(){
       else { C.err = String(e.message || e); setState('err'); console.warn('ドライブと合わせられませんでした', e); setTimeout(() => kick(0), 30000); }
     }
   })();
-  try { await running; } finally { running = null; if (again){ again = false; kick(1500); } }
+  try { await me; } finally { if (running === me){ running = null; if (again){ again = false; kick(1500); } } }
 }
 // 元のファイル → 中身 → 一覧の順に送る（途中で切れても、一覧にだけあって中身が無い状態を作らない）
 const order = k => k.startsWith('file:') || k.startsWith('audio:') ? 0 : k.startsWith('doc:') ? 1 : 2;
