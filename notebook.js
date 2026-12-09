@@ -29,15 +29,10 @@ const saveStyles = () => { lsSet('ink', {color:S.styles.ink.color, width:S.style
 function inkRadius(a, p){ const w = (a.width || 2) / 2; return a.pen ? w * (0.35 + 1.3 * Math.min(1, Math.max(0, p))) : w; }
 function circlePts(cx, cy, r, n){ const o = []; for (let i = 0; i < n; i++){ const t = i / n * Math.PI * 2; o.push([cx + Math.cos(t) * r, cy + Math.sin(t) * r]); } return o; }
 // 点列 → 塗りつぶしの輪郭（左側・終端の丸・右側・始端の丸）
-// 手ぶれをならした中心線（端点はそのまま）
+// 中心線：書いたとおりの点を使う（v1.0.56 で手ぶれのならしをやめた。書いている途中の線と書き終わりの線が同じ形になる）
 function inkCenter(a){
   const raw = a.points || []; if (!raw.length) return [];
-  let P = raw.map(q => [q[0], q[1], q[2] ?? 0.5]);
-  for (let pass = 0; pass < 2 && P.length > 2; pass++){
-    const Q = [P[0]];
-    for (let i = 1; i < P.length - 1; i++) Q.push([0, 1, 2].map(k => P[i-1][k] * .25 + P[i][k] * .5 + P[i+1][k] * .25));
-    Q.push(P[P.length - 1]); P = Q;
-  }
+  const P = raw.map(q => [q[0], q[1], q[2] ?? 0.5]);
   const R = [P[0]];
   for (let i = 1; i < P.length; i++){ const l = R[R.length - 1]; if (Math.hypot(P[i][0] - l[0], P[i][1] - l[1]) > 0.05) R.push(P[i]); }
   return R;
