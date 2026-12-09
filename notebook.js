@@ -1147,6 +1147,24 @@ async function gcFiles(){
   const used = new Set(); for (const m of await listDocs()) (m.fileKeys || []).forEach(k => used.add(k));
   if (AS.meta) (AS.meta.fileKeys || []).forEach(k => used.add(k));
   for (const k of await IDB.keys()) if (String(k).startsWith('file:') && !used.has(k)){ await IDB.del(k); AS.stored.delete(k); }
+  // 見る用 PDF（out:）は、ノートが無いか元の PDF があるノートなら消す
+  const ids = new Map(); for (const m of await listDocs()) ids.set(m.id, m); if (AS.meta) ids.set(AS.meta.id, AS.meta);
+  for (const k of await IDB.keys()) if (String(k).startsWith('out:')){ const m = ids.get(String(k).slice(4)); if (!m || (m.fileKeys || []).length) await IDB.del(k); }
+}
+// 元の PDF が無いノート（白紙・方眼から作ったもの）は、書き込みごと PDF にして out:<id> に置く（ドライブのフォルダに「ノート名.pdf」で出すため）
+// 書くたびには作らず、手が止まって 8 秒たったら作る。作れなくても保存は止めない
+function queueOut(id, snap){
+  if (AS.outSnap && AS.outSnap[id] === snap) return;
+  clearTimeout(AS.outT);
+  AS.outT = setTimeout(async () => {
+    if (AS.docId !== id || !S.pages.length || S.pages.some(p => p.src !== 'blank') || typeof exportPDF !== 'function') return;
+    const cur = snapshot();
+    try {
+      const blob = await Promise.race([exportPDF(S.pages, {}), new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 30000))]);
+      if (AS.docId !== id || !(await IDB.get('meta:' + id))) return;
+      await IDB.put('out:' + id, blob); (AS.outSnap = AS.outSnap || {})[id] = cur;
+    } catch(e){ console.warn('見る用 PDF を作れませんでした', e); }
+  }, 8000);
 }
 // 保存（force：変わっていなくてもサムネイルまで作り直す）。同時に走らないよう 1 本にまとめる
 function autosave(force){
@@ -1181,6 +1199,7 @@ async function doSave(force){
     await IDB.put('meta:' + id, meta);
     if (AS.docId === id){ lss(LS_OPEN, id); AS.last = sig + shareSig; if (TABS.has(id) && TABS.title(id) !== meta.title) TABS.setTitle(id, meta.title); }
     const ks = meta.fileKeys.join(','); if (ks !== AS.keys){ AS.keys = ks; await gcFiles(); }
+    if (!meta.fileKeys.length && S.pages.every(p => p.src === 'blank')) queueOut(id, snap);
   } catch(e){ console.warn('自動保存できませんでした', e); }
 }
 async function restoreSession(rec, id){
@@ -1213,6 +1232,7 @@ async function restoreSession(rec, id){
     AS.docId = id; AS.meta = (await IDB.get('meta:' + id)) || {id, created:Date.now()}; AS.thumbAt = Date.now(); AS.keys = (AS.meta.fileKeys || []).join(',');
     lss(LS_OPEN, id);
     renderAll();
+    if (S.pages.length && S.pages.every(p => p.src === 'blank')) IDB.get('out:' + id).then(b => { if (!b) queueOut(id, ''); }).catch(() => {});   // 前の版で作ったノートにも見る用 PDF を
     if (S.cur) setTimeout(() => scrollToPage(S.cur), 50);
     dispatchEvent(new CustomEvent('margin:docopen', {detail:AS.meta}));
     return true;
@@ -1333,7 +1353,7 @@ document.addEventListener('click', async e => {
   if (e.target.closest('[data-del]')){
     const m = await IDB.get('meta:' + id);
     if (!confirm(`「${String((m && m.title) || '無題').replace(/\.pdf$/i, '')}」を削除しますか？（元に戻せません）`)) return;
-    await IDB.del('doc:' + id); await IDB.del('meta:' + id); await gcFiles(); TABS.remove(id); renderLib(); return;
+    await IDB.del('doc:' + id); await IDB.del('meta:' + id); await IDB.del('out:' + id); await gcFiles(); TABS.remove(id); renderLib(); return;
   }
   if (e.target.closest('[data-ren]')){
     const m = await IDB.get('meta:' + id); if (!m) return;

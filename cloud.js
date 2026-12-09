@@ -17,7 +17,7 @@ const CLIENT_ID = '1081100500842-jau5lt8i3b9ur15l1e01opo39l1bs0lk.apps.googleuse
 const SCOPE = 'https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/drive.appdata openid email';
 const FOLDER = 'very goodnote';
 const DRV = 'https://www.googleapis.com/drive/v3/', UP = 'https://www.googleapis.com/upload/drive/v3/files';
-const SYNC_RE = /^(doc|meta|file|audio):|^folders$/;
+const SYNC_RE = /^(doc|meta|file|audio|out):|^folders$/;
 
 const lg = k => { try { return localStorage.getItem('cloud.' + k); } catch(e){ return null; } };
 const ls = (k, v) => { try { v == null ? localStorage.removeItem('cloud.' + k) : localStorage.setItem('cloud.' + k, v); } catch(e){} };
@@ -64,7 +64,7 @@ IDB.put = async (k, v) => {
   if (on() && SYNC_RE.test(k)){
     const g = sigOf(k, v);
     if (!C.pending.has(k) && C.remote[k] && SIG.get(k) === g) return r;
-    C.dels.delete(k); C.pending.add(k); saveQ(); kick(4000); if (k.startsWith('meta:') || k.startsWith('file:')) NAMES = null;
+    C.dels.delete(k); C.pending.add(k); saveQ(); kick(4000); if (k.startsWith('meta:') || k.startsWith('file:') || k.startsWith('out:')) NAMES = null;
   }
   return r;
 };
@@ -170,7 +170,7 @@ async function listRemote(){
   return {rem, old};
 }
 // PDF のファイル名：ノート名.pdf（1 冊に PDF が複数あれば 2 つ目から「 (2)」）
-const isPdf = (k, v) => k.startsWith('file:') && v instanceof Blob && /pdf/i.test(v.type || '');
+const isPdf = (k, v) => (k.startsWith('file:') || k.startsWith('out:')) && v instanceof Blob && /pdf/i.test(v.type || '');
 const clean = t => String(t || '無題').replace(/\.pdf$/i, '').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').trim().slice(0, 120) || '無題';
 let NAMES = null;
 async function pdfNames(){
@@ -187,6 +187,7 @@ async function pdfNames(){
       if (!pdf) continue;
       i++; mp.set(fk, clean(m.title || m.fileName) + (i > 1 ? ' (' + i + ')' : '') + '.pdf');
     }
+    if (!i) mp.set('out:' + m.id, clean(m.title || m.fileName) + '.pdf');   // 元の PDF が無いノートは、書き込みごとの PDF を同じ名前で
   }
   return (NAMES = mp);
 }
@@ -211,7 +212,7 @@ async function encode(v){
   return {body:new Blob([txt], {type:'application/json'}), type:'application/json'};
 }
 async function decode(res, k, r){
-  if (/^(file|audio):/.test(k)) return new Blob([await res.arrayBuffer()], {type:r.type || res.headers.get('content-type') || ''});
+  if (/^(file|audio|out):/.test(k)) return new Blob([await res.arrayBuffer()], {type:r.type || res.headers.get('content-type') || ''});
   const o = JSON.parse(await res.text());
   if (!o || o.vgn !== 1) return o;
   const bl = (o.blobs || []).map(b => b642blob(b.d, b.t));
@@ -305,7 +306,7 @@ async function run(){
   try { await me; } finally { if (running === me){ running = null; if (again){ again = false; kick(1500); } } }
 }
 // 元のファイル → 中身 → 一覧の順に送る（途中で切れても、一覧にだけあって中身が無い状態を作らない）
-const order = k => k.startsWith('file:') || k.startsWith('audio:') ? 0 : k.startsWith('doc:') ? 1 : 2;
+const order = k => k.startsWith('file:') || k.startsWith('audio:') || k.startsWith('out:') ? 0 : k.startsWith('doc:') ? 1 : 2;
 async function pull(rem){
   let changed = false, reopen = null;
   const openId = AS.docId && typeof S !== 'undefined' && S.pages && S.pages.length ? AS.docId : null;
