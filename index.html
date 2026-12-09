@@ -7,7 +7,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="very goodnote"><meta name="apple-mobile-web-app-status-bar-style" content="default"><meta name="theme-color" content="#ffffff">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="notebook.css?v=20261209e">
+<link rel="stylesheet" href="notebook.css?v=20261209f">
 <style>
 @font-face{font-family:"PE Gothic";src:url(fonts/BIZUDPGothic-Regular.ttf) format("truetype");font-weight:400;font-display:swap}
 @font-face{font-family:"PE Gothic";src:url(fonts/BIZUDPGothic-Bold.ttf) format("truetype");font-weight:700;font-display:swap}
@@ -185,7 +185,7 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
 #dwSetup summary{cursor:pointer;color:var(--sel)}
 #dwSetup ol{margin:6px 0 0;padding-left:20px;line-height:1.7}
 </style>
-<link rel="stylesheet" href="app.css?v=20261209e">
+<link rel="stylesheet" href="app.css?v=20261209f">
 </head>
 <body>
 <div id="app">
@@ -425,8 +425,8 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
 
 <script>
 'use strict';
-const APP_VER = '20261209e';
-const APP_INFO = {ver:'v1.0.47', date:'2026-12-09 13:00'};   // 公開のたびにバージョンと更新日時を上げる
+const APP_VER = '20261209f';
+const APP_INFO = {ver:'v1.0.48', date:'2026-12-09 14:30'};   // 公開のたびにバージョンと更新日時を上げる
 // ボタン・パネルの大きさ（端末ごと）。PC は既定で少し小さく
 (function(){ const def = matchMedia('(pointer:coarse)').matches ? '1' : '0.85';
   const set = v => { document.documentElement.style.setProperty('--ui', v); try{ localStorage.setItem('margin.ui', v); }catch(e){} };
@@ -704,14 +704,18 @@ function zoomPages(){
     if (S.zoom !== z) return;
     const els2 = pagesEl.querySelectorAll('.page'); if (els2.length !== S.pages.length) return;
     // 見えているページを先に描き直し、ほかのページは 1 ページずつ後回しにする（全ページを一度に描き直すと、その間指で動かせない）
-    const vr = viewer.getBoundingClientRect(), later = [];
+    // 書き込みの描き直しは 1 ページずつ（まとめて描くと一瞬止まり、続けて指で動かしたときにがくっとする）。指が触れている間は待つ
+    const vr = viewer.getBoundingClientRect(), now = [], later = [];
     S.pages.forEach((p, i) => {
       const el = els2[i], r = el.getBoundingClientRect();
-      if (r.bottom > vr.top - 800 && r.top < vr.bottom + 800){ renderLayer(p, el); loadImg(el.querySelector('img'), p, Math.min(4, z * (window.devicePixelRatio||1))); }
+      if (r.bottom > vr.top - 800 && r.top < vr.bottom + 800){ loadImg(el.querySelector('img'), p, Math.min(4, z * (window.devicePixelRatio||1))); now.push([p, el]); }
       else later.push([p, el]);
     });
-    const step = () => { if (S.zoom !== z || !later.length) return; const [p, el] = later.shift(); if (el.isConnected) renderLayer(p, el); setTimeout(step, 30); };
-    setTimeout(step, 30);
+    const q = now.concat(later), NBo = (window.NBX && NBX.NB) || {};
+    const step = () => { if (S.zoom !== z || !q.length) return;
+      if (NBo.pinch || NBo.pan || NBo.stroke || window.ZP || (NBo.touches && NBo.touches.size)) return setTimeout(step, 120);
+      const [p, el] = q.shift(); if (el.isConnected) renderLayer(p, el); setTimeout(step, q.length > later.length ? 0 : 30); };
+    step();
   }, 180);
 }
 function pageEl(pid){ return pagesEl.querySelector(`.page[data-pid="${pid}"]`); }
@@ -2691,11 +2695,11 @@ setTool('select'); updateButtons();
 $('#stMsg').textContent = 'PDFエンジンを準備中…（初回は10秒ほどかかります）';
 fontReady('gothic');
 </script>
-<script src="notebook.js?v=20261209e"></script>
-<script src="sync.js?v=20261209e"></script>
-<script src="support.js?v=20261209e"></script>
-<script src="extras.js?v=20261209e"></script>
-<script src="cloud.js?v=20261209e"></script>
-<script src="bake.js?v=20261209e"></script>
+<script src="notebook.js?v=20261209f"></script>
+<script src="sync.js?v=20261209f"></script>
+<script src="support.js?v=20261209f"></script>
+<script src="extras.js?v=20261209f"></script>
+<script src="cloud.js?v=20261209f"></script>
+<script src="bake.js?v=20261209f"></script>
 </body>
 </html>

@@ -229,8 +229,17 @@ viewer.addEventListener('touchmove', e => {
 }, {passive:false});
 const touchEnd = e => {
   if (NB.pinch && e.touches.length < 2){ endPinch(); const t = e.touches[0]; if (t) NB.pan = {id:t.identifier, x:t.clientX, y:t.clientY, sl:viewer.scrollLeft, st:viewer.scrollTop}; }
-  if (!e.touches.length) NB.pan = null;
+  if (!e.touches.length){ NB.pan = null; lockScroll(false); }
 };
+// ピンチ中と、ピンチのあと指が残っている間は、ブラウザのスクロールを止める。
+// 止めないと、1 本目の指で始まったスクロールや残った指のスクロールが自前の移動と二重にかかり、ページが指の倍動いたり変な所へ飛んだりする
+// （始まったスクロールは touchmove の preventDefault では止まらない）
+const PINCH_OLD = /[?&]pinchold/.test(location.search);   // 比べる用：?pinchold で前の動き（スクロールを止めない）
+function lockScroll(on){
+  if (PINCH_OLD) return;
+  if (on){ if (!NB.locked){ NB.locked = true; viewer.style.overflow = 'hidden'; } }
+  else if (NB.locked){ NB.locked = false; const sl = viewer.scrollLeft, st = viewer.scrollTop; viewer.style.overflow = ''; viewer.scrollLeft = sl; viewer.scrollTop = st; }
+}
 viewer.addEventListener('touchend', touchEnd); viewer.addEventListener('touchcancel', touchEnd);
 document.addEventListener('gesturestart', e => e.preventDefault());   // Safari の画面全体の拡大を止める
 document.addEventListener('gesturechange', e => e.preventDefault());
@@ -242,8 +251,10 @@ function startPinch(e){
   e.preventDefault();
   NB.stroke?.cancel();
   if (!S.pages.length) return;
+  pagesEl.style.transition = '';
   const [a, b] = e.touches, m0 = tmid(a, b), pr = pagesEl.getBoundingClientRect();
   // 指の間が近すぎる（同時に触れて位置がまだそろっていない）ときは、最初の動きで基準を取り直す（そのままだと一気に最大まで拡大される）
+  lockScroll(true);
   NB.pinch = {d0: Math.max(10, tdist(a, b)), m0, z0: S.zoom, sl: viewer.scrollLeft, st: viewer.scrollTop, vr: viewer.getBoundingClientRect(), k: 1, tx: 0, ty: 0, moved: false, t0: performance.now(), lazy: tdist(a, b) < 30};
   pagesEl.style.transformOrigin = `${m0.x - pr.left}px ${m0.y - pr.top}px`;
   pagesEl.style.willChange = 'transform';
@@ -263,7 +274,9 @@ function movePinch(e){
   P.k = Math.min(5, Math.max(0.2, P.z0 * tdist(a, b) / P.d0)) / P.z0;
   P.tx = m.x - P.m0.x; P.ty = m.y - P.m0.y;
   if (Math.abs(P.k - 1) > 0.04 || Math.hypot(P.tx, P.ty) > 10) P.moved = true;   // 2 本指タップ（元に戻す）と見分けるためだけに使う
-  pagesEl.style.transform = `translate(${P.tx}px,${P.ty}px) scale(${P.k})`;   // 指の動きをその場で反映（待たない・遊びを作らない）
+  // 指の動きを次の描画で反映（1 コマに何回 touchmove が来ても 1 回だけ書く）。万一スクロールが動いていても、その分を足して指の間の点を動かさない
+  if (!P.raf) P.raf = requestAnimationFrame(() => { P.raf = 0; if (NB.pinch !== P) return;
+    pagesEl.style.transform = `translate(${P.tx + viewer.scrollLeft - P.sl}px,${P.ty + viewer.scrollTop - P.st}px) scale(${P.k})`; });
 }
 function endPinch(){
   const P = NB.pinch; NB.pinch = null;
@@ -274,9 +287,19 @@ function endPinch(){
   if (Math.abs(P.k - 1) > 0.01) setZoom(P.z0 * P.k, false);
   const h = P.hit, fx = P.m0.x + P.tx, fy = P.m0.y + P.ty;   // 離したときの指の間の位置
   if (h && h.el.isConnected){
-    const r = h.el.getBoundingClientRect();
+    let r = h.el.getBoundingClientRect();
     viewer.scrollLeft += r.left + h.fx * r.width - fx; viewer.scrollTop += r.top + h.fy * r.height - fy;
+    // 端に当たってスクロールで合わせきれない分は、一瞬で飛ばさずに短く滑らせて戻す
+    r = h.el.getBoundingClientRect();
+    const ex = fx - (r.left + h.fx * r.width), ey = fy - (r.top + h.fy * r.height);
+    if (Math.hypot(ex, ey) > 1.5) settle(ex, ey);
   } else { viewer.scrollLeft = P.sl - P.tx; viewer.scrollTop = P.st - P.ty; }
+}
+function settle(ex, ey){
+  pagesEl.style.transition = 'none'; pagesEl.style.transform = `translate(${ex}px,${ey}px)`;
+  pagesEl.getBoundingClientRect();
+  pagesEl.style.transition = 'transform .18s ease-out'; pagesEl.style.transform = '';
+  setTimeout(() => { if (!NB.pinch) pagesEl.style.transition = ''; }, 220);
 }
 
 // 位置の取得を軽く：書いている間はページの位置が変わらないので、getBoundingClientRect を毎回呼ばない（呼ぶたびにレイアウトの計算が走る）
