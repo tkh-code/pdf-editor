@@ -538,7 +538,7 @@ function openPop(){
   popOpen = true; pop.classList.add('show');
   const r = btn.getBoundingClientRect();
   pop.style.top = (r.bottom + 8) + 'px';
-  pop.style.left = Math.max(8, Math.min(innerWidth - 348, r.right - 340)) + 'px';
+  pop.style.left = Math.max(8, Math.min(innerWidth - 348, r.left)) + 'px';
   renderPop().then(() => pop.querySelector('#syCode')?.focus());
 }
 function closePop(){ popOpen = false; pop.classList.remove('show'); }

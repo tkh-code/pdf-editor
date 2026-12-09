@@ -172,16 +172,25 @@ dialog .btns .ok{background:var(--accent);border-color:var(--accent)}
 /* マウスのない端末（iPad）では、乗せたときだけ出るボタンを最初から出す */
 @media (hover:none){ .lib-ops{opacity:1} }
 @media (max-width:1100px){ .bar1 .zoom #bFit,.bar1 .zoom #bFitPage{display:none} .brand .logo{display:none} .bar2{justify-content:flex-start} }
-@media (max-width:820px){ .tb.tool{min-width:44px} .tb.tool .lbl{display:none} .tb.sync .lbl{display:none} .wel-cards{grid-template-columns:1fr} }
+@media (max-width:820px){ .tb.tool{min-width:44px} .tb.tool .lbl{display:none} .wel-cards{grid-template-columns:1fr} }
 @media (pointer:coarse){
   .tb{padding:8px 10px;font-size:13.5px}
   .tb.tool{padding:6px 4px 5px;font-size:10.5px;min-width:49px}
   .tb.tool svg{width:21px;height:21px}
   .bar1{padding:8px 12px}
 }
-/* 幅が狭くても「つなぐ」はいつも見える位置に */
-.tb.sync{position:sticky;right:0;background:#fff;box-shadow:-10px 0 10px 2px #fff}
-.tb.sync.sy-on{background:#ecfaf1}
+/* ログイン・つなぐ・サポートはロゴのすぐ右にまとめる（右端だと幅が狭いと隠れて見つけにくい） */
+.acct{display:flex;align-items:center;gap:6px;flex:none;margin:0 6px 0 0;padding:0 10px 0 0;border-right:1px solid var(--line)}
+.acct .tb{flex-direction:row !important;border:1px solid var(--line2);border-radius:20px;padding:6px 12px 6px 10px;margin:0;background:#fff;font-size:12.5px;font-weight:600;white-space:nowrap}
+.acct .tb .lbl{display:inline !important;font-size:12.5px;font-weight:600}
+.acct .tb svg{width:16px;height:16px}
+@media (max-width:1500px){ .brand .logo{display:none} }
+/* 幅が狭いときも拡大縮小とパネルは右端に見えたままにする（間のボタンは横に送って出す） */
+.bar1 .grp.zoom{position:sticky;right:0;background:#fff;box-shadow:-10px 0 10px 2px #fff;z-index:1}
+@media (max-width:1300px){ .bar1 .grp .tb{padding-left:5px;padding-right:5px} .bar1 .grp{gap:0} }
+.acct .tb:hover{background:#f3f5fb}
+.acct .tb.sync.sy-on{background:#ecfaf1}
+@media (max-width:700px){ .acct .tb .lbl{display:none !important} .acct .tb{padding:6px 9px} }
 
 /* 保存したデータ（最初の画面の一覧） */
 #empty{overflow-y:auto;justify-content:flex-start;padding:24px 0}

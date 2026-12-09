@@ -401,7 +401,7 @@ function togglePop(){
   if (pop.isConnected){ pop.remove(); return; }
   renderPop(); document.body.appendChild(pop);
   const r = btn.getBoundingClientRect(), w = pop.offsetWidth;
-  pop.style.top = (r.bottom + 6) + 'px'; pop.style.left = Math.max(8, Math.min(innerWidth - w - 8, r.right - w)) + 'px';
+  pop.style.top = (r.bottom + 6) + 'px'; pop.style.left = Math.max(8, Math.min(innerWidth - w - 8, r.left)) + 'px';
 }
 btn.addEventListener('click', e => {
   e.stopPropagation();
