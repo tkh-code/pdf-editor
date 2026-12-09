@@ -356,7 +356,7 @@ const sy = document.getElementById('bSync'); if (sy) sy.before(btn); else docume
 const fmtAt = t => { if (!t) return ''; const d = new Date(t), hm = d.getHours() + ':' + String(d.getMinutes()).padStart(2, '0'); return d.toDateString() === new Date().toDateString() ? hm : (d.getMonth() + 1) + '/' + d.getDate() + ' ' + hm; };
 function stateText(){
   if (!C.email) return 'ログインすると、ノートを自分の Google ドライブ（「' + FOLDER + '」フォルダ）に保存し、どの端末でも同じノートを開けます。';
-  if (C.state === 'need') return 'ログインの期限が切れました。「再接続」を押すとドライブと合わせます。' + (C.pending.size ? 'まだ送っていない変更が ' + C.pending.size + ' 件あります（この端末には保存済み）。' : '');
+  if (C.state === 'need') return 'ログインの期限（1 時間）が切れました。画面のどこかを押すと自動でつなぎ直します（「再接続」でも可）。' + (C.pending.size ? 'まだ送っていない変更が ' + C.pending.size + ' 件あります（この端末には保存済み）。' : '');
   if (C.state === 'sync') return 'ドライブと合わせています' + (C.total ? '（' + Math.min(C.n, C.total) + ' / ' + C.total + '）' : '') + '…';
   if (C.state === 'err') return '<span class="err">ドライブに送れませんでした。30 秒後にもう一度送ります。</span>';
   return 'Google ドライブの「' + FOLDER + '」フォルダに自動で保存しています' + (C.at ? '（最後に合わせた時刻 ' + fmtAt(C.at) + '）' : '') + '。';
@@ -403,9 +403,17 @@ document.addEventListener('click', e => {
     return;
   }
   if (pop.isConnected && !pop.contains(e.target)) pop.remove();
-  // 期限が切れていたら、一覧のノートを開くときについでにつなぎ直す（押した直後なのでログインの窓を出せる）
-  if (C.email && !tokOK() && tc && e.target.closest('.lib-item, #welNote')) reconnect();
+  // 期限（1 時間）が近い・切れたら、どこかを押したついでに自動でつなぎ直す（押した直後なのでログインの窓を出せる。同意済みなら窓はすぐ閉じる）
+  autoRefresh();
 }, true);
+let autoAt = 0;
+function autoRefresh(){
+  if (!C.email || !tc || tokWait || busyNow()) return;
+  if (C.token && C.exp - Date.now() > 10 * 60e3) return;
+  if (Date.now() - autoAt < 90e3) return;
+  autoAt = Date.now();
+  askToken(false).then(() => { setState('sync'); kick(0, true); }).catch(e => { if (String(e && e.message) !== 'closed') fail(e); else setState(tokOK() ? 'ok' : 'need'); });
+}
 
 // ---- 起動 ----
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') kick(800); });
@@ -415,5 +423,5 @@ if (clientId()) loadGIS().catch(() => {});
 setState(!C.email ? 'off' : tokOK() ? 'ok' : 'need');
 if (C.email && tokOK()) (LIB.ready || Promise.resolve()).then(() => kick(300, true));
 
-window.CLOUD = {get email(){ return C.email; }, get state(){ return C.state; }, run:() => kick(0, true), _C:C, _raw:raw, _setToken(t, ms){ C.token = t; C.exp = Date.now() + (ms || 3600e3); }};
+window.CLOUD = {get email(){ return C.email; }, get state(){ return C.state; }, run:() => kick(0, true), _C:C, _raw:raw, _auto:autoRefresh, _setToken(t, ms){ C.token = t; C.exp = Date.now() + (ms || 3600e3); }};
 })();
