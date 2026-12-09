@@ -1112,7 +1112,7 @@ async function doSave(force){
   if (AS.off || !S.pages.length) return;
   try {
     const snap = snapshot(), sig = S.fileName + '|' + S.dirty + '|' + snap;
-    const SY = window.SYNC, shareSig = SY ? (SY.role || '') + SY.code + (SY.hdoc || '') : '';
+    const SY = window.SYNC, shareSig = SY ? (SY.role || '') + SY.code + (SY.hdoc || '') + (SY.hdocs || []).join() : '';
     if (sig + shareSig === AS.last && AS.docId && !force) return;
     if (!AS.docId){ AS.docId = newId(); AS.meta = {id:AS.docId, created:Date.now()}; const fd = lsg(LS_FOLDER); if (fd) AS.meta.folder = fd; }
     const id = AS.docId, meta = AS.meta;
@@ -1130,7 +1130,7 @@ async function doSave(force){
     await IDB.put('doc:' + id, {v:2, id, savedAt:Date.now(), fileName:S.fileName, dirty:S.dirty, zoom:S.zoom, cur:S.cur, state:snap, files, imgs});
     if (force || !meta.thumb || Date.now() - AS.thumbAt > 15000){ AS.thumbAt = Date.now(); meta.thumb = (await makeThumb().catch(() => '')) || meta.thumb || ''; }
     meta.title = S.fileName; meta.savedAt = Date.now(); meta.pages = S.pages.length; meta.fileKeys = [...new Set(files.map(f => f.key))];
-    if (SY && SY.role === 'host' && SY.code && (!SY.hdoc || SY.hdoc === id)) meta.share = {code:SY.code, token:SY.token, on:true};
+    if (SY && SY.role === 'host' && SY.code && SY.isHostDoc && SY.isHostDoc(id)) meta.share = {code:SY.code, token:SY.token, on:true};
     if (SY && SY.role === 'guest' && SY.code && SY.curShared && SY.curShared()) meta.join = {code:SY.code, token:SY.token};
     await IDB.put('meta:' + id, meta);
     if (AS.docId === id){ lss(LS_OPEN, id); AS.last = sig + shareSig; if (TABS.has(id) && TABS.title(id) !== meta.title) TABS.setTitle(id, meta.title); }
@@ -1247,7 +1247,7 @@ async function renderLib(){
     <div class="lib-item" data-id="${esc(m.id)}" title="開く" draggable="true">
       <div class="lib-th">${m.thumb ? `<img src="${m.thumb}" alt="" draggable="false">` : ''}</div>
       <div class="lib-t">${esc(String(m.title || '無題').replace(/\.pdf$/i, ''))}</div>
-      <div class="lib-d">${fmtWhen(m.savedAt)}・${m.pages || 0} ページ${m.id === nowId ? `<i class="lib-tag on">${nLive ? '共有中・接続' : '共有中'}</i>` : m.share && m.share.on ? '<i class="lib-tag">共有</i>' : m.join ? '<i class="lib-tag g">受け取り</i>' : ''}${!cur && m.folder ? `<i class="lib-tag f">${esc(m.folder)}</i>` : ''}</div>
+      <div class="lib-d">${fmtWhen(m.savedAt)}・${m.pages || 0} ページ${m.id === nowId || (SY && SY.isHostDoc && SY.isHostDoc(m.id)) ? `<i class="lib-tag on">${nLive ? '共有中・接続' : '共有中'}</i>` : m.share && m.share.on ? '<i class="lib-tag">共有</i>' : m.join ? '<i class="lib-tag g">受け取り</i>' : ''}${!cur && m.folder ? `<i class="lib-tag f">${esc(m.folder)}</i>` : ''}</div>
       <div class="lib-ops"><button data-mv title="フォルダに入れる">${ICO.dir}</button><button data-ren title="名前を変える">${ICO.ren}</button><button data-del title="削除">${ICO.del}</button></div>
     </div>`).join('')}</div>`;
 }
@@ -1395,11 +1395,19 @@ window.NBX = {AS, IDB, NB, _call, polyD, inkOutline, LIB:{ready:LIB_READY, autos
     const y = (document.getElementById('viewer') || {}).scrollTop || 0;
     if (await restoreSession(rec, id)){
       const v = document.getElementById('viewer'); if (v) setTimeout(() => { v.scrollTop = y; }, 80);
-      const SY = window.SYNC; AS.last = S.fileName + '|' + S.dirty + '|' + snapshot() + (SY ? (SY.role || '') + SY.code + (SY.hdoc || '') : '');
+      const SY = window.SYNC; AS.last = S.fileName + '|' + S.dirty + '|' + snapshot() + (SY ? (SY.role || '') + SY.code + (SY.hdoc || '') + (SY.hdocs || []).join() : '');
     }
   },
   async ensureId(){ if (!AS.docId && S.pages.length) await autosave(true); return AS.docId; },
-  async shareOff(){ if (AS.meta && AS.meta.share){ AS.meta.share.on = false; AS.last = ''; await IDB.put('meta:' + AS.docId, AS.meta).catch(() => {}); } },
+  listDocs,
+  // 共有をやめたデータの「共有」印を外す（ids を省くと開いているデータ）
+  async shareOff(ids){
+    for (const id of (ids && ids.length ? ids : [AS.docId])){
+      if (!id) continue;
+      const m = id === AS.docId ? AS.meta : await IDB.get('meta:' + id).catch(() => null);
+      if (m && m.share && m.share.on){ m.share.on = false; if (id === AS.docId) AS.last = ''; await IDB.put('meta:' + id, m).catch(() => {}); }
+    }
+  },
 }};
 
 // ===== 起動時 =====

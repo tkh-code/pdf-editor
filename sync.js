@@ -24,6 +24,7 @@ const SY = {
   base: null, seq: 0, log: [], q: Promise.resolve(), tmr: 0, docId: null,
   srcByWire: new Map(), imgWire: new Map(), imgLocal: new Map(), recv: new Map(),
   allowed: new Set(), pendingRender: false, warned: false,
+  hdocs: [],   // ホストが共有するファイル（ノート id）。ここにあるデータだけ相手に送る
 };
 window.SYNC = SY;
 
@@ -34,9 +35,13 @@ const live = () => SY.conns.filter(c => c.ok && c.up);
 SY.stop = keepShare => stop(false, keepShare); SY.host = p => host(p); SY.join = (c, t) => join(c, t);
 // いま開いているデータが共有中のデータか（一覧に戻ったり別のデータを開いている間は送受信を止め、接続は保つ）
 const strip = id => String(id || '').replace(/^sh_/, '');
+const saveH = () => ss('hdocs', SY.hdocs.length ? JSON.stringify(SY.hdocs) : null);
+const loadH = () => { try { const a = JSON.parse(ss('hdocs') || '[]'); return Array.isArray(a) ? a : []; } catch(e){ return []; } };
+SY.isHostDoc = id => SY.role === 'host' && !!id && SY.hdocs.includes(id);
+function addH(id){ if (id && !SY.hdocs.includes(id)){ SY.hdocs.push(id); saveH(); } }
 function localShared(){
   const id = X.AS.docId; if (!id) return false;
-  if (SY.role === 'host') return !!SY.hdoc && id === SY.hdoc;
+  if (SY.role === 'host') return SY.hdocs.includes(id);
   if (SY.role === 'guest') return !!SY.docId && (id === SY.docId || id === 'sh_' + strip(SY.docId));
   return false;
 }
@@ -155,7 +160,7 @@ function fullOf(){ return {order: S.pages.map(p => p.id), pages: Object.fromEntr
 async function sendFull(c){
   flush();
   SY.docId = (X.LIB && await X.LIB.ensureId()) || SY.docId || rnd(12);
-  if (SY.role === 'host'){ SY.hdoc = X.AS.docId || SY.docId; ss('hdoc', SY.hdoc); }
+  if (SY.role === 'host'){ SY.hdoc = X.AS.docId || SY.docId; ss('hdoc', SY.hdoc); addH(SY.hdoc); }
   const d = fullOf();
   await sendAssets(c, d);
   c.send({t: 'full', docId: SY.docId, d: toWire(d)});
@@ -201,7 +206,7 @@ async function applyFull(m){
   S.undo = []; S.redo = []; S.sel = null; S.selPages = new Set(); S.handle = null; S.dirty = true;
   S.cur = S.pages[0]?.id || null;
   SY.docId = m.docId; SY.log = []; SY.hostAway = false; SY.switching = false;
-  if (SY.role === 'host'){ SY.hdoc = X.AS.docId; ss('hdoc', SY.hdoc); }
+  if (SY.role === 'host'){ SY.hdoc = X.AS.docId; ss('hdoc', SY.hdoc); addH(SY.hdoc); }
   SY.base = computeDiff(null).nb;
   if (empty && S.pages.length) fitWidth(false);
   renderAll();
@@ -217,7 +222,7 @@ async function onData(m, c){
       return;
     case 'pdone': return startDoc(c);
     case 'deny': toast('相手が接続を許可しませんでした', 4000); stop(); return;
-    case 'need': if (SY.role === 'host' && !S.pages.length && SY.hdoc){ c.send({t: 'away'}); return; } return sendFull(c);
+    case 'need': if (SY.role === 'host' && !localShared()){ c.send({t: 'away'}); return; } return sendFull(c);
     case 'away': SY.hostAway = true; ui(); return;
     case 'back': SY.hostAway = false; if (m.docId === SY.docId && localShared()) flush(); else if (localShared()) c.send({t: 'need'}); ui(); return;
     case 'full': await applyFull(m); toast(`${c.who || '相手'}の内容を受け取りました`); ui(); sendView(true); return;
@@ -250,8 +255,9 @@ async function onData(m, c){
   }
 }
 function startDoc(c){
-  if (S.pages.length && (SY.role !== 'host' || !SY.hdoc || localShared())) return sendFull(c);
-  if (SY.role === 'host' && SY.hdoc){ c.send({t: 'away'}); return; }   // 一覧を表示中：データを開いたら送る
+  if (SY.role === 'host' && localShared()) return sendFull(c);
+  if (SY.role === 'host' && (SY.hdocs.length || S.pages.length)){ c.send({t: 'away'}); return; }   // 共有するファイルを開いていない：開いたら送る
+  if (S.pages.length && SY.role !== 'host') return sendFull(c);
   if (!c.hasDoc) return sendFull(c);
   c.send({t: 'need'});
 }
@@ -380,7 +386,8 @@ function onPeerError(e){
 }
 async function host(preset){
   stop(true);
-  SY.role = 'host'; SY.want = true; SY.status = '準備中…'; SY.hdoc = (S.pages.length && X.AS.docId) || ss('hdoc') || null; ui();
+  SY.role = 'host'; SY.want = true; SY.status = '準備中…'; SY.hdoc = (S.pages.length && X.AS.docId) || ss('hdoc') || null;
+  SY.hdocs = loadH(); if (S.pages.length && X.AS.docId) addH(X.AS.docId); ui();
   for (let tries = 0; tries < 5; tries++){
     const code = (tries === 0 && (ss('host') || (preset && preset.code))) || String(100000 + (crypto.getRandomValues(new Uint32Array(1))[0] % 900000));
     try {
@@ -416,7 +423,7 @@ function stop(quiet, keepShare){
   try { SY.peer && SY.peer.destroy(); } catch(e){}
   const wasHost = SY.role === 'host';
   SY.peer = null; SY.role = null; SY.code = ''; SY.status = ''; SY.hostAway = false;
-  if (!quiet){ if (wasHost && !keepShare) X.LIB && X.LIB.shareOff(); ss('host', null); ss('join', null); ss('token', null); ss('jtoken', null); ss('hdoc', null); SY.hdoc = null; }
+  if (!quiet){ if (wasHost && !keepShare) X.LIB && X.LIB.shareOff(SY.hdocs); ss('host', null); ss('join', null); ss('token', null); ss('jtoken', null); ss('hdoc', null); SY.hdoc = null; SY.hdocs = []; saveH(); }
   ui();
 }
 document.addEventListener('visibilitychange', () => {
@@ -432,7 +439,26 @@ let popOpen = false;
 function joinURL(){ return location.origin + location.pathname + `?join=${SY.code}&t=${SY.token}`; }
 const linkBox = () => `<div class="sy-link"><div class="sy-t">共有リンク</div>
   <div class="sy-row"><input id="syLink" readonly value="${esc(joinURL())}"><button class="tb primary" data-copy>コピー</button>${navigator.share ? '<button class="tb" data-share>送る</button>' : ''}</div>
-  <div class="sy-d">メールやチャットで送ると、開いた人はすぐ参加して一緒に書き込めます。あなたが very goodnote を開いている間はつながったままです（一覧に戻っても切れません。開いたデータが相手にも表示されます）。</div></div>`;
+  <div class="sy-d">メールやチャットで送ると、開いた人はすぐ参加して一緒に書き込めます。相手に送られるのは「共有するファイル」に選んだデータだけです。ほかのデータを開いている間は相手の画面は待機になります。</div></div>`;
+// 共有するファイルを選ぶ（ホスト）
+async function filesBox(){
+  let list = []; try { list = X.LIB && X.LIB.listDocs ? await X.LIB.listDocs() : []; } catch(e){}
+  const cur = X.AS.docId;
+  if (cur && S.pages.length && !list.some(m => m.id === cur)) list.unshift({id: cur, title: S.fileName});
+  const name = m => esc(String(m.title || '無題').replace(/\.pdf$/i, ''));
+  return `<div class="sy-files"><div class="sy-t">共有するファイル <span>${SY.hdocs.length} 件</span></div>
+    <div class="sy-d">チェックしたデータだけを相手に送ります。共有するファイルを開いている間だけ、相手にも表示されます。</div>
+    <div class="sy-flist">${list.length ? list.map(m => `<label class="${m.id === cur ? 'cur' : ''}"><input type="checkbox" data-fid="${esc(m.id)}" ${SY.hdocs.includes(m.id) ? 'checked' : ''}><span>${name(m)}</span>${m.id === cur ? '<i>開いている</i>' : ''}</label>`).join('') : '<div class="sy-d">保存したデータがありません</div>'}</div></div>`;
+}
+async function setShared(id, on){
+  if (on) addH(id); else { SY.hdocs = SY.hdocs.filter(x => x !== id); saveH(); X.LIB && X.LIB.shareOff([id]); }
+  X.LIB && X.LIB.autosave(true);
+  if (id !== X.AS.docId || !S.pages.length){ ui(); return; }
+  const cs = live();
+  if (on) for (const c of cs) SY.q = SY.q.then(() => sendFull(c)).catch(err => console.warn(err));   // 開いているデータを共有に加えた：相手に表示
+  else { SY.base = null; SY.q = SY.q.then(() => cs.forEach(c => c.send({t: 'away'}))); }   // 共有をやめた：相手は待機
+  ui();
+}
 const nameBox = () => `<div class="sy-name"><span>あなたの名前</span><input id="syName" maxlength="20" placeholder="${esc(devKind)}" value="${esc((() => { try { return localStorage.getItem('inklink.name') || ''; } catch(e){ return ''; } })())}"></div>`;
 async function qrSVG(text){
   try { await loadScript(QRJS, () => window.qrcode); } catch(e){ return ''; }
@@ -454,8 +480,10 @@ async function renderPop(){
   if (n){
     h += `<div class="sy-state on"><i></i>${live().map(c => esc(c.who || '相手')).join('・')}とつながっています</div>
       <p class="sy-note">どちらの書き込みもすぐ相手に反映されます。保存はどちらの端末からでもできます。一覧に戻っても接続は切れません。</p>`;
-    if (SY.role === 'guest' && SY.hostAway) h += `<div class="sy-state wait"><i></i>共有元は一覧を表示しています。データを開くと再開します</div>`;
-    else if (SY.role === 'host' && !localShared()) h += `<div class="sy-state wait"><i></i>一覧を表示中です。データを開くと、相手にもそのデータが表示されます</div>`;
+    if (SY.role === 'guest' && SY.hostAway) h += `<div class="sy-state wait"><i></i>共有元は共有中のファイルを開いていません。開くと再開します</div>`;
+    else if (SY.role === 'host' && !localShared()) h += S.pages.length
+      ? `<div class="sy-state wait"><i></i>このデータは共有していません（相手には送られません）</div><div class="sy-btns"><button class="tb primary" data-addcur>このデータも共有する</button></div>`
+      : `<div class="sy-state wait"><i></i>一覧を表示中です。共有するファイルを開くと、相手にも表示されます</div>`;
     else if (SY.role === 'guest' && !localShared()) h += `<div class="sy-state wait"><i></i>共有中のデータを開いていません</div><div class="sy-btns"><button class="tb primary" data-goshared>共有中のデータを開く</button></div>`;
     if (localShared()){
       const wh = [...SY.where].filter(([, pid]) => pageById(pid)).map(([who, pid]) => `${esc(who)}：${S.pages.findIndex(p => p.id === pid) + 1} ページ目`);
@@ -463,13 +491,13 @@ async function renderPop(){
         ${wh.length ? `<div class="sy-d">いま見ているページ　${wh.join('　')}</div>` : ''}
         <div class="sy-d">「レーザー」ツールで指した所は相手の画面にも出ます。</div></div>`;
     }
-    if (SY.role === 'host') h += linkBox() + `<div class="sy-code sm">コード <b>${SY.code}</b></div>`;
+    if (SY.role === 'host') h += await filesBox() + linkBox() + `<div class="sy-code sm">コード <b>${SY.code}</b></div>`;
     h += `<div class="sy-btns"><button class="tb" data-stop>切断する</button></div>`;
   } else if (SY.role === 'host'){
     h += `<p class="sy-note">もう一方の端末（iPad など）で very goodnote を開き、「つなぐ」でこのコードを入れてください。カメラで QR を読んでも開けます。</p>
       <div class="sy-code">${SY.code ? SY.code.replace(/(\d{3})(\d{3})/, '$1 $2') : '……'}</div>
       <div class="sy-qr" id="syQR"></div>
-      ${SY.code ? linkBox() : ''}
+      ${SY.code ? await filesBox() + linkBox() : ''}
       <div class="sy-state wait"><i></i>${esc(SY.status || '相手を待っています')}</div>
       <div class="sy-btns"><button class="tb" data-stop>やめる</button></div>`;
   } else if (SY.role === 'guest'){
@@ -479,7 +507,7 @@ async function renderPop(){
     const mj = X.AS.meta && X.AS.meta.join;
     h += `<p class="sy-note">PC と iPad、ほかの人とも同じデータに同時に書き込めます。端末どうしを直接つなぐので、PDF は外部のサーバーに保存されません。</p>
       ${nameBox()}
-      <div class="sy-card"><div class="sy-t">このデータを共有する</div><div class="sy-d">共有リンク・コード・QR を出します。</div><button class="tb primary" data-host>共有を始める</button></div>
+      <div class="sy-card"><div class="sy-t">ファイルを選んで共有する</div><div class="sy-d">共有リンク・コード・QR を出します。${S.pages.length ? 'いま開いているデータが共有されます。' : ''}共有するファイルは、このあと一覧から選べます（選んだデータだけ相手に送ります）。</div><button class="tb primary" data-host>共有を始める</button></div>
       ${mj ? `<div class="sy-card"><div class="sy-t">共有元にもう一度つなぐ</div><div class="sy-d">このデータを受け取った相手（コード ${esc(mj.code)}）に、最新の内容をもらいます。</div><button class="tb" data-rejoin>つなぐ</button></div>` : ''}
       <div class="sy-card"><div class="sy-t">コードを入れてつなぐ</div><div class="sy-d">相手の画面に出ている 6 桁の数字。${S.pages.length ? 'いま開いているデータは一覧に残ります。' : ''}</div>
         <div class="sy-row"><input id="syCode" inputmode="numeric" maxlength="7" placeholder="123 456" autocomplete="off"><button class="tb primary" data-join>つなぐ</button></div></div>`;
@@ -505,6 +533,7 @@ pop.addEventListener('click', e => {
   else if ('copy' in b.dataset){ copyLink(); }
   else if ('share' in b.dataset){ navigator.share({title: 'very goodnote：' + String(S.fileName || '').replace(/\.pdf$/i, ''), text: '一緒に書き込めます（very goodnote）', url: joinURL()}).catch(() => {}); }
   else if ('join' in b.dataset) join(pop.querySelector('#syCode').value);
+  else if ('addcur' in b.dataset){ setShared(X.AS.docId, true); }
   else if ('goshared' in b.dataset){ const id = SY.sharedLocalId(); if (id) X.LIB.openDoc(id); closePop(); }
   else if ('stop' in b.dataset){ stop(); toast('接続をやめました'); }
 });
@@ -514,6 +543,7 @@ async function copyLink(){
   catch(e){ const el = pop.querySelector('#syLink'); if (el){ el.select(); document.execCommand('copy'); toast('共有リンクをコピーしました'); } }
 }
 pop.addEventListener('change', e => {
+  if (e.target.dataset && e.target.dataset.fid){ setShared(e.target.dataset.fid, e.target.checked); return; }
   if (e.target.id !== 'syFollow') return;
   SY.follow = e.target.checked; ss('follow', SY.follow ? '1' : null);
   if (SY.follow){ const last = [...SY.where.values()].pop(); if (last && pageById(last) && last !== S.cur) scrollToPage(last); }
@@ -552,17 +582,18 @@ addEventListener('margin:docopen', e => {
   const cs = live();
   if (SY.role === 'host'){
     if (!cs.length){ ui(); return; }
-    if (X.AS.docId === SY.hdoc && SY.docId){   // 同じデータを開き直した：相手の未送信の変更をもらって続ける
+    if (!localShared()){ SY.base = null; SY.q = SY.q.then(() => cs.forEach(c => c.send({t: 'away'}))); }   // 共有していないデータ：相手には送らない
+    else if (X.AS.docId === SY.hdoc && SY.docId){   // 同じデータを開き直した：相手の未送信の変更をもらって続ける
       SY.base = computeDiff(null).nb; SY.log = [];
       SY.q = SY.q.then(() => cs.forEach(c => c.send({t: 'back', docId: SY.docId})));
-    } else for (const c of cs) SY.q = SY.q.then(() => sendFull(c)).catch(err => console.warn(err));   // 別のデータ：相手にも表示
+    } else for (const c of cs) SY.q = SY.q.then(() => sendFull(c)).catch(err => console.warn(err));   // 共有する別のファイル：相手にも表示
   } else if (localShared()){ for (const c of cs) SY.q = SY.q.then(() => c.send({t: 'need'})); }   // 共有中のデータに戻った：最新をもらう
   ui();
 });
 // 起動時：URL の ?join= または、再読み込み前の接続を続ける（保存したデータを開き終えてから）
 (async () => {
   const q = new URLSearchParams(location.search);
-  if (q.has('new')) for (const k of ['join', 'jtoken', 'host', 'token', 'hdoc']) ss(k, null);   // ?new：前の共有も続けない
+  if (q.has('new')) for (const k of ['join', 'jtoken', 'host', 'token', 'hdoc', 'hdocs']) ss(k, null);   // ?new：前の共有も続けない
   if (q.get('join')){
     ss('join', q.get('join')); ss('jtoken', q.get('t') || '');
     history.replaceState(null, '', location.pathname);
