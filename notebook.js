@@ -26,7 +26,7 @@ S.styles.lasso = {};
 const saveStyles = () => { lsSet('ink', {color:S.styles.ink.color, width:S.styles.ink.width, dash:S.styles.ink.dash || 'solid', ...(S.styles.ink.snap ? {snap:true} : {})}); lsSet('hlpen', S.styles.hlpen); lsSet('eraser', S.styles.eraser); };
 
 // ===== 線の形（筆圧つきの輪郭） =====
-function inkRadius(a, p){ const w = (a.width || 2) / 2; return a.pen ? w * (0.35 + 1.3 * Math.min(1, Math.max(0, p))) : w; }
+function inkRadius(a, p){ const w = (a.width || 2) / 2; return a.pen ? w * (0.55 + 0.9 * Math.min(1, Math.max(0, p))) : w; }   // 筆圧での太さの幅は 0.55〜1.45 倍（v1.0.58 で狭めた。前は 0.35〜1.65 倍で部分的に太く見えた）
 function circlePts(cx, cy, r, n){ const o = []; for (let i = 0; i < n; i++){ const t = i / n * Math.PI * 2; o.push([cx + Math.cos(t) * r, cy + Math.sin(t) * r]); } return o; }
 // 点列 → 塗りつぶしの輪郭（左側・終端の丸・右側・始端の丸）
 // 中心線：書いたとおりの点を使う（v1.0.56 で手ぶれのならしをやめた。書いている途中の線と書き終わりの線が同じ形になる）
@@ -43,8 +43,13 @@ function inkOutline(a){
   if (R.length < 2) return circlePts(R[0][0], R[0][1], inkRadius(a, R[0][2]), 14);
   const n = R.length, L = [], Rt = [], NRM = [];
   for (let i = 0; i < n; i++){
-    const a0 = R[Math.max(0, i - 1)], a1 = R[Math.min(n - 1, i + 1)];
-    const dx = a1[0] - a0[0], dy = a1[1] - a0[1], d = Math.hypot(dx, dy) || 1, nx = -dy / d, ny = dx / d, r = inkRadius(a, R[i][2]);
+    // 向きは少し離れた点どうしで決める（隣の点だけだと、手の細かい揺れで向きがぶれて輪郭が膨らむ）。点の位置は書いたまま
+    const r = inkRadius(a, R[i][2]), dd = Math.max(1, r * 1.2);
+    let j0 = i, j1 = i;
+    while (j0 > 0 && Math.hypot(R[j0][0] - R[i][0], R[j0][1] - R[i][1]) < dd) j0--;
+    while (j1 < n - 1 && Math.hypot(R[j1][0] - R[i][0], R[j1][1] - R[i][1]) < dd) j1++;
+    const a0 = R[j0], a1 = R[j1];
+    const dx = a1[0] - a0[0], dy = a1[1] - a0[1], d = Math.hypot(dx, dy) || 1, nx = -dy / d, ny = dx / d;
     L.push([R[i][0] + nx * r, R[i][1] + ny * r]); Rt.push([R[i][0] - nx * r, R[i][1] - ny * r]); NRM.push(Math.atan2(ny, nx));
   }
   const cap = (c, r, th) => { const o = []; for (let k = 1; k < 8; k++){ const t = th - k * Math.PI / 8; o.push([c[0] + Math.cos(t) * r, c[1] + Math.sin(t) * r]); } return o; };
@@ -373,8 +378,11 @@ function startStroke(e, pel, p, tool){
   };
   const minD = 0.6 / S.zoom;
   const add = ev => {
-    const [x, y] = ptFromEvent(ev, pel), pr = pen ? (ev.pressure || 0.5) : 0.5, l = a.points[a.points.length - 1];
+    const [x, y] = ptFromEvent(ev, pel), l = a.points[a.points.length - 1];
     if (l && Math.hypot(x - l[0], y - l[1]) < minD) return;
+    // 筆圧は急に跳ねることがあるので、前の点となだらかにつなぐ（0 は読めなかった値なので前の値を使う）
+    let pr = pen ? (ev.pressure > 0 ? ev.pressure : (l ? l[2] : 0.5)) : 0.5;
+    if (pen && l) pr = l[2] * 0.65 + pr * 0.35;
     a.points.push([r2(x), r2(y), r3(pr)]);
   };
   // 「止めて直線」をオンにしたときだけ、書き終わりでペンを止めると直線になる（Shift はいつでも直線）
@@ -1142,20 +1150,21 @@ async function gcFiles(){
   const used = new Set(); for (const m of await listDocs()) (m.fileKeys || []).forEach(k => used.add(k));
   if (AS.meta) (AS.meta.fileKeys || []).forEach(k => used.add(k));
   for (const k of await IDB.keys()) if (String(k).startsWith('file:') && !used.has(k)){ await IDB.del(k); AS.stored.delete(k); }
-  // 見る用 PDF（out:）は、ノートが無いか元の PDF があるノートなら消す
+  // 見る用 PDF（out:）は、ノートが無くなったら消す
   const ids = new Map(); for (const m of await listDocs()) ids.set(m.id, m); if (AS.meta) ids.set(AS.meta.id, AS.meta);
-  for (const k of await IDB.keys()) if (String(k).startsWith('out:')){ const m = ids.get(String(k).slice(4)); if (!m || (m.fileKeys || []).length) await IDB.del(k); }
+  for (const k of await IDB.keys()) if (String(k).startsWith('out:')){ const m = ids.get(String(k).slice(4)); if (!m) await IDB.del(k); }
 }
-// 元の PDF が無いノート（白紙・方眼から作ったもの）は、書き込みごと PDF にして out:<id> に置く（ドライブのフォルダに「ノート名.pdf」で出すため）
-// 書くたびには作らず、手が止まって 8 秒たったら作る。作れなくても保存は止めない
+// どのノートも、書き込みごと PDF にして out:<id> に置く（ドライブのフォルダに「ノート名.pdf」で出すため。v1.0.58 から元の PDF のノートも）
+// 書くたびには作らず、手が止まって 8 秒たったら作る。書いている途中なら待つ。作れなくても保存は止めない
 function queueOut(id, snap){
   if (AS.outSnap && AS.outSnap[id] === snap) return;
   clearTimeout(AS.outT);
   AS.outT = setTimeout(async () => {
-    if (AS.docId !== id || !S.pages.length || S.pages.some(p => p.src !== 'blank') || typeof exportPDF !== 'function') return;
+    if (AS.docId !== id || !S.pages.length || typeof exportPDF !== 'function') return;
+    if (NB.stroke || NB.pinch){ AS.outSnap && delete AS.outSnap[id]; return queueOut(id, snap); }
     const cur = snapshot();
     try {
-      const blob = await Promise.race([exportPDF(S.pages, {}), new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 30000))]);
+      const blob = await Promise.race([exportPDF(S.pages, {}), new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 90000))]);
       if (AS.docId !== id || !(await IDB.get('meta:' + id))) return;
       await IDB.put('out:' + id, blob); (AS.outSnap = AS.outSnap || {})[id] = cur;
     } catch(e){ console.warn('見る用 PDF を作れませんでした', e); }
@@ -1194,7 +1203,7 @@ async function doSave(force){
     await IDB.put('meta:' + id, meta);
     if (AS.docId === id){ lss(LS_OPEN, id); AS.last = sig + shareSig; if (TABS.has(id) && TABS.title(id) !== meta.title) TABS.setTitle(id, meta.title); }
     const ks = meta.fileKeys.join(','); if (ks !== AS.keys){ AS.keys = ks; await gcFiles(); }
-    if (!meta.fileKeys.length && S.pages.every(p => p.src === 'blank')) queueOut(id, snap);
+    queueOut(id, snap);
   } catch(e){ console.warn('自動保存できませんでした', e); }
 }
 async function restoreSession(rec, id){
@@ -1227,7 +1236,7 @@ async function restoreSession(rec, id){
     AS.docId = id; AS.meta = (await IDB.get('meta:' + id)) || {id, created:Date.now()}; AS.thumbAt = Date.now(); AS.keys = (AS.meta.fileKeys || []).join(',');
     lss(LS_OPEN, id);
     renderAll();
-    if (S.pages.length && S.pages.every(p => p.src === 'blank')) IDB.get('out:' + id).then(b => { if (!b) queueOut(id, ''); }).catch(() => {});   // 前の版で作ったノートにも見る用 PDF を
+    if (S.pages.length) IDB.get('out:' + id).then(b => { if (!b) queueOut(id, ''); }).catch(() => {});   // 前の版で作ったノートにも見る用 PDF を
     if (S.cur) setTimeout(() => scrollToPage(S.cur), 50);
     dispatchEvent(new CustomEvent('margin:docopen', {detail:AS.meta}));
     return true;

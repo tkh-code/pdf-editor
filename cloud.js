@@ -2,7 +2,8 @@
 // ・この端末の IndexedDB はそのまま使い（すぐ開ける控え）、変わったデータをドライブの「very goodnote」フォルダへ送る
 // ・ドライブ側で増えた・変わった・消えたデータは、この端末にも取り込む（別の端末で書いたノートも一覧に出る）
 // ・データ 1 件（doc:/meta:/file:/audio:/folders）＝ドライブのファイル 1 つ
-//   - 元の PDF（file: のうち PDF）だけ「very goodnote」フォルダに「ノート名.pdf」で置く（キーは appProperties.vgnk）
+//   - 書き込みごとの PDF（out:）だけ「very goodnote」フォルダに「ノート名.pdf」で置く（キーは appProperties.vgnk）
+//     v1.0.57 までは元の PDF（file:）をフォルダに置いていた → 書き込みが見えないので、out: ができたノートから元の PDF を隠し場所へ移す
 //   - 書き込み・一覧用・録音・画像などはアプリ専用の隠し場所（appDataFolder、ファイル名＝キー）に置き、ドライブの画面には出さない
 //   - v1.0.43 でフォルダにキー名のまま置いたファイルは、取り込んでから新しい置き方で送り直し、ごみ箱へ移す
 // ・権限は drive.file（このアプリが作ったファイルだけ読み書きできる。ほかのドライブのファイルは見えない）
@@ -159,35 +160,30 @@ async function listIn(q, space){
   return out;
 }
 async function listRemote(){
-  const rem = {}, old = {};
+  const rem = {}, old = {}, legacy = {};
   const add = (o, k, f, sp) => { if (!o[k] || +f.version > +o[k].v) o[k] = {id:f.id, v:String(f.version), type:f.mimeType, name:f.name, sp}; };
   for (const f of await listIn(`'appDataFolder' in parents and trashed=false`, 'appDataFolder')) if (SYNC_RE.test(f.name)) add(rem, f.name, f, 'app');
   for (const f of await listIn(`'${C.folder}' in parents and trashed=false`, 'drive')){
     const k = f.appProperties && f.appProperties.vgnk;
-    if (k && SYNC_RE.test(k)) add(rem, k, f, 'pdf');
+    if (k && k.startsWith('file:')) add(legacy, k, f, 'pdf');   // 前の版でフォルダに置いた元の PDF
+    else if (k && SYNC_RE.test(k)) add(rem, k, f, 'pdf');
     else if (SYNC_RE.test(f.name) && f.appProperties && f.appProperties.vgn) add(old, f.name, f, 'old');
   }
-  return {rem, old};
+  for (const [k, f] of Object.entries(legacy)) if (!rem[k]) rem[k] = f;   // 隠し場所にまだ無ければ、フォルダのものを使う
+  return {rem, old, legacy};
 }
 // PDF のファイル名：ノート名.pdf（1 冊に PDF が複数あれば 2 つ目から「 (2)」）
-const isPdf = (k, v) => (k.startsWith('file:') || k.startsWith('out:')) && v instanceof Blob && /pdf/i.test(v.type || '');
+const isPdf = (k, v) => k.startsWith('out:') && v instanceof Blob && /pdf/i.test(v.type || '');
 const clean = t => String(t || '無題').replace(/\.pdf$/i, '').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').trim().slice(0, 120) || '無題';
 let NAMES = null;
 async function pdfNames(){
   if (NAMES) return NAMES;
-  const mp = new Map(), metas = [];
+  const mp = new Map(), metas = [], used = new Map();
   for (const k of await raw.keys()) if (String(k).startsWith('meta:')){ const m = await raw.get(k); if (m && m.id) metas.push(m); }
   metas.sort((a, b) => (a.created || 0) - (b.created || 0));
-  for (const m of metas){
-    let i = 0;
-    for (const fk of m.fileKeys || []){
-      if (mp.has(fk)) continue;
-      const r = C.remote[fk]; let pdf = !!(r && r.sp === 'pdf');
-      if (!r || !r.sp){ const v = await raw.get(fk).catch(() => null); pdf = isPdf(fk, v); }
-      if (!pdf) continue;
-      i++; mp.set(fk, clean(m.title || m.fileName) + (i > 1 ? ' (' + i + ')' : '') + '.pdf');
-    }
-    if (!i) mp.set('out:' + m.id, clean(m.title || m.fileName) + '.pdf');   // 元の PDF が無いノートは、書き込みごとの PDF を同じ名前で
+  for (const m of metas){   // 同じ名前のノートが複数あれば 2 つ目から「 (2)」
+    const b = clean(m.title || m.fileName), n = (used.get(b) || 0) + 1; used.set(b, n);
+    mp.set('out:' + m.id, b + (n > 1 ? ' (' + n + ')' : '') + '.pdf');
   }
   return (NAMES = mp);
 }
@@ -273,6 +269,14 @@ async function run(){
         if (C.remote[k] && C.remote[k].id === o.id) delete C.remote[k];
       }
       for (const k of Object.keys(C.remote)) if (!C.remote[k].sp && !rem[k]) delete C.remote[k];
+      // 前の版でフォルダに置いた元の PDF：書き込みごとの PDF（out:）がこの端末にあるノートから、隠し場所へ送り直してフォルダからはごみ箱へ
+      { const own = new Map(); for (const k of await raw.keys()) if (String(k).startsWith('meta:')){ const m = await raw.get(k); for (const fk of (m && m.fileKeys) || []) own.set(fk, m.id); }
+        for (const [k, f] of Object.entries(L.legacy || {})){
+          if (rem[k] && rem[k].id !== f.id){ if (!C.oldTrash.includes(f.id)) C.oldTrash.push(f.id); continue; }   // 隠し場所に送り済み
+          const id = own.get(k); if (!id || !(await raw.get('out:' + id)) || !(await raw.get(k))) continue;
+          if (!C.oldTrash.includes(f.id)) C.oldTrash.push(f.id);
+          delete C.remote[k]; delete rem[k]; C.pending.add(k);
+        } }
       saveQ();
       // この端末にだけあるデータ（ログイン前に作ったノートなど）も送る
       for (const k of await raw.keys()) if (SYNC_RE.test(k) && !rem[k] && !C.remote[k]) C.pending.add(k);
