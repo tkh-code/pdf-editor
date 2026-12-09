@@ -1235,7 +1235,7 @@ async function renderLib(){
   if (!list.length && !folders.length){ box.innerHTML = ''; return; }
   const shown = cur ? list.filter(m => m.folder === cur) : list;
   const cnt = f => list.filter(m => m.folder === f).length;
-  box.innerHTML = `<div class="lib-head"><b>保存したデータ</b><span>${list.length} 件・この端末に自動で保存されます</span></div>
+  box.innerHTML = `<div class="lib-head"><b>保存したデータ</b><span>${list.length} 件・${window.CLOUD && CLOUD.email ? 'Google ドライブに自動で保存されます' : 'この端末に自動で保存されます'}</span></div>
     <div class="lib-folders">
       <button class="lib-fd${cur ? '' : ' on'}" data-fd="">すべて <i>${list.length}</i></button>
       ${folders.map(f => `<button class="lib-fd${f === cur ? ' on' : ''}" data-fd="${esc(f)}">${ICO.dir}${esc(f)} <i>${cnt(f)}</i></button>`).join('')}
@@ -1388,6 +1388,16 @@ window.NBX = {AS, IDB, NB, _call, polyD, inkOutline, LIB:{ready:LIB_READY, autos
     TABS.add(id); setTimeout(() => TABS.render(), 0);
   },
   openDoc,
+  // ドライブから取り込んだ中身で、開いているデータを開き直す（取り込んだ直後は保存し直さない）
+  async reloadDoc(id){
+    if (AS.docId !== id || !S.pages.length) return;
+    const rec = await IDB.get('doc:' + id); if (!rec) return;
+    const y = (document.getElementById('viewer') || {}).scrollTop || 0;
+    if (await restoreSession(rec, id)){
+      const v = document.getElementById('viewer'); if (v) setTimeout(() => { v.scrollTop = y; }, 80);
+      const SY = window.SYNC; AS.last = S.fileName + '|' + S.dirty + '|' + snapshot() + (SY ? (SY.role || '') + SY.code + (SY.hdoc || '') : '');
+    }
+  },
   async ensureId(){ if (!AS.docId && S.pages.length) await autosave(true); return AS.docId; },
   async shareOff(){ if (AS.meta && AS.meta.share){ AS.meta.share.on = false; AS.last = ''; await IDB.put('meta:' + AS.docId, AS.meta).catch(() => {}); } },
 }};
