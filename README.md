@@ -126,7 +126,7 @@ btest	30.py`、画像は `確認_261208`）。iPad 実機（Safari の録音は 
 2. 「API とサービス」→「ライブラリ」で **Google Drive API** を有効にする。
 3. 「OAuth 同意画面」で User Type を **内部** にし、アプリ名「very goodnote」とサポートメールを入れて保存する（スコープの追加は不要）。
 4. 「認証情報」→「認証情報を作成」→「OAuth クライアント ID」→ 種類「ウェブ アプリケーション」。承認済みの JavaScript 生成元に `https://tkh-code.github.io` と `http://127.0.0.1:8765`・`http://localhost:8765` を入れる。
-5. 出てきたクライアント ID（`…apps.googleusercontent.com`、秘密の情報ではない）を `cloud.js` の `CLIENT_ID` に入れる。
+5. 出てきたクライアント ID（`…apps.googleusercontent.com`、秘密の情報ではない）を `cloud.js` の `CLIENT_ID` に入れる。（2026-12-09 設定済み：プロジェクト very goodnote、対象は内部）
 
 試験：`%TEMP%
 btest	40.py`（引数 chromium／webkit）。模擬のログインと模擬ドライブで、端末 A→B の受け渡し、開いたままの取り込み、新しい端末での復元、削除の反映、期限切れ→再接続を確かめる。

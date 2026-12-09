@@ -10,7 +10,7 @@ const X = window.NBX; if (!X) return;
 const {IDB, AS, LIB} = X;
 
 // Google Cloud で作った OAuth クライアント ID（README「アカウント（Google ドライブ保存）の準備」）
-const CLIENT_ID = '';
+const CLIENT_ID = '1081100500842-jau5lt8i3b9ur15l1e01opo39l1bs0lk.apps.googleusercontent.com';
 const SCOPE = 'https://www.googleapis.com/auth/drive.file openid email';
 const FOLDER = 'very goodnote';
 const DRV = 'https://www.googleapis.com/drive/v3/', UP = 'https://www.googleapis.com/upload/drive/v3/files';
