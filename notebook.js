@@ -1251,7 +1251,8 @@ function queueOut(id, snap){
   clearTimeout(AS.outT);
   AS.outT = setTimeout(async () => {
     if (AS.docId !== id || !S.pages.length || typeof exportPDF !== 'function') return;
-    if (NB.stroke || NB.pinch){ AS.outSnap && delete AS.outSnap[id]; return queueOut(id, snap); }
+    // 作っている間（数秒）はページの描画が後回しになり止まって見えるので、操作が 20 秒止まってから作る（v1.0.66）
+    if (NB.stroke || NB.pinch || (typeof UI === 'object' && performance.now() - UI.t < 20000)){ AS.outSnap && delete AS.outSnap[id]; return queueOut(id, snap); }
     const cur = snapshot();
     try {
       const blob = await Promise.race([exportPDF(S.pages, {}), new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 90000))]);

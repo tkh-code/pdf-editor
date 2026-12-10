@@ -7,7 +7,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="very goodnote"><meta name="apple-mobile-web-app-status-bar-style" content="default"><meta name="theme-color" content="#ffffff">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="notebook.css?v=20261210b">
+<link rel="stylesheet" href="notebook.css?v=20261210c">
 <style>
 @font-face{font-family:"PE Gothic";src:url(fonts/BIZUDPGothic-Regular.ttf) format("truetype");font-weight:400;font-display:swap}
 @font-face{font-family:"PE Gothic";src:url(fonts/BIZUDPGothic-Bold.ttf) format("truetype");font-weight:700;font-display:swap}
@@ -186,7 +186,7 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
 #dwSetup summary{cursor:pointer;color:var(--sel)}
 #dwSetup ol{margin:6px 0 0;padding-left:20px;line-height:1.7}
 </style>
-<link rel="stylesheet" href="app.css?v=20261210b">
+<link rel="stylesheet" href="app.css?v=20261210c">
 </head>
 <body>
 <div id="app">
@@ -425,8 +425,8 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
 
 <script>
 'use strict';
-const APP_VER = '20261210b';
-const APP_INFO = {ver:'v1.0.65', date:'2026-12-10 15:37'};   // 公開のたびにバージョンと更新日時を上げる
+const APP_VER = '20261210c';
+const APP_INFO = {ver:'v1.0.66', date:'2026-12-10 15:58'};   // 公開のたびにバージョンと更新日時を上げる
 // ボタン・パネルの大きさ（端末ごと）。PC は既定で少し小さく
 (function(){ const def = matchMedia('(pointer:coarse)').matches ? '1' : '0.85';
   const set = v => { document.documentElement.style.setProperty('--ui', v); try{ localStorage.setItem('margin.ui', v); }catch(e){} };
@@ -494,21 +494,37 @@ function call(cmd, args, transfer){
 // ページ画像（同じ条件の描画は使い回す）
 const imgCache = new Map(), imgWait = new Map();
 function renderKey(p, scale){ return [p.src, p.index ?? 0, p.rot, scale.toFixed(3), p.bw, p.bh].join('|'); }
-function pageImage(p, scale){
+// 描画の順番待ち（v1.0.66）：速くスクロールすると通り過ぎたページの描画が全部たまり、いま見ているページが何秒も出ず止まって見えた。
+// 新しい依頼から先に描き、もう要らなくなった（画面から外れた）依頼は描かずに捨てる。同時に頼むのは 2 件まで
+const rq = []; let rqRun = 0;
+function rqPump(){
+  while (rqRun < 2 && rq.length){
+    const j = rq.pop();
+    if (j.wants.length && !j.wants.some(w => w())){ imgWait.delete(j.key); j.reject(new Error('skip')); continue; }
+    rqRun++;
+    call('render', j.args).then(j.resolve, j.reject).finally(() => { rqRun--; rqPump(); });
+  }
+}
+function pageImage(p, scale, want){
   const key = renderKey(p, scale);
   if (imgCache.has(key)) return Promise.resolve(imgCache.get(key));
-  if (!imgWait.has(key)) imgWait.set(key, call('render', {src:p.src, index:p.index ?? 0, rot:p.rot, scale, w:p.bw, h:p.bh}).then(bytes => {
+  const w = imgWait.get(key);
+  if (w){ if (w.job){ const i = rq.indexOf(w.job); if (want) w.job.wants.push(want); else w.job.wants = []; if (i >= 0){ rq.splice(i, 1); rq.push(w.job); } } return w; }
+  const job = {key, wants: want ? [want] : [], args: {src:p.src, index:p.index ?? 0, rot:p.rot, scale, w:p.bw, h:p.bh}};
+  const pr = new Promise((res, rej) => { job.resolve = res; job.reject = rej; }).then(bytes => {
     const url = URL.createObjectURL(new Blob([bytes], {type:'image/png'}));
     imgCache.set(key, url); imgWait.delete(key);
-    if (imgCache.size > 400){ const k = imgCache.keys().next().value; URL.revokeObjectURL(imgCache.get(k)); imgCache.delete(k); }
+    if (imgCache.size > 40){   // 400 枚持つと拡大した大きな画像でメモリが足りなくなる（v1.0.66）
+      const k = imgCache.keys().next().value; URL.revokeObjectURL(imgCache.get(k)); imgCache.delete(k); }
     return url;
-  }));
-  return imgWait.get(key);
+  }, e => { imgWait.delete(key); throw e; });
+  pr.job = job; imgWait.set(key, pr); rq.push(job); rqPump();
+  return pr;
 }
 function loadImg(img, p, scale){
   const key = renderKey(p, scale); if (img.dataset.key === key) return;
   img.dataset.key = key;
-  pageImage(p, scale).then(url => {
+  pageImage(p, scale, () => img.dataset.key === key && img.isConnected).then(url => {
     if (img.dataset.key !== key) return;
     if (!img.getAttribute('src')){ img.src = url; return; }
     const im = new Image(), swap = () => { if (img.dataset.key === key) img.src = url; }; im.src = url; (im.decode ? im.decode() : Promise.resolve()).then(swap, swap);
@@ -534,7 +550,9 @@ function snapshot(){
   if (!Array.isArray(S.pages)) return JSON.stringify({pages:S.pages, marks:S.marks});
   return '{"pages":[' + S.pages.map(pageJSON).join(',') + ']' + (S.marks === undefined ? '' : ',"marks":' + JSON.stringify(S.marks)) + '}';
 }
-function pushUndo(){ S.undo.push(snapshot()); if (S.undo.length > 100) S.undo.shift(); S.redo = []; S.dirty = true; updateButtons(); }
+// 元に戻す記録は文書まるごとの文字列なので、書き込みが多いと 100 回分で数百 MB になり iPad が止まる。合計 24M 文字（約 50MB）までにする（v1.0.66）
+function trimUndo(){ let n = 0; for (const s of S.undo) n += s.length; while (S.undo.length > 100 || (S.undo.length > 1 && n > 24e6)) n -= S.undo.shift().length; }
+function pushUndo(){ S.undo.push(snapshot()); trimUndo(); S.redo = []; S.dirty = true; updateButtons(); }
 function restore(json){ const o = JSON.parse(json); S.pages = o.pages; S.marks = o.marks || []; S.sel = null; S.selPages = new Set([...S.selPages].filter(id => pageById(id))); renderAll(); }
 function undo(){ if (!S.undo.length) return; S.redo.push(snapshot()); restore(S.undo.pop()); updateButtons(); }
 function redo(){ if (!S.redo.length) return; S.undo.push(snapshot()); restore(S.redo.pop()); updateButtons(); }
@@ -662,7 +680,7 @@ function renderThumbs(){
   if (window.PGV && PGV.isOpen) PGV.refresh();   // ページ一覧も合わせる
 }
 
-let pageObs;
+let pageObs, farObs;
 function renderPages(){
   const keepTop = viewer.scrollTop;
   pagesEl.innerHTML = '';
@@ -672,8 +690,14 @@ function renderPages(){
     if (e.isIntersecting){
       loadImg(el.querySelector('img'), p, Math.min(4, S.zoom * (window.devicePixelRatio||1)));
       if (SPAN_T(S.tool)) loadSpans(p, el);
-    }
+    } else { const img = el.querySelector('img'); if (img && !img.getAttribute('src')) img.dataset.key = ''; }   // 描く前に通り過ぎたページは描かない
   }), {root: viewer, rootMargin: '800px'});
+  // 画面から遠く離れたページの画像は手放す（多いページを拡大して見ていくと、画像がたまって iPad が重くなり止まる。v1.0.66）
+  farObs?.disconnect();
+  farObs = new IntersectionObserver(es => es.forEach(e => {
+    if (e.isIntersecting) return;
+    const img = e.target.querySelector('img'); if (img && img.getAttribute('src')){ img.removeAttribute('src'); img.dataset.key = ''; }
+  }), {root: viewer, rootMargin: '2400px'});
   S.pages.forEach((p, i) => {
     const [w,h] = vis(p);
     const el = document.createElement('div');
@@ -682,7 +706,7 @@ function renderPages(){
     el.innerHTML = `<span class="pno">${i+1} / ${S.pages.length}</span><img alt=""><div class="layer"></div>`;
     pagesEl.appendChild(el);
     renderLayer(p, el);
-    pageObs.observe(el);
+    pageObs.observe(el); farObs.observe(el);
   });
   viewer.scrollTop = keepTop;
   $('#zoomLabel').textContent = Math.round(S.zoom*100) + '%';
@@ -2695,14 +2719,14 @@ setTool('select'); updateButtons();
 $('#stMsg').textContent = 'PDFエンジンを準備中…（初回は10秒ほどかかります）';
 fontReady('gothic');
 </script>
-<script src="notebook.js?v=20261210b"></script>
-<script src="sync.js?v=20261210b"></script>
-<script src="support.js?v=20261210b"></script>
-<script src="extras.js?v=20261210b"></script>
-<script src="cloud.js?v=20261210b"></script>
-<script src="bake.js?v=20261210b"></script>
-<script src="pgview.js?v=20261210b"></script>
-<script src="toolbox.js?v=20261210b"></script>
+<script src="notebook.js?v=20261210c"></script>
+<script src="sync.js?v=20261210c"></script>
+<script src="support.js?v=20261210c"></script>
+<script src="extras.js?v=20261210c"></script>
+<script src="cloud.js?v=20261210c"></script>
+<script src="bake.js?v=20261210c"></script>
+<script src="pgview.js?v=20261210c"></script>
+<script src="toolbox.js?v=20261210c"></script>
 <script>
 // 新しい版の知らせ：開いたままの画面（iPad など）が古い版のまま動き続けないように
 (function(){
