@@ -19,6 +19,7 @@ const NB = {pencilOnly: ls('pencilOnly', false), penSeen: ls('penSeen', false), 
 
 // ---- 道具の設定 ----
 Object.assign(S.styles.ink, ls('ink', {}));
+if (!ls('snapReset1', false)){ delete S.styles.ink.snap; const o = ls('ink', null); if (o){ delete o.snap; lsSet('ink', o); } lsSet('snapReset1', true); }   // v1.0.64：分かりにくかった「止めて直線」がオンのまま残り、勝手に直線になっていたので一度切る
 S.styles.hlpen = {color:'#ffe600', width:10, opacity:0.4, ...ls('hlpen', {})};
 S.styles.eraser = {r:12, mode:'stroke', ...ls('eraser', {})};
 S.styles.lasso = {};
@@ -223,6 +224,8 @@ pagesEl.addEventListener('pointerdown', e => {
     NB.touches.add(e.pointerId);
     const end = ev => { if (ev.pointerId !== e.pointerId) return; NB.touches.delete(e.pointerId); removeEventListener('pointerup', end); removeEventListener('pointercancel', end); };
     addEventListener('pointerup', end); addEventListener('pointercancel', end);
+    // ペンで書いている間の指・手のひらは無視（2 か所触れるとピンチ扱いで線が消える・途中で切れる原因だった。v1.0.64）
+    if (NB.penActive){ e.stopImmediatePropagation(); e.preventDefault(); return; }
     if (NB.pinch || NB.touches.size > 1){ NB.stroke?.cancel(); e.stopImmediatePropagation(); return; }
     // 指はスクロール専用。選択の道具でも、指でつかめるのは選んである注釈（とそのつまみ）だけ。
     // 選んでいない線の上から指を動かすとスクロールになる（手書きの多いノートで、指で線をつかんでしまいスクロールできなかった）。指で軽くたたくと選べる
@@ -273,7 +276,7 @@ viewer.addEventListener('touchmove', e => {
 }, {passive:false});
 const touchEnd = e => {
   if (NB.pinch && e.touches.length < 2){ endPinch(); const t = e.touches[0]; if (t) NB.pan = {id:t.identifier, x:t.clientX, y:t.clientY, sl:viewer.scrollLeft, st:viewer.scrollTop}; }
-  if (!e.touches.length){ NB.pan = null; lockScroll(false); }
+  if (!e.touches.length){ NB.pan = null; if (!NB.penActive) lockScroll(false); }
 };
 // ピンチ中と、ピンチのあと指が残っている間は、ブラウザのスクロールを止める。
 // 止めないと、1 本目の指で始まったスクロールや残った指のスクロールが自前の移動と二重にかかり、ページが指の倍動いたり変な所へ飛んだりする
@@ -385,7 +388,7 @@ function liveCanvas(pel, p){
 }
 function startStroke(e, pel, p, tool){
   const st = S.styles[tool], hl = tool === 'hlpen', pen = e.pointerType === 'pen';
-  const a = {type:'ink', v:2, points:[], color:st.color, width:st.width, pen: pen && !hl, tol: Math.round(0.8 / S.zoom * 1000) / 1000};   // tol：ぶれを除く幅（書いたときの画面で 0.8 画素）
+  const a = {type:'ink', v:2, points:[], color:st.color, width:st.width, pen: pen && !hl, tol: Math.round(0.8 / S.zoom * 1000) / 1000};   // tol：ぶれを除く幅（書いたときの画面で 0.8 画素。0.35 にするとふちがギザギザに戻るのを v1.0.64 で確認）
   if (!hl && st.dash && st.dash !== 'solid') a.dash = st.dash;
   if (hl){ a.opacity = st.opacity; a.hl = true; if (st.stack) a.stack = true; }
   if (a.layer === undefined) a.layer = S.layer || '';
@@ -447,6 +450,22 @@ function startStroke(e, pel, p, tool){
   };
   add(e); arm(...ptFromEvent(e, pel)); draw();
   NB.penActive = pen;
+  const lk = pen && viewer.offsetWidth - viewer.clientWidth < 2;   // スクロールバーが重なって出る端末（iPad）だけ。PC は幅が変わって図面が動くのでしない
+  if (lk) lockScroll(true);   // 手のひらで画面が動いて線がずれないように
+  // Safari が途中で pointercancel を出しても線を切らず、ペンのタッチ（touchmove）で続きを書く（v1.0.64）
+  let tmode = false, tT = 0;
+  const tmv = ev => {
+    const t = [...ev.changedTouches].find(q => q.touchType === 'stylus') || (!pen ? ev.changedTouches[0] : null); if (!t) return;
+    ev.preventDefault(); clearTimeout(tT);
+    const o = {clientX:t.clientX, clientY:t.clientY, pressure:t.force || 0, shiftKey:false};
+    add(o); if (!raf) raf = requestAnimationFrame(draw);
+  };
+  const tend = ev => { if ([...ev.changedTouches].some(q => q.touchType === 'stylus' || !pen)) finish(false); };
+  const toTouch = () => {
+    tmode = true; removeEventListener('pointermove', mv); removeEventListener('pointerup', up); removeEventListener('pointercancel', cc);
+    addEventListener('touchmove', tmv, {passive:false, capture:true}); addEventListener('touchend', tend, true); addEventListener('touchcancel', tend, true);
+    tT = setTimeout(() => finish(false), 400);   // 続きが来なければ、そこまでで残す
+  };
   const mv = ev => {
     if (ev.pointerId !== e.pointerId) return;
     const [x, y] = ptFromEvent(ev, pel);
@@ -463,6 +482,8 @@ function startStroke(e, pel, p, tool){
   const finish = cancel => {
     removeEventListener('pointermove', mv); removeEventListener('pointerup', up); removeEventListener('pointercancel', cc);
     clearTimeout(holdT); cancelAnimationFrame(raf); sv.remove(); NB.penActive = false; NB.stroke = null;
+    if (tmode){ tmode = false; clearTimeout(tT); removeEventListener('touchmove', tmv, {capture:true}); removeEventListener('touchend', tend, true); removeEventListener('touchcancel', tend, true); }
+    if (lk && !NB.pinch && !NB.touches.size) lockScroll(false);
     window.NBX?.onLive?.(p.id, null);
     if (cancel || !a.points.length) return;
     if (straight) a.points = [a.points[0], straight];
@@ -471,7 +492,7 @@ function startStroke(e, pel, p, tool){
     renderLayer(p); renderThumbBadge(p); updateButtons();
   };
   const up = ev => { if (ev.pointerId === e.pointerId) finish(false); };
-  const cc = ev => { if (ev.pointerId === e.pointerId) finish(a.points.length < 3); };
+  const cc = ev => { if (ev.pointerId !== e.pointerId) return; if (pen && !straight) return toTouch(); finish(a.points.length < 3); };
   NB.stroke = {cancel: () => finish(true)};
   addEventListener('pointermove', mv); addEventListener('pointerup', up); addEventListener('pointercancel', cc);
 }
