@@ -151,8 +151,8 @@ function paperSVG(kind, W, H){
 // ===== 本体の関数を包む =====
 const _renderLayer = window.renderLayer;
 window.renderLayer = function(p, el){
+  el = el || pageEl(p.id); if (!el || layerLazy(el)) return;
   _renderLayer(p, el);
-  el = el || pageEl(p.id); if (!el) return;
   const layer = el.querySelector('.layer'); if (!layer) return;
   if (p.paper && p.paper !== 'plain'){
     const [W, H] = vis(p), sv = document.createElementNS(SVGNS, 'svg');
@@ -170,22 +170,34 @@ window.setTool = function(t){
   syncViewer(); renderPenBar();
 };
 const _exportSpec = window.exportSpec;
+// 手書きの輪郭は線ごとに覚えておき、変わった線だけ計算し直す。途中で何度か手を離して画面を止めない
+// （書き込みの多いノートでは、ドライブ用 PDF を作るたびに全部の線を計算して数秒止まっていた。v1.0.67）
+const outMemo = new WeakMap();
+function outlineOf(o){
+  const src = SPEC_SRC.get(o), k = [o.points.length, o.width, o.pen, o.v, o.tol, o.color].join('|'), c = src && outMemo.get(src);
+  if (c && c.p === src.points && c.k === k) return c;
+  const r = {p: src ? src.points : null, k, outline: inkOutline(o).map(q => [r2(q[0]), r2(q[1])]), points: o.points.map(q => [q[0], q[1]])};
+  if (src) outMemo.set(src, r); return r;
+}
 window.exportSpec = async function(pages, opts){
   const spec = await _exportSpec(pages, opts);
-  spec.pages.forEach((sp, k) => {
-    const p = pages[k];
+  let t0 = performance.now();
+  for (let k = 0; k < spec.pages.length; k++){
+    if (performance.now() - t0 > 30){ await new Promise(r => setTimeout(r, 0)); t0 = performance.now(); }
+    const sp = spec.pages[k], p = pages[k];
     if (p && p.paper && p.paper !== 'plain') sp.paper = p.paper;
     sp.annotations = sp.annotations.filter(o => !S.hideLayers.has(o.layer || ''));
     for (const o of sp.annotations){
+      if (performance.now() - t0 > 30){ await new Promise(r => setTimeout(r, 0)); t0 = performance.now(); }
       if (o.type === 'ink' && o.hl){ o.points = inkCenter(o).map(q => [r2(q[0]), r2(q[1])]); if (o.points.length === 1) o.points.push([o.points[0][0] + 0.01, o.points[0][1]]); delete o.pen; if (!o.stack) o.flat = true; continue; }
       if (o.type === 'highlight' && !o.stack){ o.flat = true; continue; }
       if (o.type === 'ink' && inkDashed(o)){ o.points = inkCenter(o).map(q => [r2(q[0]), r2(q[1])]); continue; }
-      if (o.type === 'ink' && o.v === 2){ o.outline = inkOutline(o).map(q => [r2(q[0]), r2(q[1])]); o.points = o.points.map(q => [q[0], q[1]]); }
+      if (o.type === 'ink' && o.v === 2){ const m = outlineOf(o); o.outline = m.outline; o.points = m.points; }
     }
     // 蛍光ペンはペンの下に
     const rank = o => (['whiteout', 'redact', 'edittext'].includes(o.type) ? 0 : (o.type === 'ink' && o.hl) || o.type === 'highlight' ? 1 : 2);
     sp.annotations = sp.annotations.map((o, i) => [o, i]).sort((x, y) => rank(x[0]) - rank(y[0]) || x[1] - y[1]).map(x => x[0]);
-  });
+  }
   return spec;
 };
 const _updateButtons = window.updateButtons;
@@ -1221,13 +1233,17 @@ async function makeThumb(){
   try { if (p.src !== 'blank') g.drawImage(await load(await lim(pageImage(p, sc * 1.5), 6000)), 0, 0, cv.width, cv.height); } catch(e){}
   const el = pageEl(p.id);
   if (el){
+    if (el._ldirty || !el.querySelector('.layer')?.firstChild){ const nr = el._near; el._near = true; renderLayer(p, el); el._near = nr; }   // 離れていて描いていないページも、サムネイル用に描く
     const r0 = el.getBoundingClientRect(), k = r0.width ? cv.width / r0.width : 0;
+    // 線ごとに画像にすると数百本で数秒かかるので、1 枚の SVG にまとめて 1 回で描く（v1.0.67）
+    let body = '';
     if (k) for (const sv of el.querySelectorAll('svg')){
       if (sv.classList.contains('sy-rlive') || sv.closest('button')) continue;
       const r = sv.getBoundingClientRect(); if (!r.width || !r.height) continue;
-      const c = sv.cloneNode(true); c.setAttribute('xmlns', 'http://www.w3.org/2000/svg'); c.setAttribute('width', r.width); c.setAttribute('height', r.height);
-      try { g.drawImage(await load('data:image/svg+xml;charset=utf-8,' + encodeURIComponent(new XMLSerializer().serializeToString(c))), (r.left - r0.left) * k, (r.top - r0.top) * k, r.width * k, r.height * k); } catch(e){}
+      const c = sv.cloneNode(true); c.removeAttribute('style'); c.setAttribute('x', r.left - r0.left); c.setAttribute('y', r.top - r0.top); c.setAttribute('width', r.width); c.setAttribute('height', r.height);
+      body += new XMLSerializer().serializeToString(c);
     }
+    if (body) try { g.drawImage(await load('data:image/svg+xml;charset=utf-8,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${r0.width}" height="${r0.height}" viewBox="0 0 ${r0.width} ${r0.height}">${body}</svg>`)), 0, 0, cv.width, cv.height); } catch(e){}
   }
   return cv.toDataURL('image/jpeg', 0.8);
 }
@@ -1261,6 +1277,9 @@ function queueOut(id, snap){
     } catch(e){ console.warn('見る用 PDF を作れませんでした', e); }
   }, 8000);
 }
+// 前回保存したときと同じかを、ページごとの文字列で比べる（ノート全体の文字列を作って比べると、書き込みが多いと毎回数百 ms かかる。v1.0.67）
+function saveSig(){ const SY = window.SYNC, u = undoSnap(); return {u, head: S.fileName + '|' + S.dirty + '|' + (u.tail || '') + (SY ? (SY.role || '') + SY.code + (SY.hdoc || '') + (SY.hdocs || []).join() : '')}; }
+function sameSig(a, b){ return !!(a && b && a.u && b.u && a.head === b.head && a.u.parts && b.u.parts && a.u.parts.length === b.u.parts.length && a.u.parts.every((x, i) => x === b.u.parts[i])); }
 // 保存（force：変わっていなくてもサムネイルまで作り直す）。同時に走らないよう 1 本にまとめる
 function autosave(force){
   if (AS.busy) return AS.busy.then(() => force ? autosave(force) : undefined);
@@ -1270,9 +1289,9 @@ function autosave(force){
 async function doSave(force){
   if (AS.off || !S.pages.length) return;
   try {
-    const snap = snapshot(), sig = S.fileName + '|' + S.dirty + '|' + snap;
-    const SY = window.SYNC, shareSig = SY ? (SY.role || '') + SY.code + (SY.hdoc || '') + (SY.hdocs || []).join() : '';
-    if (sig + shareSig === AS.last && AS.docId && !force) return;
+    const SY = window.SYNC, sg = saveSig();
+    if (sameSig(sg, AS.last) && AS.docId && !force) return;
+    const snap = String(sg.u);
     if (!AS.docId){ AS.docId = newId(); AS.meta = {id:AS.docId, created:Date.now()}; const fd = lsg(LS_FOLDER); if (fd) AS.meta.folder = fd; }
     const id = AS.docId, meta = AS.meta;
     const files = [], seen = new Set();
@@ -1292,7 +1311,7 @@ async function doSave(force){
     if (SY && SY.role === 'host' && SY.code && SY.isHostDoc && SY.isHostDoc(id)) meta.share = {code:SY.code, token:SY.token, on:true};
     if (SY && SY.role === 'guest' && SY.code && SY.curShared && SY.curShared()) meta.join = {code:SY.code, token:SY.token};
     await IDB.put('meta:' + id, meta);
-    if (AS.docId === id){ lss(LS_OPEN, id); AS.last = sig + shareSig; if (TABS.has(id) && TABS.title(id) !== meta.title) TABS.setTitle(id, meta.title); }
+    if (AS.docId === id){ lss(LS_OPEN, id); AS.last = sg; if (TABS.has(id) && TABS.title(id) !== meta.title) TABS.setTitle(id, meta.title); }
     const ks = meta.fileKeys.join(','); if (ks !== AS.keys){ AS.keys = ks; await gcFiles(); }
     queueOut(id, snap);
   } catch(e){ console.warn('自動保存できませんでした', e); }
@@ -1562,7 +1581,7 @@ window.NBX = {AS, IDB, NB, _call, polyD, inkOutline, LIB:{ready:LIB_READY, autos
     const y = (document.getElementById('viewer') || {}).scrollTop || 0;
     if (await restoreSession(rec, id)){
       const v = document.getElementById('viewer'); if (v) setTimeout(() => { v.scrollTop = y; }, 80);
-      const SY = window.SYNC; AS.last = S.fileName + '|' + S.dirty + '|' + snapshot() + (SY ? (SY.role || '') + SY.code + (SY.hdoc || '') + (SY.hdocs || []).join() : '');
+      AS.last = saveSig();
     }
   },
   async ensureId(){ if (!AS.docId && S.pages.length) await autosave(true); return AS.docId; },

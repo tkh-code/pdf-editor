@@ -353,11 +353,11 @@ function markThumbs(){
 { const o = window.renderThumbs; window.renderThumbs = function(){ const r = o.apply(this, arguments); markThumbs(); return r; }; }
 
 // ===== 元に戻す：自分の操作だけを戻す（相手の変更は写しにも当てる） =====
-{ const o = window.snapshot; window.snapshot = () => { const s = o(); return s.slice(0, -1) + ',"rseq":' + (SY.seq || 0) + '}'; }; }   // 本体の速い書き出し（線ごとの記憶つき）に rseq を足すだけ
+{ const o = window.snapTail; window.snapTail = () => o() + ',"rseq":' + (SY.seq || 0); }   // 本体の速い書き出し（線ごとの記憶つき）に rseq を足すだけ
 const _restore = window.restore;
 window.restore = json => {
-  const o = JSON.parse(json), from = o.rseq || 0;
-  if (SY.log.length && SY.log[SY.log.length - 1].seq > from){ for (const e of SY.log) if (e.seq > from) applyDiff(o, e.d); json = JSON.stringify(o); }
+  const from = (json && json.parts ? JSON.parse('{' + json.tail.slice(1) + '}') : JSON.parse(json)).rseq || 0;
+  if (SY.log.length && SY.log[SY.log.length - 1].seq > from){ const o = JSON.parse(String(json)); for (const e of SY.log) if (e.seq > from) applyDiff(o, e.d); json = JSON.stringify(o); }
   _restore(json);
 };
 

@@ -7,7 +7,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="very goodnote"><meta name="apple-mobile-web-app-status-bar-style" content="default"><meta name="theme-color" content="#ffffff">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="notebook.css?v=20261210c">
+<link rel="stylesheet" href="notebook.css?v=20261210d">
 <style>
 @font-face{font-family:"PE Gothic";src:url(fonts/BIZUDPGothic-Regular.ttf) format("truetype");font-weight:400;font-display:swap}
 @font-face{font-family:"PE Gothic";src:url(fonts/BIZUDPGothic-Bold.ttf) format("truetype");font-weight:700;font-display:swap}
@@ -186,7 +186,7 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
 #dwSetup summary{cursor:pointer;color:var(--sel)}
 #dwSetup ol{margin:6px 0 0;padding-left:20px;line-height:1.7}
 </style>
-<link rel="stylesheet" href="app.css?v=20261210c">
+<link rel="stylesheet" href="app.css?v=20261210d">
 </head>
 <body>
 <div id="app">
@@ -425,8 +425,8 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
 
 <script>
 'use strict';
-const APP_VER = '20261210c';
-const APP_INFO = {ver:'v1.0.66', date:'2026-12-10 15:58'};   // 公開のたびにバージョンと更新日時を上げる
+const APP_VER = '20261210d';
+const APP_INFO = {ver:'v1.0.67', date:'2026-12-10 21:06'};   // 公開のたびにバージョンと更新日時を上げる
 // ボタン・パネルの大きさ（端末ごと）。PC は既定で少し小さく
 (function(){ const def = matchMedia('(pointer:coarse)').matches ? '1' : '0.85';
   const set = v => { document.documentElement.style.setProperty('--ui', v); try{ localStorage.setItem('margin.ui', v); }catch(e){} };
@@ -546,16 +546,61 @@ function pageJSON(p){
   const tok = '\u0001ANNS\u0001', s = JSON.stringify({...p, anns:tok});
   return s.replace(JSON.stringify(tok), () => '[' + p.anns.map(annJSON).join(',') + ']');
 }
+// ページの文字列も、変わっていなければ前と同じ文字列をそのまま使う（v1.0.67）
+const pjMemo = new WeakMap();
+function pageJSONm(p){
+  if (!p || !Array.isArray(p.anns) || typeof p.toJSON === 'function') return pageJSON(p);
+  const a = p.anns.map(annJSON), {anns, ...rest} = p, k = JSON.stringify(rest), c = pjMemo.get(p);
+  if (c && c.k === k && c.a.length === a.length && c.a.every((x, i) => x === a[i])) return c.s;
+  const tok = '\u0001ANNS\u0001', s = JSON.stringify({...p, anns:tok}).replace(JSON.stringify(tok), () => '[' + a.join(',') + ']');
+  pjMemo.set(p, {k, a, s}); return s;
+}
+function snapTail(){ return S.marks === undefined ? '' : ',"marks":' + JSON.stringify(S.marks); }
 function snapshot(){
   if (!Array.isArray(S.pages)) return JSON.stringify({pages:S.pages, marks:S.marks});
-  return '{"pages":[' + S.pages.map(pageJSON).join(',') + ']' + (S.marks === undefined ? '' : ',"marks":' + JSON.stringify(S.marks)) + '}';
+  return '{"pages":[' + S.pages.map(pageJSONm).join(',') + ']' + snapTail() + '}';
 }
+// 元に戻す記録：ノート全体の文字列を毎回作ると、書き込みが多いノートでは 1 本ごとに止まる（23MB で 0.3〜0.9 秒）。
+// ページごとの文字列の並びで持ち、変わっていないページは前の記録と同じ文字列を共有する（v1.0.67）
+function undoSnap(){
+  if (!Array.isArray(S.pages)) return snapshot();
+  const parts = S.pages.map(pageJSONm), anns = S.pages.map(p => pjMemo.get(p)?.a || null);   // anns：線ごとの文字列（前の記録と共有）
+  return {parts, anns, ids: S.pages.map(p => p.id), tail: snapTail(), toString(){ return '{"pages":[' + this.parts.join(',') + ']' + this.tail + '}'; }};
+}
+const undoSize = (e, prev) => typeof e === 'string' ? e.length : e.tail.length + e.parts.reduce((t, x, i) => t + (prev && prev.parts && prev.parts[i] === x ? 0 : x.length), 0);
 // 元に戻す記録は文書まるごとの文字列なので、書き込みが多いと 100 回分で数百 MB になり iPad が止まる。合計 24M 文字（約 50MB）までにする（v1.0.66）
-function trimUndo(){ let n = 0; for (const s of S.undo) n += s.length; while (S.undo.length > 100 || (S.undo.length > 1 && n > 24e6)) n -= S.undo.shift().length; }
-function pushUndo(){ S.undo.push(snapshot()); trimUndo(); S.redo = []; S.dirty = true; updateButtons(); }
-function restore(json){ const o = JSON.parse(json); S.pages = o.pages; S.marks = o.marks || []; S.sel = null; S.selPages = new Set([...S.selPages].filter(id => pageById(id))); renderAll(); }
-function undo(){ if (!S.undo.length) return; S.redo.push(snapshot()); restore(S.undo.pop()); updateButtons(); }
-function redo(){ if (!S.redo.length) return; S.undo.push(snapshot()); restore(S.redo.pop()); updateButtons(); }
+function trimUndo(){
+  const sz = S.undo.map((e, i) => e && e.n !== undefined ? e.n : undoSize(e, S.undo[i - 1]));
+  let n = sz.reduce((a, b) => a + b, 0);
+  while (S.undo.length > 100 || (S.undo.length > 1 && n > 24e6)){ S.undo.shift(); n -= sz.shift(); }
+}
+function pushUndo(){ const e = undoSnap(), prev = S.undo[S.undo.length - 1]; if (typeof e === 'object') e.n = undoSize(e, prev); S.undo.push(e); trimUndo(); S.redo = []; S.dirty = true; updateButtons(); }
+// 戻すときも、変わっていないページはそのまま使い、変わったページだけ描き直す（v1.0.67）
+function restore(json){
+  if (json && json.parts){
+    const cur = new Map(S.pages.map(p => [p.id, p])), oldIds = S.pages.map(p => p.id).join('\u0001');
+    const changed = [];
+    S.pages = json.parts.map((x, i) => {
+      const c = cur.get(json.ids[i]); if (c && pageJSONm(c) === x) return c;
+      const np = JSON.parse(x), as = json.anns && json.anns[i];
+      // 中身が同じ線は今の線をそのまま使う（作り直すと線の輪郭を全部計算し直し、1 回戻すのに数秒かかる）
+      if (c && as && Array.isArray(c.anns) && as.length === np.anns.length){
+        const byId = new Map(c.anns.map(a => [a && a.id, a]));
+        np.anns = np.anns.map((a, k) => { const o = a && a.id !== undefined && byId.get(a.id); return o && annJSON(o) === as[k] ? o : a; });
+      }
+      changed.push([c, np]); return np;
+    });
+    const t = JSON.parse('{' + json.tail.slice(1) + '}'); S.marks = t.marks || [];
+    S.sel = null; S.selPages = new Set([...S.selPages].filter(id => pageById(id)));
+    const light = oldIds === json.ids.join('\u0001') && changed.every(([c, np]) => { if (!c) return false; const {anns:a1, ...r1} = c, {anns:a2, ...r2} = np; return JSON.stringify(r1) === JSON.stringify(r2); });
+    if (light){ for (const [, np] of changed){ const el = pageEl(np.id); if (el) renderLayer(np, el); } renderThumbs(); renderProps(); updateButtons(); }
+    else renderAll();
+    return;
+  }
+  const o = JSON.parse(json); S.pages = o.pages; S.marks = o.marks || []; S.sel = null; S.selPages = new Set([...S.selPages].filter(id => pageById(id))); renderAll();
+}
+function undo(){ if (!S.undo.length) return; S.redo.push(undoSnap()); restore(S.undo.pop()); updateButtons(); }
+function redo(){ if (!S.redo.length) return; S.undo.push(undoSnap()); restore(S.redo.pop()); updateButtons(); }
 function updateButtons(){
   $('#bSaveLbl') && ($('#bSaveLbl').textContent = S.handle ? '上書き保存' : '保存');
   $('#bSave') && ($('#bSave').title = S.handle ? `「${S.handle.name}」に上書き保存 (Ctrl+S)` : '名前を付けて保存 (Ctrl+S)');
@@ -687,7 +732,9 @@ function renderPages(){
   pageObs?.disconnect();
   pageObs = new IntersectionObserver(es => es.forEach(e => {
     const el = e.target, p = pageById(el.dataset.pid); if (!p) return;
+    el._near = e.isIntersecting;
     if (e.isIntersecting){
+      if (el._ldirty){ el._ldirty = false; renderLayer(p, el); }
       loadImg(el.querySelector('img'), p, Math.min(4, S.zoom * (window.devicePixelRatio||1)));
       if (SPAN_T(S.tool)) loadSpans(p, el);
     } else { const img = el.querySelector('img'); if (img && !img.getAttribute('src')) img.dataset.key = ''; }   // 描く前に通り過ぎたページは描かない
@@ -697,6 +744,7 @@ function renderPages(){
   farObs = new IntersectionObserver(es => es.forEach(e => {
     if (e.isIntersecting) return;
     const img = e.target.querySelector('img'); if (img && img.getAttribute('src')){ img.removeAttribute('src'); img.dataset.key = ''; }
+    const ly = e.target.querySelector('.layer'); e.target._near = false; if (ly && ly.firstChild){ ly.replaceChildren(); e.target._ldirty = true; }   // 遠いページの書き込みの要素も手放す
   }), {root: viewer, rootMargin: '2400px'});
   S.pages.forEach((p, i) => {
     const [w,h] = vis(p);
@@ -796,8 +844,10 @@ function arrowHead(a){
   return [1,-1].map(s => { const t=25*Math.PI/180*s; const rx=ux*Math.cos(t)-uy*Math.sin(t), ry=ux*Math.sin(t)+uy*Math.cos(t); return [a.x2-rx*hl, a.y2-ry*hl]; });
 }
 
+// 画面から離れたページの書き込みは描かず、近づいたときに描く（全ページを一度に描くと、書き込みの多いノートで十数秒止まる。v1.0.67）
+function layerLazy(el){ if (el._near) return false; el._ldirty = true; return true; }
 function renderLayer(p, el){
-  el = el || pageEl(p.id); if (!el) return;
+  el = el || pageEl(p.id); if (!el || layerLazy(el)) return;
   const layer = el.querySelector('.layer');
   // 作り直さずに済むもの（手書き）は前の要素をそのまま使い、最後に並びだけ合わせる（数百本の線でも速い）
   const out = [], put = n => { out.push(n); return n; }, reuse = new Map();
@@ -2045,6 +2095,7 @@ viewer.addEventListener('wheel', e => {
 }, {passive:false});
 
 // ===== 保存 =====
+const SPEC_SRC = new WeakMap();   // 出力用の写し → 元の書き込み（手書きの輪郭の計算を使い回すため）
 async function exportSpec(pages, opts){
   const used = new Set(pages.flatMap(p => p.anns.filter(a => a.font).map(a => a.font)));
   if (pages.some(p => p.anns.some(a => PRIM_TYPES.has(a.type)))){ used.add('gothic'); used.add('gothic-b'); }
@@ -2054,7 +2105,7 @@ async function exportSpec(pages, opts){
   opts = {...opts, marks};
   return {pages: pages.map(p => ({src:p.src, index:p.index, rot:p.rot, w:p.bw, h:p.bh, bookmark:p.bookmark || '', ocr:ocrLines(p),
     annotations: p.anns.filter(a => !((a.type === 'text' || a.type === 'note' || a.type === 'callout') && !String(a.text || '').trim())).map(a => {
-      const o = {...a};
+      const o = {...a}; SPEC_SRC.set(o, a);
       if (a.type === 'text' || a.type === 'edittext'){ o.baseline = baselineRatio(a.font); o.lineHeight = LH; }
       if (a.type === 'stamp' || a.type === 'note'){ o.baseline = baselineRatio(a.font); o.lineHeight = LH; o.pad = a.size*0.35; }
       if (a.type === 'text' || a.type === 'note'){ const m = measureText(a.text || ' ', a.font, a.size); o.bw = m.w; o.bh = m.h; }
@@ -2719,14 +2770,14 @@ setTool('select'); updateButtons();
 $('#stMsg').textContent = 'PDFエンジンを準備中…（初回は10秒ほどかかります）';
 fontReady('gothic');
 </script>
-<script src="notebook.js?v=20261210c"></script>
-<script src="sync.js?v=20261210c"></script>
-<script src="support.js?v=20261210c"></script>
-<script src="extras.js?v=20261210c"></script>
-<script src="cloud.js?v=20261210c"></script>
-<script src="bake.js?v=20261210c"></script>
-<script src="pgview.js?v=20261210c"></script>
-<script src="toolbox.js?v=20261210c"></script>
+<script src="notebook.js?v=20261210d"></script>
+<script src="sync.js?v=20261210d"></script>
+<script src="support.js?v=20261210d"></script>
+<script src="extras.js?v=20261210d"></script>
+<script src="cloud.js?v=20261210d"></script>
+<script src="bake.js?v=20261210d"></script>
+<script src="pgview.js?v=20261210d"></script>
+<script src="toolbox.js?v=20261210d"></script>
 <script>
 // 新しい版の知らせ：開いたままの画面（iPad など）が古い版のまま動き続けないように
 (function(){
