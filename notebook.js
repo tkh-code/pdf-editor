@@ -213,6 +213,7 @@ function fingerTap(e, annEl){
   addEventListener('pointerup', done, true); addEventListener('pointercancel', done, true);
 }
 pagesEl.addEventListener('pointerdown', e => {
+  if (e.pointerType === 'pen' && NB.pinch) abortPinch();   // 手のひらで始まった拡大は取り消す（v1.0.65）
   if (e.pointerType === 'pen' && !NB.penSeen){
     NB.penSeen = true; lsSet('penSeen', true);
     if (!NB.pencilOnly){ setPencilOnly(true); toast('ペンを検出しました：ペンで書き、指でスクロール・拡大します（切り替えはペンバー）', 5000); }
@@ -263,6 +264,8 @@ viewer.addEventListener('touchstart', e => {
     return;
   }
   if (NB.penActive){ e.preventDefault(); return; }       // 書いている間の手のひら
+  // ペンを使っているときの手のひら（v1.0.65）：書き終わった直後（0.3 秒）と、接触が大きいもの（指より太い）は無視する
+  if (NB.pencilOnly && (performance.now() - (NB.penUpAt || 0) < 300 || [...e.changedTouches].some(t => (t.radiusX || t.webkitRadiusX || 0) > 25))){ e.preventDefault(); return; }
   if (e.touches.length === 2 && !NB.pinch){ NB.pan = null; startPinch(e); }
 }, {passive:false});
 viewer.addEventListener('touchmove', e => {
@@ -325,12 +328,19 @@ function movePinch(e){
   if (!P.raf) P.raf = requestAnimationFrame(() => { P.raf = 0; if (NB.pinch !== P) return;
     pagesEl.style.transform = `translate(${P.tx + viewer.scrollLeft - P.sl}px,${P.ty + viewer.scrollTop - P.st}px) scale(${P.k})`; });
 }
+// 拡大を、何も変えずに取り消す（手のひらで始まった拡大の上からペンで書き始めたとき）
+function abortPinch(){
+  const P = NB.pinch; NB.pinch = null; NB.pan = null; if (!P) return;
+  if (P.raf) cancelAnimationFrame(P.raf);
+  pagesEl.style.transform = ''; pagesEl.style.transformOrigin = ''; pagesEl.style.willChange = '';
+  viewer.scrollLeft = P.sl; viewer.scrollTop = P.st;
+}
 function endPinch(){
   const P = NB.pinch; NB.pinch = null;
   pagesEl.style.transform = ''; pagesEl.style.transformOrigin = ''; pagesEl.style.willChange = '';
   if (!P) return;
   if (P.raf) cancelAnimationFrame(P.raf);
-  if (!P.moved){ if (performance.now() - P.t0 < 350 && S.undo.length){ undo(); toast('元に戻しました（2本指タップ）', 1200); } return; }
+  if (!P.moved){ if (performance.now() - P.t0 < 350 && S.undo.length && P.t0 - (NB.penUpAt || -9e9) > 1000){ undo(); toast('元に戻しました（2本指タップ）', 1200); } return; }
   if (Math.abs(P.k - 1) > 0.01) setZoom(P.z0 * P.k, false);
   const h = P.hit, fx = P.m0.x + P.tx, fy = P.m0.y + P.ty;   // 離したときの指の間の位置
   if (h && h.el.isConnected){
@@ -360,7 +370,7 @@ function settle(ex, ey){
   shield.addEventListener('touchstart', e => e.preventDefault(), {passive:false});
   shield.addEventListener('touchmove', e => e.preventDefault(), {passive:false});
   NB.shield = e => { document.body.appendChild(shield); try { viewer.setPointerCapture(e.pointerId); } catch(_){} };   // 書き始め（下の pointerdown）から呼ぶ
-  const off = () => shield.remove();
+  const off = e => { if (e.pointerType !== 'touch') shield.remove(); };
   addEventListener('pointerup', off, true); addEventListener('pointercancel', off, true);
 }
 // ===== ペン・蛍光ペン =====
@@ -403,10 +413,10 @@ function startStroke(e, pel, p, tool){
       ctx.moveTo(q0[0] + nx * r0, q0[1] + ny * r0); ctx.lineTo(q1[0] + nx * r1, q1[1] + ny * r1); ctx.lineTo(q1[0] - nx * r1, q1[1] - ny * r1); ctx.lineTo(q0[0] - nx * r0, q0[1] - ny * r0); ctx.closePath(); ctx.fill(); }
   };
   if (hl){ if (a.stack) sv.style.opacity = a.opacity ?? .4; }   // 重ねる蛍光ペンは canvas ごと半透明にして、線は不透明で描き足す（継ぎ目が濃くならない）
-  let dashLen = 0;
+  let dashLen = 0, box = null;
   const paintLive = sh => {
     const P = sh.points; if (!P.length) return;
-    if (sh !== a){ LC.clear(); drawn = 0; dashLen = 0; }   // 直線にしたときだけ描き直す
+    if (sh !== a && (hl || dashed)){ LC.clear(); drawn = 0; dashLen = 0; }   // 直線にしたときだけ描き直す
     if (hl || dashed){   // 太さ一定の線：増えた区間だけ引き足す（点線は続きの位置から）
       ctx.lineCap = 'round'; ctx.lineJoin = 'round';
       if (hl){ ctx.lineWidth = a.width || 10; ctx.strokeStyle = a.stack ? a.color : flatColor(a.color, a.opacity); }
@@ -418,9 +428,19 @@ function startStroke(e, pel, p, tool){
       }
       drawn = P.length; return;
     }
-    ctx.fillStyle = a.color;   // 丸と四角は向きが逆になることがあり、1 つの path にまとめると重なりが抜けるので 1 つずつ塗る
-    if (!drawn){ ctx.beginPath(); dot(P[0], inkRadius(a, P[0][2])); ctx.fill(); }
-    for (let i = Math.max(1, drawn); i < P.length; i++) seg(P[i - 1], P[i]);
+    // 書いている途中も、書き終わりと同じ輪郭（なめらかな曲線）で塗る（v1.0.65）。
+    // 前は点ごとに丸と四角を継ぎ足していて、継ぎ目が段々に見え、離した瞬間に形が変わって「補正された」ように見えた
+    const O = inkOutline(sh);
+    if (box) ctx.clearRect(box[0], box[1], box[2] - box[0], box[3] - box[1]);
+    if (!O.length) return;
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const q of O){ if (q[0] < x0) x0 = q[0]; if (q[0] > x1) x1 = q[0]; if (q[1] < y0) y0 = q[1]; if (q[1] > y1) y1 = q[1]; }
+    const n = O.length, mx = (p, q) => (p[0] + q[0]) / 2, my = (p, q) => (p[1] + q[1]) / 2;
+    ctx.fillStyle = a.color; ctx.beginPath();
+    if (n < 3){ ctx.arc(O[0][0], O[0][1], inkRadius(a, P[0][2]), 0, Math.PI * 2); }
+    else { ctx.moveTo(mx(O[0], O[1]), my(O[0], O[1])); for (let i = 1; i <= n; i++){ const p = O[i % n], q = O[(i + 1) % n]; ctx.quadraticCurveTo(p[0], p[1], mx(p, q), my(p, q)); } ctx.closePath(); }
+    ctx.fill();
+    const pad = 2 / S.zoom; box = [x0 - pad, y0 - pad, x1 + pad, y1 + pad];
     drawn = P.length;
   };
   const minD = 0.6 / S.zoom;
@@ -481,7 +501,7 @@ function startStroke(e, pel, p, tool){
   };
   const finish = cancel => {
     removeEventListener('pointermove', mv); removeEventListener('pointerup', up); removeEventListener('pointercancel', cc);
-    clearTimeout(holdT); cancelAnimationFrame(raf); sv.remove(); NB.penActive = false; NB.stroke = null;
+    clearTimeout(holdT); cancelAnimationFrame(raf); sv.remove(); NB.penActive = false; NB.stroke = null; if (pen) NB.penUpAt = performance.now();
     if (tmode){ tmode = false; clearTimeout(tT); removeEventListener('touchmove', tmv, {capture:true}); removeEventListener('touchend', tend, true); removeEventListener('touchcancel', tend, true); }
     if (lk && !NB.pinch && !NB.touches.size) lockScroll(false);
     window.NBX?.onLive?.(p.id, null);
