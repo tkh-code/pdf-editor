@@ -22,7 +22,7 @@
   const GROUPS = [
     {k:'shape', name:'図形', items:['rect', 'ellipse', 'line', 'arrow', 'highlight']},
     {k:'check', name:'チェック', items:['cloud', 'issue', 'callout', 'dim', 'area', 'angle']},
-    {k:'more', name:'その他', items:['note', 'laser', 'bSeal', 'bImage', 'bStamp'], dots:true},
+    {k:'more', name:'その他', items:['tape', 'note', 'laser', 'bSeal', 'bImage', 'bStamp'], dots:true},
   ];
   const DOTS = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="5" cy="12" r="1.6" fill="currentColor"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/><circle cx="19" cy="12" r="1.6" fill="currentColor"/></svg>';
   const used = new Set();

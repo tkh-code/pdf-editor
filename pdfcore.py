@@ -574,6 +574,24 @@ def draw_paper(page, kind):
                 x += st
             y += st
         sh.finish(color=None, fill=hex2rgb("#a3aebb"))
+    elif kind == "cornell":
+        st = 7 * MMPT
+        yb = H - 50 * MMPT
+        y = 22 * MMPT
+        while y < yb - 0.1:
+            sh.draw_line(P(0, y), P(W, y))
+            y += st
+        sh.finish(color=hex2rgb("#bcc9d8"), width=0.45)
+        sh.draw_line(P(60 * MMPT, 22 * MMPT), P(60 * MMPT, yb))
+        sh.draw_line(P(0, yb), P(W, yb))
+        sh.finish(color=hex2rgb("#8fa3b8"), width=0.9)
+    elif kind == "music":
+        y = 22 * MMPT
+        while y + 8 * MMPT < H - 12 * MMPT:
+            for i in range(5):
+                sh.draw_line(P(15 * MMPT, y + i * 2 * MMPT), P(W - 15 * MMPT, y + i * 2 * MMPT))
+            y += 16 * MMPT
+        sh.finish(color=hex2rgb("#8a96a3"), width=0.45)
     else:
         return
     sh.commit(overlay=False)

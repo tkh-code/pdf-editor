@@ -30,6 +30,13 @@
 .nb-wd.on,.nb-tx.on{background:var(--accent-weak);border-color:var(--accent);color:var(--accent)}
 .nb-tx{border:1px solid var(--line);background:#fff;border-radius:8px;padding:5px 10px;cursor:pointer;font:inherit;white-space:nowrap}
 .nb-sep{width:1px;height:24px;background:var(--line);margin:0 2px}
+/* お気に入りのペン・閲覧モード（v1.0.68） */
+.nb-fav{width:32px;height:32px;border-radius:8px;border:1px solid var(--line);background:#fff;cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0;flex:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.nb-fav i{display:block}
+.nb-fav.on{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent-weak)}
+.nb-favadd{color:#8a96a3;font-size:16px;border-style:dashed}
+#viewer.nb-viewonly #pages .page{cursor:default}
+#viewer.nb-viewonly #pages .page{touch-action:pan-x pan-y!important}
 .nb-hint{color:var(--muted)}
 #app.compact{grid-template-columns:0 1fr 0}
 #app.compact #side,#app.compact #props{display:none}
@@ -49,7 +56,7 @@
   .tb{padding:8px 10px;font-size:14px}
   #penBar{padding:8px 12px;gap:8px}
   .nb-sw{width:34px;height:34px}.nb-sw.sm{width:28px;height:28px}
-  .nb-wd{width:40px;height:40px}.nb-tx{padding:8px 12px;font-size:14px}
+  .nb-wd{width:40px;height:40px}.nb-tx{padding:8px 12px;font-size:14px}.nb-fav{width:40px;height:40px}
   .nb-lmenu>button:not(.nb-sw){padding:8px 12px;font-size:14px}
 }
 .props-layer .ly-row{display:flex;align-items:center;gap:6px;margin:2px 0;padding:2px 4px;border-radius:6px}
