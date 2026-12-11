@@ -1595,7 +1595,7 @@ async function restoreSession(rec, id){
   let warmed = false;
   try {
     if (w){
-      S.pages = w.pages; S.marks = w.marks; S.fileName = w.fileName; S.dirty = w.dirty;
+      S.pages = w.pages; S.marks = w.marks; S.fileName = rec.fileName || w.fileName;   /* 一覧で名前を変えたときは保存データの名前 */ S.dirty = w.dirty;
       S.undo = []; S.redo = []; S.sel = null; S.handle = null; S.selPages = new Set();
       S.zoom = w.zoom; S.cur = w.cur && w.pages.some(p => p.id === w.cur) ? w.cur : (w.pages[0] && w.pages[0].id);
       AS.docId = id; AS.meta = (await IDB.get('meta:' + id)) || {id, created:Date.now()}; AS.thumbAt = Date.now(); AS.keys = (AS.meta.fileKeys || []).join(',');
