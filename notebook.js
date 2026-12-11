@@ -26,7 +26,8 @@ S.styles.eraser = {r:12, mode:'stroke', ...ls('eraser', {})};
 S.styles.tape = {color:'#7fb2e5', width:14, ...ls('tape', {})};   // テープ（タップで隠す・見せる。v1.0.68）
 S.styles.lasso = {};
 { const sv = ls('shapes', {}); for (const k of SHAPES) if (S.styles[k] && sv[k]) Object.assign(S.styles[k], sv[k]); }
-const saveStyles = () => { const k = S.styles.ink; lsSet('ink', {color:k.color, width:k.width, dash:k.dash || 'solid', ...(k.snap ? {snap:true} : {}), ...(k.shape ? {shape:true} : {}), ...(k.scrib ? {scrib:true} : {})}); lsSet('hlpen', S.styles.hlpen); lsSet('eraser', S.styles.eraser); lsSet('tape', S.styles.tape); };
+delete S.styles.ink.scrib;   // ぐしゃ消しは外した（v1.0.72）
+const saveStyles = () => { const k = S.styles.ink; lsSet('ink', {color:k.color, width:k.width, dash:k.dash || 'solid', ...(k.snap ? {snap:true} : {}), ...(k.shape ? {shape:true} : {}), }); lsSet('hlpen', S.styles.hlpen); lsSet('eraser', S.styles.eraser); lsSet('tape', S.styles.tape); };
 
 // ===== 線の形（筆圧つきの輪郭） =====
 function inkRadius(a, p){ const w = (a.width || 2) / 2; return a.pen ? w * (0.55 + 0.9 * Math.min(1, Math.max(0, p))) : w; }   // 筆圧での太さの幅は 0.55〜1.45 倍（v1.0.58 で狭めた。前は 0.35〜1.65 倍で部分的に太く見えた）
@@ -692,7 +693,8 @@ function startStroke(e, pel, p, tool){
       if (L2 * S.zoom < 8){ const t = tapeAt(p, a.points[0][0], a.points[0][1]); if (t){ toggleTape(p, t); return; } } }
     if (fixed) a.points = fixed;
     if (straight) a.points = [a.points[0], straight];
-    if (!fixed && !straight && !hl && !tape && st.scrib){ const del = scribbleTargets(p, a); if (del){ pushUndo(); const ds = new Set(del); p.anns = p.anns.filter(b => !ds.has(b)); renderLayer(p); renderThumbBadge(p); updateButtons(); toast(`${del.length} 本を消しました（ぐしゃぐしゃ消し）`, 1500); return; } }
+    if (false && !fixed && !straight && !hl && !tape && st.scrib){   // ぐしゃ消しは外した（v1.0.72）
+    const del = scribbleTargets(p, a); if (del){ pushUndo(); const ds = new Set(del); p.anns = p.anns.filter(b => !ds.has(b)); renderLayer(p); renderThumbBadge(p); updateButtons(); toast(`${del.length} 本を消しました（ぐしゃぐしゃ消し）`, 1500); return; } }
     if (a.points.length === 1){ const q = a.points[0]; a.points.push([q[0] + 0.01, q[1], q[2]]); }   // 点
     pushUndo(); a.id = nid(); p.anns.push(a);
     renderLayer(p); renderThumbBadge(p); updateButtons();
@@ -1126,7 +1128,7 @@ function renderPenBar(){
     if (t === 'ink') h += `<select class="nb-dsel" title="線の種類">${DASH_NAMES.map(([k, l]) => `<option value="${k}"${(st.dash || 'solid') === k ? ' selected' : ''}>${l}</option>`).join('')}</select>` + sep;
     h += PB_WIDTH[t].map((w, i) => `<button class="nb-wd${+st.width === w ? ' on' : ''}" data-w="${w}" title="太さ ${w}pt"><i style="width:${[4, 7, 11][i] + (t === 'hlpen' ? 4 : 0)}px;height:${[4, 7, 11][i] + (t === 'hlpen' ? 4 : 0)}px;background:${st.color}"></i></button>`).join('');
     if (t !== 'tape') h += sep + `<button class="nb-tx${st.snap ? ' on' : ''}" data-snap title="オン：書き終わりでペンを少し止めると直線になる（Shift を押しながらでも直線）">直線</button>`;
-    if (t === 'ink') h += `<button class="nb-tx${st.shape ? ' on' : ''}" data-shape title="オン：書き終わりでペンを少し止めると、直線・円・楕円・三角・四角に整える">図形</button><button class="nb-tx${st.scrib ? ' on' : ''}" data-scrib title="オン：線の上をぐしゃぐしゃ（往復）に書くと、その線を消す">ぐしゃ消し</button>`;
+    if (t === 'ink') h += `<button class="nb-tx${st.shape ? ' on' : ''}" data-shape title="オン：書き終わりでペンを少し止めると、直線・円・楕円・三角・四角に整える">図形</button>`;
     if (t === 'tape') h += sep + '<span class="nb-hint">タップで隠す・見せる</span><button class="nb-tx" data-tapeall="1" title="このページのテープを全部隠す">全部隠す</button><button class="nb-tx" data-tapeall="0" title="このページのテープを全部見せる">全部見せる</button>';
     if (t === 'hlpen') h += sep + `<button class="nb-tx${st.stack ? ' on' : ''}" data-stack title="オン：重なった所が濃くなる　オフ：重なっても同じ濃さ">重ね塗り</button>`;
   } else if (t === 'eraser'){
