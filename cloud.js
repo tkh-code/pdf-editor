@@ -448,6 +448,9 @@ function autoRefresh(){
 // ---- 起動 ----
 // v1.0.75：起動時・1 分ごと・画面に戻ったときの自動の送受信はやめた。一覧へ戻ったとき（margin:home）と「ドライブへ送る」だけ
 addEventListener('margin:home', () => { if (C.email && tokOK()) kick(1500, true); });
+// v1.0.77：起動したとき・アプリに戻ったときも、一覧を見ている間（書いていない間）はドライブから受け取る（v1.0.75 で止めたため、別の端末で作ったノートが一覧に出なかった）
+if (C.email && tokOK()) (LIB.ready || Promise.resolve()).then(() => setTimeout(() => { if (!docOpen()) kick(0, true); }, 2500));
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && C.email && tokOK() && !docOpen()) kick(800, true); });
 if (clientId()) setTimeout(() => loadGIS().catch(() => {}), 5000);   // ログインの部品は起動の邪魔をしないよう後で読む
 setState(!C.email ? 'off' : tokOK() ? 'ok' : 'need');
 

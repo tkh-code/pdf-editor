@@ -1631,7 +1631,7 @@ async function openDoc(id){
 function setHomeMode(m){ const e = $('#empty'); if (e) e.classList.toggle('libmode', m === 'lib'); document.body.dataset.home = m; }
 async function goHome(mode){
   setHomeMode(mode === 'start' ? 'start' : 'lib');
-  if (!S.pages.length && !AS.docId){ renderLib(); TABS.render(); return; }
+  if (!S.pages.length && !AS.docId){ renderLib(); TABS.render(); try { window.CLOUD && CLOUD.email && CLOUD.state !== 'need' && CLOUD.run(); } catch(_){} return; }   // 一覧を押したらドライブからも受け取る（v1.0.77）
   // 共有中でも接続は切らない（相手には「一覧を表示中」と伝わる）
   dispatchEvent(new Event('margin:home'));
   if (S.pages.length) await autosave(true);
