@@ -85,23 +85,39 @@ function inkCenter(a){
   return out;
 }
 const inkDashed = a => !a.hl && !!(a.dash && DASH_PAT[a.dash]);
+// 急に向きが変わる所（折り返し・V字・小さい輪）で輪郭がくびれ、細い線だと切れて見えていた（v1.0.71）。
+// 曲がりが大きい点では、外側を丸くつなぎ、内側は中心を通す（塗りは nonzero なので重なっても抜けない）
 function inkOutline(a){
   const R = inkCenter(a); if (!R.length) return [];
   if (R.length < 2) return circlePts(R[0][0], R[0][1], inkRadius(a, R[0][2]), 14);
-  const n = R.length, L = [], Rt = [], NRM = [];
+  const n = R.length, L = [], Rt = [];
+  let th0 = 0, th1 = 0;
   for (let i = 0; i < n; i++){
-    // 向きは少し離れた点どうしで決める（隣の点だけだと、手の細かい揺れで向きがぶれて輪郭が膨らむ）。点の位置は書いたまま
-    const r = inkRadius(a, R[i][2]), dd = Math.max(1, r * 1.2);
+    const r = inkRadius(a, R[i][2]), dd = Math.max(1, r * 1.2), c = R[i];
     let j0 = i, j1 = i;
-    while (j0 > 0 && Math.hypot(R[j0][0] - R[i][0], R[j0][1] - R[i][1]) < dd) j0--;
-    while (j1 < n - 1 && Math.hypot(R[j1][0] - R[i][0], R[j1][1] - R[i][1]) < dd) j1++;
-    const a0 = R[j0], a1 = R[j1];
-    const dx = a1[0] - a0[0], dy = a1[1] - a0[1], d = Math.hypot(dx, dy) || 1, nx = -dy / d, ny = dx / d;
-    L.push([R[i][0] + nx * r, R[i][1] + ny * r]); Rt.push([R[i][0] - nx * r, R[i][1] - ny * r]); NRM.push(Math.atan2(ny, nx));
+    while (j0 > 0 && Math.hypot(R[j0][0] - c[0], R[j0][1] - c[1]) < dd) j0--;
+    while (j1 < n - 1 && Math.hypot(R[j1][0] - c[0], R[j1][1] - c[1]) < dd) j1++;
+    // 手前（j0→i）と先（i→j1）の向き
+    let ix = c[0] - R[j0][0], iy = c[1] - R[j0][1], ox = R[j1][0] - c[0], oy = R[j1][1] - c[1];
+    const li = Math.hypot(ix, iy), lo = Math.hypot(ox, oy);
+    if (!li){ ix = ox; iy = oy; } if (!lo){ ox = ix; oy = iy; }
+    const li2 = li || lo || 1, lo2 = lo || li || 1;
+    if (i === 0) th0 = Math.atan2(oy, ox); if (i === n - 1) th1 = Math.atan2(iy, ix);
+    if ((ix * ox + iy * oy) / (li2 * lo2) > 0.94){   // ゆるい曲がり（20° 未満）：前後の点を結ぶ向きで両側に（今までどおり）
+      const dx = R[j1][0] - R[j0][0], dy = R[j1][1] - R[j0][1], d = Math.hypot(dx, dy) || 1, nx = -dy / d * r, ny = dx / d * r;
+      L.push([c[0] + nx, c[1] + ny]); Rt.push([c[0] - nx, c[1] - ny]); continue;
+    }
+    // 急な曲がり・折り返し：外側は丸くつなぎ、内側は中心を通す（くびれて切れないように）
+    const ti = Math.atan2(iy, ix), to = Math.atan2(oy, ox);
+    let turn = to - ti; while (turn > Math.PI) turn -= 2 * Math.PI; while (turn < -Math.PI) turn += 2 * Math.PI;
+    const off = (t, s) => [c[0] - Math.sin(t) * r * s, c[1] + Math.cos(t) * r * s];   // s=+1 左、-1 右
+    const k = Math.max(2, Math.ceil(Math.abs(turn) / 0.35)), arc = s => { const o = []; for (let m = 0; m <= k; m++) o.push(off(ti + turn * m / k, s)); return o; };
+    if (turn > 0){ Rt.push(...arc(-1)); L.push(off(ti, 1), [c[0], c[1]], off(to, 1)); }   // 右側が外
+    else { L.push(...arc(1)); Rt.push(off(ti, -1), [c[0], c[1]], off(to, -1)); }
   }
   const cap = (c, r, th) => { const o = []; for (let k = 1; k < 8; k++){ const t = th - k * Math.PI / 8; o.push([c[0] + Math.cos(t) * r, c[1] + Math.sin(t) * r]); } return o; };
-  const e = R[n - 1], s = R[0];
-  return [...L, ...cap(e, inkRadius(a, e[2]), NRM[n - 1]), ...Rt.reverse(), ...cap(s, inkRadius(a, s[2]), NRM[0] + Math.PI)];
+  const e = R[n - 1], s = R[0], nrm = t => t + Math.PI / 2;
+  return [...L, ...cap(e, inkRadius(a, e[2]), nrm(th1)), ...Rt.reverse(), ...cap(s, inkRadius(a, s[2]), nrm(th0) + Math.PI)];
 }
 const f2 = v => (Math.round(v * 100) / 100);
 function polyD(pts){
