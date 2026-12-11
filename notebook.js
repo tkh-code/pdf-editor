@@ -314,6 +314,23 @@ pagesEl.addEventListener('pointerdown', e => {
 // Apple Pencil の操作でページがスクロールしないように（Safari は touch-action だけではペンでもスクロールする）
 // ただしボタン・入力欄・メニューの上では止めない（touchstart を止めるとペンで押してもクリックにならない。指では押せるのにペンでは押せない原因）。
 // 選択の道具で注釈をつかむときは、ダブルタップで文字を直せるよう touchstart は止めず、動かし始め（touchmove）で止める
+// 取り残された状態の掃除（v1.0.70）：指を置いたとき、画面に触れているのがその指だけなのに
+// 「書いている途中」「拡大中」「3 本指」「スクロール止め」「透明な板」が残っていたら外す。
+// 離した合図（pointerup・touchend）が、ページの描き直しで触れていた要素が消えるなどして届かないと、指が効かない・ページを送れないままになっていた
+NB.penLast = 0;
+addEventListener('pointermove', e => { if (e.pointerType === 'pen') NB.penLast = performance.now(); }, {capture:true, passive:true});
+addEventListener('pointerdown', e => { if (e.pointerType === 'pen') NB.penLast = performance.now(); }, {capture:true, passive:true});
+function clearStale(){
+  if (NB.penActive && performance.now() - NB.penLast > 800){ try { NB.stroke?.cancel?.(); } catch(_){} NB.penActive = false; NB.stroke = null; }
+  if (NB.tri) NB.tri = null;
+  if (NB.pinch) abortPinch();
+  NB.pan = null; NB.touches.clear();
+  lockScroll(false);
+}
+addEventListener('touchstart', e => {
+  if ([...e.changedTouches].some(t => t.touchType === 'stylus')) return;
+  if (e.touches.length === e.changedTouches.length) clearStale();   // 新しく触れた指しか無い＝前の操作は終わっている
+}, {capture:true, passive:true});
 viewer.addEventListener('touchstart', e => {
   const stylus = [...e.changedTouches].some(t => t.touchType === 'stylus');
   if (stylus){
@@ -325,8 +342,9 @@ viewer.addEventListener('touchstart', e => {
   if (e.touches.length >= 3){ if (NB.pinch) abortPinch(); NB.tri = {t0: performance.now(), moved: false, at: new Map([...e.touches].map(t => [t.identifier, [t.clientX, t.clientY]]))}; e.preventDefault(); return; }
   if (NB.tri) return;
   if (NB.penActive){ e.preventDefault(); return; }       // 書いている間の手のひら
-  // ペンを使っているときの手のひら（v1.0.65）：書き終わった直後（0.3 秒）と、接触が大きいもの（指より太い）は無視する
-  if (NB.pencilOnly && (performance.now() - (NB.penUpAt || 0) < 300 || [...e.changedTouches].some(t => (t.radiusX || t.webkitRadiusX || 0) > 25))){ e.preventDefault(); return; }
+  // ペンを使っているときの手のひら（v1.0.65）：書き終わった直後（0.3 秒）と、接触がとても大きいもの（手のひら）は無視する
+  // iPad の指の接触は半径 20〜40 ほどあり、25 で切ると指まで無視していた（v1.0.70 で 60 に）
+  if (NB.pencilOnly && (performance.now() - (NB.penUpAt || 0) < 300 || [...e.changedTouches].some(t => (t.radiusX || t.webkitRadiusX || 0) > 60))){ e.preventDefault(); return; }
   if (e.touches.length === 2 && !NB.pinch){ NB.pan = null; startPinch(e); }
 }, {passive:false});
 viewer.addEventListener('touchmove', e => {
@@ -431,8 +449,20 @@ function settle(ex, ey){
 }
 // 書いている間は画面の一番上に透明な板を置く（ペン・マウスが動くたびに、数百本の線のどれの上かを調べ直す処理が走って重くなるのを防ぐ）
 { const shield = document.createElement('div'); shield.id = 'nbShield';
-  shield.addEventListener('touchstart', e => e.preventDefault(), {passive:false});
-  shield.addEventListener('touchmove', e => e.preventDefault(), {passive:false});
+  // 板が取り残されていたら（書いていないのに残っている）、指を置いた時点で外し、その指の動きでそのままスクロールする（v1.0.70）
+  let fpan = null;
+  shield.addEventListener('touchstart', e => { e.preventDefault();
+    const t = [...e.changedTouches].find(q => q.touchType !== 'stylus');
+    if (t && !NB.penActive){ if (e.touches.length === 1) fpan = {id:t.identifier, x:t.clientX, y:t.clientY, sl:viewer.scrollLeft, st:viewer.scrollTop}; }
+  }, {passive:false});
+  shield.addEventListener('touchmove', e => { e.preventDefault();
+    const t = fpan && [...e.touches].find(q => q.identifier === fpan.id); if (!t) return;
+    viewer.scrollLeft = fpan.sl - (t.clientX - fpan.x); viewer.scrollTop = fpan.st - (t.clientY - fpan.y);
+  }, {passive:false});
+  const fend = e => { if (!e.touches.length && fpan){ fpan = null; shield.remove(); } };   // 板はこの指を離すまで残す（先に外すと続きの動きが届かない）
+  shield.addEventListener('touchend', fend); shield.addEventListener('touchcancel', fend);
+  // 念のため 1 秒ごとに見回る：書いていないのに板が残っていれば外す
+  setInterval(() => { if (shield.isConnected && !NB.penActive && !NB.stroke && !fpan) shield.remove(); }, 1000);
   NB.shield = e => { document.body.appendChild(shield); try { viewer.setPointerCapture(e.pointerId); } catch(_){} };   // 書き始め（下の pointerdown）から呼ぶ
   const off = e => { if (e.pointerType !== 'touch') shield.remove(); };
   addEventListener('pointerup', off, true); addEventListener('pointercancel', off, true);
