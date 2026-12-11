@@ -67,10 +67,11 @@ IDB.put = async (k, v) => {
   if (on() && SYNC_RE.test(k)){
     const was = C.pending.has(k);
     C.dels.delete(k); C.pending.add(k); if (!was){ saveQ(); paintLbl(); } if (k.startsWith('meta:') || k.startsWith('file:') || k.startsWith('out:')) NAMES = null;
+    if (!docOpen() && C.email && tokOK()) kick(1500, true);   // 一覧での名前変更・フォルダ移動などは、書いていないのですぐ送る（ドライブの PDF 名も合わせる）
   }
   return r;
 };
-IDB.del = async k => { const r = await raw.del(k); if (on() && SYNC_RE.test(k)){ C.pending.delete(k); if (C.remote[k]) C.dels.add(k); saveQ(); paintLbl(); } return r; };
+IDB.del = async k => { const r = await raw.del(k); if (on() && SYNC_RE.test(k)){ C.pending.delete(k); if (C.remote[k]) C.dels.add(k); saveQ(); paintLbl(); if (!docOpen() && C.email && tokOK()) kick(1500, true); } return r; };
 
 // ---- Google のログイン（GIS のトークン）----
 let tc = null, tokWait = null, gisP = null;
@@ -188,8 +189,9 @@ async function pdfNames(){
   }
   return (NAMES = mp);
 }
+// v1.0.76：名前を変えた直後の 1 回だけでなく、送るたびにドライブの今の名前と比べて合わせる（途中で失敗しても次の回に直る）
 async function fixNames(){
-  if (!C.rename) return; C.rename = false; NAMES = null;
+  if (C.rename){ C.rename = false; NAMES = null; }
   const mp = await pdfNames();
   for (const [k, r] of Object.entries(C.remote)){
     if (r.sp !== 'pdf' || !mp.has(k) || r.name === mp.get(k) || C.pending.has(k)) continue;
@@ -283,7 +285,7 @@ async function run0(){
       saveQ();
       // この端末にだけあるデータ（ログイン前に作ったノートなど）も送る
       for (const k of await raw.keys()) if (SYNC_RE.test(k) && !rem[k] && !C.remote[k]) C.pending.add(k);
-      for (const k of Object.keys(C.remote)) if (rem[k]) C.remote[k] = {...C.remote[k], id:rem[k].id};
+      for (const k of Object.keys(C.remote)) if (rem[k]) C.remote[k] = {...C.remote[k], id:rem[k].id, name:rem[k].name};   // 名前はドライブの今の名前（v1.0.76）
       const keys = [...C.pending].sort((a, b) => order(a) - order(b));
       C.total = keys.length + C.dels.size; C.n = 0;
       for (const k of keys){
@@ -329,7 +331,7 @@ async function pull(rem){
     if (kn && SIG.get(k) === sigOf(k, v)){ C.remote[k] = {...kn, id:r.id, v:r.v, name:r.name}; saveQ(); continue; }   // 中身が同じ（ドライブ側で版の番号だけ進んだ）なら開き直さない
     await raw.put(k, v); C.remote[k] = {id:r.id, v:r.v, type:r.type, name:r.name, sp:r.sp === 'old' ? '' : r.sp}; SIG.set(k, sigOf(k, v)); changed = true; saveQ();
     if (k.startsWith('meta:')) C.rename = true;
-    if (isOpen){ if (k.startsWith('meta:')) AS.meta = v; else reopen = openId; }
+    if (isOpen){ if (k.startsWith('meta:')){ AS.meta = v; if (v && v.title && typeof S !== 'undefined' && S.fileName !== v.title){ S.fileName = v.title; try { updateButtons(); } catch(_){} } } else reopen = openId; }
   }
   // ドライブで消えた（別の端末で削除した）データ
   // 中身（doc:）に変更が無ければ、一覧用（meta:）だけ変わっていても一緒に消す。中身を書き直していたら、この端末の内容で作り直す

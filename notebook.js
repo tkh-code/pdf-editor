@@ -1727,6 +1727,7 @@ document.addEventListener('click', async e => {
     t = t.replace(/[\\/:*?"<>|]/g, '_') + '.pdf';
     m.title = t; await IDB.put('meta:' + id, m);
     const rec = await IDB.get('doc:' + id); if (rec){ rec.fileName = t; await IDB.put('doc:' + id, rec); }
+    if (AS.docId === id){ S.fileName = t; if (AS.meta) AS.meta.title = t; try { updateButtons(); } catch(_){} }   // 開いているノートは次の自動保存で古い名前に戻さない
     TABS.setTitle(id, t); renderLib(); return;
   }
   openDoc(id);
