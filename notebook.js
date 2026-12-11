@@ -31,6 +31,7 @@ const saveStyles = () => { const k = S.styles.ink; lsSet('ink', {color:k.color, 
 
 // ===== 線の形（筆圧つきの輪郭） =====
 function inkRadius(a, p){ const w = (a.width || 2) / 2, q = Math.min(1, Math.max(0, p)); return !a.pen ? w : a.pw ? w * (0.75 + 0.4 * q) : w * (0.55 + 0.9 * q); }   // v1.0.73：新しい線（pw:1）は 0.75〜1.15 倍。前に書いた線は 0.55〜1.45 倍のまま（v1.0.58 で 0.35〜1.65 倍から狭めた）
+const hyp = (x, y) => Math.sqrt(x * x + y * y);   // Math.hypot は遅い（輪郭の計算が 3 割ほど速くなる、v1.0.74）
 function circlePts(cx, cy, r, n){ const o = []; for (let i = 0; i < n; i++){ const t = i / n * Math.PI * 2; o.push([cx + Math.cos(t) * r, cy + Math.sin(t) * r]); } return o; }
 // 点列 → 塗りつぶしの輪郭（左側・終端の丸・右側・始端の丸）
 // 中心線：書いたとおりの形を保ち、1 画素未満のぶれだけを除く（v1.0.60）
@@ -40,10 +41,10 @@ function inkRdp(P, eps){
   const n = P.length; if (n < 3) return P.slice();
   const keep = new Uint8Array(n); keep[0] = keep[n - 1] = 1; const st = [[0, n - 1]];
   while (st.length){
-    const [i0, i1] = st.pop(), a = P[i0], b = P[i1], vx = b[0] - a[0], vy = b[1] - a[1], L = Math.hypot(vx, vy);
+    const [i0, i1] = st.pop(), a = P[i0], b = P[i1], vx = b[0] - a[0], vy = b[1] - a[1], L = hyp(vx, vy);
     let md = -1, mi = -1;
     for (let i = i0 + 1; i < i1; i++){
-      const d = L ? Math.abs((P[i][0] - a[0]) * vy - (P[i][1] - a[1]) * vx) / L : Math.hypot(P[i][0] - a[0], P[i][1] - a[1]);
+      const d = L ? Math.abs((P[i][0] - a[0]) * vy - (P[i][1] - a[1]) * vx) / L : hyp(P[i][0] - a[0], P[i][1] - a[1]);
       if (d > md){ md = d; mi = i; }
     }
     if (md > eps){ keep[mi] = 1; st.push([i0, mi], [mi, i1]); }
@@ -54,7 +55,7 @@ function inkCenter(a){
   const raw = a.points || []; if (!raw.length) return [];
   const P = raw.map(q => [q[0], q[1], q[2] ?? 0.5]);
   const R = [P[0]];
-  for (let i = 1; i < P.length; i++){ const l = R[R.length - 1]; if (Math.hypot(P[i][0] - l[0], P[i][1] - l[1]) > 0.05) R.push(P[i]); }
+  for (let i = 1; i < P.length; i++){ const l = R[R.length - 1]; if (hyp(P[i][0] - l[0], P[i][1] - l[1]) > 0.05) R.push(P[i]); }
   if (R.length < 3 || a.v !== 2) return R;
   const tol = a.tol || 0.4, K = inkRdp(R, tol), n = K.length;
   if (n < 3) return K;
@@ -62,7 +63,7 @@ function inkCenter(a){
   const T = K.map((q, i) => {
     if (i === 0 || i === n - 1) return [0, 0];
     const p0 = K[i - 1], p1 = K[i + 1], ax = q[0] - p0[0], ay = q[1] - p0[1], bx = p1[0] - q[0], by = p1[1] - q[1];
-    const la = Math.hypot(ax, ay), lb = Math.hypot(bx, by);
+    const la = hyp(ax, ay), lb = hyp(bx, by);
     if (!la || !lb) return [0, 0];
     // 角：両側の区間がぶれの幅より十分長く、50° 以上折れているとき（短い区間どうしの折れはぶれなので角にしない）
     if (la > tol * 4 && lb > tol * 4 && (ax * bx + ay * by) / (la * lb) < Math.cos(50 * Math.PI / 180)) return [0, 0];
@@ -72,7 +73,7 @@ function inkCenter(a){
   });
   const out = [K[0]], step = Math.max(0.15, tol * 1.2);
   for (let i = 0; i < n - 1; i++){
-    const p = K[i], q = K[i + 1], L = Math.hypot(q[0] - p[0], q[1] - p[1]), k = Math.max(1, Math.ceil(L / step));
+    const p = K[i], q = K[i + 1], L = hyp(q[0] - p[0], q[1] - p[1]), k = Math.max(1, Math.ceil(L / step));
     const m0 = (i === 0) ? [q[0] - p[0], q[1] - p[1]] : T[i], m1 = (i + 1 === n - 1) ? [q[0] - p[0], q[1] - p[1]] : T[i + 1];
     const c0 = (i === 0 || (T[i][0] === 0 && T[i][1] === 0)) ? null : 1, c1 = (i + 1 === n - 1 || (T[i + 1][0] === 0 && T[i + 1][1] === 0)) ? null : 1;
     for (let j = 1; j <= k; j++){
@@ -96,16 +97,16 @@ function inkOutline(a){
   for (let i = 0; i < n; i++){
     const r = inkRadius(a, R[i][2]), dd = Math.max(1, r * 1.2), c = R[i];
     let j0 = i, j1 = i;
-    while (j0 > 0 && Math.hypot(R[j0][0] - c[0], R[j0][1] - c[1]) < dd) j0--;
-    while (j1 < n - 1 && Math.hypot(R[j1][0] - c[0], R[j1][1] - c[1]) < dd) j1++;
+    while (j0 > 0 && hyp(R[j0][0] - c[0], R[j0][1] - c[1]) < dd) j0--;
+    while (j1 < n - 1 && hyp(R[j1][0] - c[0], R[j1][1] - c[1]) < dd) j1++;
     // 手前（j0→i）と先（i→j1）の向き
     let ix = c[0] - R[j0][0], iy = c[1] - R[j0][1], ox = R[j1][0] - c[0], oy = R[j1][1] - c[1];
-    const li = Math.hypot(ix, iy), lo = Math.hypot(ox, oy);
+    const li = hyp(ix, iy), lo = hyp(ox, oy);
     if (!li){ ix = ox; iy = oy; } if (!lo){ ox = ix; oy = iy; }
     const li2 = li || lo || 1, lo2 = lo || li || 1;
     if (i === 0) th0 = Math.atan2(oy, ox); if (i === n - 1) th1 = Math.atan2(iy, ix);
     if ((ix * ox + iy * oy) / (li2 * lo2) > 0.94){   // ゆるい曲がり（20° 未満）：前後の点を結ぶ向きで両側に（今までどおり）
-      const dx = R[j1][0] - R[j0][0], dy = R[j1][1] - R[j0][1], d = Math.hypot(dx, dy) || 1, nx = -dy / d * r, ny = dx / d * r;
+      const dx = R[j1][0] - R[j0][0], dy = R[j1][1] - R[j0][1], d = hyp(dx, dy) || 1, nx = -dy / d * r, ny = dx / d * r;
       L.push([c[0] + nx, c[1] + ny]); Rt.push([c[0] - nx, c[1] - ny]); continue;
     }
     // 急な曲がり・折り返し：外側は丸くつなぎ、内側は中心を通す（くびれて切れないように）
@@ -121,12 +122,12 @@ function inkOutline(a){
   return [...L, ...cap(e, inkRadius(a, e[2]), nrm(th1)), ...Rt.reverse(), ...cap(s, inkRadius(a, s[2]), nrm(th0) + Math.PI)];
 }
 const f2 = v => (Math.round(v * 100) / 100);
-function polyD(pts){
+function polyD(pts){   // 文字列は配列にためて最後につなぐ（長い線で速い。出力は前と同じ、v1.0.74）
   const n = pts.length; if (n < 3) return '';
-  const mid = (p, q) => `${f2((p[0] + q[0]) / 2)} ${f2((p[1] + q[1]) / 2)}`;
-  let d = `M${mid(pts[0], pts[1])}`;
-  for (let i = 1; i <= n; i++){ const p = pts[i % n], q = pts[(i + 1) % n]; d += `Q${f2(p[0])} ${f2(p[1])} ${mid(p, q)}`; }
-  return d + 'Z';
+  const o = new Array(n + 2); let p = pts[1 % n], q = pts[0];
+  o[0] = 'M' + f2((q[0] + p[0]) / 2) + ' ' + f2((q[1] + p[1]) / 2);
+  for (let i = 1; i <= n; i++){ p = pts[i % n]; q = pts[(i + 1) % n]; o[i] = 'Q' + f2(p[0]) + ' ' + f2(p[1]) + ' ' + f2((p[0] + q[0]) / 2) + ' ' + f2((p[1] + q[1]) / 2); }
+  o[n + 1] = 'Z'; return o.join('');
 }
 // 本体の renderLayer から呼ばれる（手書きの SVG 中身）
 const hlCenterD = a => { const c = inkCenter(a); return 'M' + c.map(q => f2(q[0]) + ' ' + f2(q[1])).join('L') + (c.length === 1 ? 'h0.01' : ''); };
@@ -138,13 +139,14 @@ const inkSVG0 = a => a.hl ? hlSVG(a) : inkDashed(a)   // 点線・鎖線は太�
   : `<polyline points="${a.points.map(q => q[0] + ',' + q[1]).join(' ')}" fill="none" stroke="${a.color}" stroke-width="${a.width}" stroke-linecap="round" stroke-linejoin="round"${a.opacity != null ? ` stroke-opacity="${a.opacity}"` : ''}/>`;
 // 同じ線は輪郭を計算し直さない（点列は変えるとき必ず作り直すか点を足すので、点列と見た目の値が同じなら前の結果を使える）
 const svgMemo = new WeakMap();
+const svgKey = a => [a.points.length, a.color, a.width, a.opacity, a.dash, a.hl, a.stack, a.v, a.pen, a.pw, a.tape, a.open].join('|');
 // テープ：閉じているときは塗りつぶしの帯、開いているときは薄い帯と点線の枠（タップで切り替え）
 const tapeSVG = a => { const d = hlCenterD(a), w = a.width || 14;
   return a.open ? `<path d="${d}" fill="none" stroke="${a.color}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" stroke-opacity="0.16"/>`
     : `<path d="${d}" fill="none" stroke="${a.color}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round"/><path d="${d}" fill="none" stroke="#fff" stroke-opacity=".35" stroke-width="${Math.max(1, w * 0.12)}" stroke-dasharray="${w * 0.5} ${w * 0.5}"/>`; };
 window.inkSVG = a => {
   const pts = a.points; if (!Array.isArray(pts)) return inkSVG0(a);
-  const k = [pts.length, a.color, a.width, a.opacity, a.dash, a.hl, a.stack, a.v, a.pen, a.pw, a.tape, a.open].join('|'), c = svgMemo.get(a);
+  const k = svgKey(a), c = svgMemo.get(a);
   if (c && c.p === pts && c.k === k) return c.s;
   const s = a.tape ? tapeSVG(a) : inkSVG0(a); svgMemo.set(a, {p:pts, k, s}); return s;
 };
@@ -567,7 +569,17 @@ function scribbleTargets(p, a){
     return false; })());
   return hit.length ? hit : null;
 }
+// 書き終わりに回したページの描き直しを済ませる（v1.0.74）
+function flushInk(){
+  const d = NB.pend; if (!d) return; NB.pend = null;
+  cancelAnimationFrame(d.r); clearTimeout(d.s);
+  if (d.prep) d.prep();
+  const p = S.pages.find(q => q.id === d.p.id);   // 先に「元に戻す」などでページが作り直されていたら、今のページを描く
+  if (p){ renderLayer(p); renderThumbBadge(p); }
+  d.sv.remove();
+}
 function startStroke(e, pel, p, tool){
+  flushInk();
   const st = S.styles[tool], hl = tool === 'hlpen', tape = tool === 'tape', pen = e.pointerType === 'pen';
   const a = {type:'ink', v:2, points:[], color:st.color, width:st.width, pen: pen && !hl && !tape, pw: pen && !hl && !tape ? 1 : undefined, tol: Math.round(0.8 / S.zoom * 1000) / 1000};   // tol：ぶれを除く幅（書いたときの画面で 0.8 画素。0.35 にするとふちがギザギザに戻るのを v1.0.64 で確認）
   if (!hl && !tape && st.dash && st.dash !== 'solid') a.dash = st.dash;
@@ -601,19 +613,40 @@ function startStroke(e, pel, p, tool){
       drawn = P.length; return;
     }
     // 書いている途中も、書き終わりと同じ輪郭（なめらかな曲線）で塗る（v1.0.65）。
-    // 前は点ごとに丸と四角を継ぎ足していて、継ぎ目が段々に見え、離した瞬間に形が変わって「補正された」ように見えた
-    const O = inkOutline(sh);
-    if (box) ctx.clearRect(box[0], box[1], box[2] - box[0], box[3] - box[1]);
-    if (!O.length) return;
-    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-    for (const q of O){ if (q[0] < x0) x0 = q[0]; if (q[0] > x1) x1 = q[0]; if (q[1] < y0) y0 = q[1]; if (q[1] > y1) y1 = q[1]; }
-    const n = O.length, mx = (p, q) => (p[0] + q[0]) / 2, my = (p, q) => (p[1] + q[1]) / 2;
-    ctx.fillStyle = a.color; ctx.beginPath();
-    if (n < 3){ ctx.arc(O[0][0], O[0][1], inkRadius(a, P[0][2]), 0, Math.PI * 2); }
-    else { ctx.moveTo(mx(O[0], O[1]), my(O[0], O[1])); for (let i = 1; i <= n; i++){ const p = O[i % n], q = O[(i + 1) % n]; ctx.quadraticCurveTo(p[0], p[1], mx(p, q), my(p, q)); } ctx.closePath(); }
-    ctx.fill();
-    const pad = 2 / S.zoom; box = [x0 - pad, y0 - pad, x1 + pad, y1 + pad];
+    // 長い線で毎フレーム 1 画全体の輪郭を作り直すと重いので、書き終えた部分は区切って固め、先端だけ描き直す（v1.0.74）。
+    // 固めた部分と先端は数点ずつ重ねて塗るので、つなぎ目は抜けない（不透明の塗りどうしなので濃くもならない）
+    ctx.fillStyle = a.color;
+    if (sh !== a){   // 直線・図形にしたとき：全体を描き直す
+      LC.clear(); chunks = []; F = 0; box = null;
+      fillO(inkOutline(sh), P); drawn = P.length; return;
+    }
+    if (P.length - F > CH_MAX){   // 先端が長くなったら、手前を固める
+      const nf = P.length - CH_KEEP, O = inkOutline({...a, points: P.slice(Math.max(0, F - CH_OV), nf + 1)});
+      if (O.length > 2){ const c = {b: oBox(O), path: oPath(O), O}; chunks.push(c); ctx.fill(c.path, 'nonzero'); }
+      F = nf;
+    }
+    if (box){   // 前の先端を消し、そこに掛かる固めた部分を塗り直す
+      ctx.clearRect(box[0], box[1], box[2] - box[0], box[3] - box[1]);
+      for (const c of chunks) if (!(c.b[0] > box[2] || c.b[2] < box[0] || c.b[1] > box[3] || c.b[3] < box[1])){
+        ctx.save(); ctx.beginPath(); ctx.rect(box[0], box[1], box[2] - box[0], box[3] - box[1]); ctx.clip(); ctx.fill(c.path, 'nonzero'); ctx.restore(); }
+    }
+    const T = F ? P.slice(Math.max(0, F - CH_OV)) : P, O = inkOutline(F ? {...a, points: T} : a);
+    box = fillO(O, T);
     drawn = P.length;
+  };
+  const CH_MAX = 96, CH_KEEP = 32, CH_OV = 0;   // 先端の長さ（点）：これを超えたら手前を固める／固めたあと先端に残す点／重ねる点（0：つなぎ目の 1 点だけを共有。重ねると中心線が少しずれて細い線で太りが出た）
+  let chunks = [], F = 0;
+  const mx = (p, q) => (p[0] + q[0]) / 2, my = (p, q) => (p[1] + q[1]) / 2;
+  const oBox = O => { let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const q of O){ if (q[0] < x0) x0 = q[0]; if (q[0] > x1) x1 = q[0]; if (q[1] < y0) y0 = q[1]; if (q[1] > y1) y1 = q[1]; }
+    const pad = 2 / S.zoom; return [x0 - pad, y0 - pad, x1 + pad, y1 + pad]; };
+  const oPath = O => { const g = new Path2D(), n = O.length; g.moveTo(mx(O[0], O[1]), my(O[0], O[1]));
+    for (let i = 1; i <= n; i++){ const p = O[i % n], q = O[(i + 1) % n]; g.quadraticCurveTo(p[0], p[1], mx(p, q), my(p, q)); } g.closePath(); return g; };
+  const fillO = (O, P) => {
+    if (!O.length) return null;
+    if (O.length < 3){ ctx.beginPath(); ctx.arc(O[0][0], O[0][1], inkRadius(a, P[0][2]), 0, Math.PI * 2); ctx.fill(); }
+    else ctx.fill(oPath(O), 'nonzero');
+    return oBox(O);
   };
   const minD = 0.6 / S.zoom;
   const add = ev => {
@@ -683,21 +716,27 @@ function startStroke(e, pel, p, tool){
   };
   const finish0 = cancel => {
     removeEventListener('pointermove', mv); removeEventListener('pointerup', up); removeEventListener('pointercancel', cc);
-    clearTimeout(holdT); cancelAnimationFrame(raf); sv.remove(); NB.penActive = false; NB.stroke = null; if (pen) NB.penUpAt = performance.now();
+    clearTimeout(holdT); cancelAnimationFrame(raf); NB.penActive = false; NB.stroke = null; if (pen) NB.penUpAt = performance.now();
     if (tmode){ tmode = false; clearTimeout(tT); removeEventListener('touchmove', tmv, {capture:true}); removeEventListener('touchend', tend, true); removeEventListener('touchcancel', tend, true); }
     if (lk && !NB.pinch && !NB.touches.size) lockScroll(false);
     window.NBX?.onLive?.(p.id, null);
-    if (cancel || !a.points.length) return;
+    if (cancel || !a.points.length){ sv.remove(); return; }
     // テープの道具でのタップ：テープの上なら隠す・見せるを切り替える
     if (tape && !straight){ let L2 = 0; for (let i = 1; i < a.points.length; i++) L2 += Math.hypot(a.points[i][0] - a.points[i - 1][0], a.points[i][1] - a.points[i - 1][1]);
-      if (L2 * S.zoom < 8){ const t = tapeAt(p, a.points[0][0], a.points[0][1]); if (t){ toggleTape(p, t); return; } } }
+      if (L2 * S.zoom < 8){ const t = tapeAt(p, a.points[0][0], a.points[0][1]); if (t){ sv.remove(); toggleTape(p, t); return; } } }
     if (fixed) a.points = fixed;
     if (straight) a.points = [a.points[0], straight];
     if (false && !fixed && !straight && !hl && !tape && st.scrib){   // ぐしゃ消しは外した（v1.0.72）
     const del = scribbleTargets(p, a); if (del){ pushUndo(); const ds = new Set(del); p.anns = p.anns.filter(b => !ds.has(b)); renderLayer(p); renderThumbBadge(p); updateButtons(); toast(`${del.length} 本を消しました（ぐしゃぐしゃ消し）`, 1500); return; } }
     if (a.points.length === 1){ const q = a.points[0]; a.points.push([q[0] + 0.01, q[1], q[2]]); }   // 点
     pushUndo(); a.id = nid(); p.anns.push(a);
-    renderLayer(p); renderThumbBadge(p); updateButtons();
+    // 離した瞬間は線を登録するだけにして、書いた線は canvas のまま見せておく。ページの描き直し（輪郭の計算と SVG）は
+    // 次のフレームのあとに回す（v1.0.74：離すたびに 50〜200ms 止まっていた）。次の線を書き始めたらすぐ済ませる
+    if (fixed || straight){ sv.remove(); renderLayer(p); renderThumbBadge(p); return; }
+    // 長い線は、書いている間に固めた部分の輪郭をそのまま使う（1 画全体の輪郭を計算し直さない。見えていた形のまま残る）
+    const prep = F && chunks.length ? () => { const T = inkOutline({...a, points: a.points.slice(Math.max(0, F - CH_OV))});
+      svgMemo.set(a, {p: a.points, k: svgKey(a), s: `<path d="${chunks.map(c => polyD(c.O)).join('') + polyD(T)}" fill="${a.color}"${a.opacity != null ? ` fill-opacity="${a.opacity}"` : ''}/>`}); } : null;
+    flushInk(); const d = {p, sv, s: 0, prep}; d.r = requestAnimationFrame(() => { if (NB.pend === d) d.s = setTimeout(flushInk, 0); }); NB.pend = d;
   };
   const up = ev => { if (ev.pointerId === e.pointerId) finish(false); };
   const cc = ev => { if (ev.pointerId !== e.pointerId) return; if (pen && !straight) return toTouch(); finish(a.points.length < 3); };
@@ -1748,15 +1787,15 @@ document.addEventListener('auxclick', e => { const t = e.button === 1 && e.targe
 $('#bHome') && ($('#bHome').onclick = () => goHome('lib'));
 { const br = document.querySelector('.brand'); if (br){ br.style.cursor = 'pointer'; br.title = 'スタート画面に戻る（開いているデータは自動で保存されています）'; br.onclick = () => goHome('start'); } }
 document.addEventListener('click', e => { const b = e.target.closest('[data-libgo]'); if (!b) return; const k = b.dataset.libgo; if (k === 'start') goHome('start'); else if (k === 'open') $('#bOpen2').click(); else if (k === 'note'){ const n = document.querySelector('#welNote .nb-new button, #nbNew'); n && n.click(); } });
-// 4 秒ごとの自動保存は、書いている・スクロールや拡大の操作中は先送りする（画面がかくつかないように）。ただし 20 秒以上たまったら区切りで保存
+// 自動保存は、書く・スクロール・拡大の手が 2.5 秒止まってからまとめて行う（v1.0.74：前は 4 秒ごとの見回りで 1.5 秒）。ただし 20 秒以上たまったら区切りで保存
 const UI = {t: 0, saved: Date.now()};
 const touchUI = e => { if (e.type !== 'pointermove' || e.buttons) UI.t = performance.now(); };
 for (const ev of ['pointerdown', 'pointermove', 'wheel', 'keydown', 'touchstart', 'touchmove', 'scroll']) addEventListener(ev, touchUI, {capture:true, passive:true});
 setInterval(() => {
-  const mid = NB.stroke || NB.pinch || NB.penActive || window.ZP;
-  if (mid || (performance.now() - UI.t < 1500 && Date.now() - UI.saved < 20000)) return;
+  const mid = NB.stroke || NB.pend || NB.pinch || NB.penActive || window.ZP;
+  if (mid || Date.now() - UI.saved < 3000 || (performance.now() - UI.t < 2500 && Date.now() - UI.saved < 20000)) return;
   UI.saved = Date.now(); autosave();
-}, 4000);
+}, 1000);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') autosave(true); });
 addEventListener('pagehide', () => autosave());
 // 起動時：前の形式（1 件だけの session）を一覧に移し、最初の画面を出す
