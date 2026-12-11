@@ -193,7 +193,7 @@ dialog .btns .ok{background:var(--accent);border-color:var(--accent)}
 @media (max-width:700px){ .acct .tb .lbl{display:none !important} .acct .tb{padding:6px 9px} }
 
 /* 保存したデータ（最初の画面の一覧） */
-#empty{overflow-y:auto;justify-content:flex-start;padding:24px 0}
+#empty{overflow-y:auto;justify-content:flex-start;padding:24px 0;pointer-events:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain}   /* v1.0.78：余白の上でもスクロールできるように（pointer-events:none だと一覧が下へ送れなかった） */
 #empty .wel{margin:auto 0}
 .wel-lib{width:100%}
 .wel-lib:empty{display:none}
