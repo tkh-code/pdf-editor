@@ -246,7 +246,8 @@ function kick(ms = 4000, now){
   timer = setTimeout(() => { timer = 0; run(); }, ms);
 }
 function busyNow(){ const NB = X.NB || {}; return !!(NB.stroke || NB.pinch || NB.pan || document.querySelector('#pages [contenteditable=true]')); }   // 書いている・文字を入力している途中
-async function run(){
+async function run(){ const D = window.NBDBG; if (!D) return run0(); const t0 = performance.now(); try { return await run0(); } finally { D.time('drive', performance.now() - t0); } }
+async function run0(){
   if (running && Date.now() - runAt < 180000){ again = true; return running; }   // 3 分たっても終わらない回は見捨てて、新しく始める
   runAt = Date.now();
   const me = running = (async () => {

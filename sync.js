@@ -157,7 +157,8 @@ function schedule(pid){
   if (pid && SY.dirty !== true) (SY.dirty || (SY.dirty = new Set())).add(pid); else SY.dirty = true;
   if (!SY.tmr) SY.tmr = setTimeout(() => { SY.tmr = 0; flush(SY.dirty === true ? null : SY.dirty); }, 16);
 }
-function flush(only){
+function flush(only){ const D = window.NBDBG; if (!D) return flush0(only); const t0 = performance.now(); try { return flush0(only); } finally { D.time('sync', performance.now() - t0); } }
+function flush0(only){
   const cs = live(); if (!cs.length || !SY.base || SY.switching || SY.hostAway || !localShared()) return;
   if (!only) SY.dirty = null; else if (SY.dirty === only) SY.dirty = null;
   const {d, nb} = computeDiff(SY.base, only); if (!d) return;

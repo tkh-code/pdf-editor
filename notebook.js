@@ -6,6 +6,7 @@
 // ・作業内容をこの端末に自動保存（iPad の Safari はタブが消えやすいため）、iPad での保存は共有シート
 (() => {
 'use strict';
+const DBG = window.NBDBG || null;   // 計測パネル（?debug=1 のときだけ。debug.js）
 const SVGNS = 'http://www.w3.org/2000/svg';
 const NBK = 'pdfedit.nb.';
 const ls = (k, d) => { try { const v = localStorage.getItem(NBK + k); return v == null ? d : JSON.parse(v); } catch(e){ return d; } };
@@ -581,7 +582,7 @@ function startStroke(e, pel, p, tool){
   const shapeOn = !!st.shape && !hl && !tape, snapOn = !!st.snap || shapeOn;
   let straight = null, fixed = null, holdT = 0, armAt = null, raf = 0;
   const shape = () => fixed ? {...a, points:fixed} : straight ? {...a, points:[a.points[0], straight]} : a;
-  const draw = () => { raf = 0; const sh = shape(); paintLive(sh); sv.dataset.n = sh.points.length + (straight ? 's' : ''); window.NBX?.onLive?.(p.id, sh); };
+  const draw = () => { const t0 = DBG && performance.now(); raf = 0; const sh = shape(); paintLive(sh); sv.dataset.n = sh.points.length + (straight ? 's' : ''); window.NBX?.onLive?.(p.id, sh); if (DBG) DBG.frame(performance.now() - t0); };
   const arm = (x, y) => {
     armAt = [x, y]; clearTimeout(holdT);
     if (!snapOn) return;
@@ -594,6 +595,7 @@ function startStroke(e, pel, p, tool){
       a.points[0] = [f[0], f[1], r3(avg)]; straight = [l[0], l[1], r3(avg)]; draw();
     }, 600);
   };
+  if (DBG) DBG.strokeStart();
   add(e); arm(...ptFromEvent(e, pel)); draw();
   NB.penActive = pen;
   const lk = pen && viewer.offsetWidth - viewer.clientWidth < 2;   // スクロールバーが重なって出る端末（iPad）だけ。PC は幅が変わって図面が動くのでしない
@@ -614,6 +616,9 @@ function startStroke(e, pel, p, tool){
   };
   const mv = ev => {
     if (ev.pointerId !== e.pointerId) return;
+    if (DBG){ const t0 = performance.now(); mv0(ev); DBG.mv(performance.now() - t0); } else mv0(ev);
+  };
+  const mv0 = ev => {
     const [x, y] = ptFromEvent(ev, pel);
     if (fixed) return;
     if (straight || ev.shiftKey){
@@ -627,6 +632,9 @@ function startStroke(e, pel, p, tool){
     if (!raf) raf = requestAnimationFrame(draw);
   };
   const finish = cancel => {
+    if (DBG){ const t0 = performance.now(); finish0(cancel); DBG.upDone(performance.now() - t0); } else finish0(cancel);
+  };
+  const finish0 = cancel => {
     removeEventListener('pointermove', mv); removeEventListener('pointerup', up); removeEventListener('pointercancel', cc);
     clearTimeout(holdT); cancelAnimationFrame(raf); sv.remove(); NB.penActive = false; NB.stroke = null; if (pen) NB.penUpAt = performance.now();
     if (tmode){ tmode = false; clearTimeout(tT); removeEventListener('touchmove', tmv, {capture:true}); removeEventListener('touchend', tend, true); removeEventListener('touchcancel', tend, true); }
@@ -1439,7 +1447,8 @@ function sameSig(a, b){ return !!(a && b && a.u && b.u && a.head === b.head && a
 // 保存（force：変わっていなくてもサムネイルまで作り直す）。同時に走らないよう 1 本にまとめる
 function autosave(force){
   if (AS.busy) return AS.busy.then(() => force ? autosave(force) : undefined);
-  AS.busy = doSave(force).finally(() => { AS.busy = null; });
+  const t0 = performance.now();
+  AS.busy = doSave(force).finally(() => { AS.busy = null; if (DBG) DBG.time('save', performance.now() - t0); });
   return AS.busy;
 }
 async function doSave(force){
