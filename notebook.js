@@ -30,7 +30,7 @@ delete S.styles.ink.scrib;   // ぐしゃ消しは外した（v1.0.72）
 const saveStyles = () => { const k = S.styles.ink; lsSet('ink', {color:k.color, width:k.width, dash:k.dash || 'solid', ...(k.snap ? {snap:true} : {}), ...(k.shape ? {shape:true} : {}), }); lsSet('hlpen', S.styles.hlpen); lsSet('eraser', S.styles.eraser); lsSet('tape', S.styles.tape); };
 
 // ===== 線の形（筆圧つきの輪郭） =====
-function inkRadius(a, p){ const w = (a.width || 2) / 2; return a.pen ? w * (0.55 + 0.9 * Math.min(1, Math.max(0, p))) : w; }   // 筆圧での太さの幅は 0.55〜1.45 倍（v1.0.58 で狭めた。前は 0.35〜1.65 倍で部分的に太く見えた）
+function inkRadius(a, p){ const w = (a.width || 2) / 2, q = Math.min(1, Math.max(0, p)); return !a.pen ? w : a.pw ? w * (0.75 + 0.4 * q) : w * (0.55 + 0.9 * q); }   // v1.0.73：新しい線（pw:1）は 0.75〜1.15 倍。前に書いた線は 0.55〜1.45 倍のまま（v1.0.58 で 0.35〜1.65 倍から狭めた）
 function circlePts(cx, cy, r, n){ const o = []; for (let i = 0; i < n; i++){ const t = i / n * Math.PI * 2; o.push([cx + Math.cos(t) * r, cy + Math.sin(t) * r]); } return o; }
 // 点列 → 塗りつぶしの輪郭（左側・終端の丸・右側・始端の丸）
 // 中心線：書いたとおりの形を保ち、1 画素未満のぶれだけを除く（v1.0.60）
@@ -144,7 +144,7 @@ const tapeSVG = a => { const d = hlCenterD(a), w = a.width || 14;
     : `<path d="${d}" fill="none" stroke="${a.color}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round"/><path d="${d}" fill="none" stroke="#fff" stroke-opacity=".35" stroke-width="${Math.max(1, w * 0.12)}" stroke-dasharray="${w * 0.5} ${w * 0.5}"/>`; };
 window.inkSVG = a => {
   const pts = a.points; if (!Array.isArray(pts)) return inkSVG0(a);
-  const k = [pts.length, a.color, a.width, a.opacity, a.dash, a.hl, a.stack, a.v, a.pen, a.tape, a.open].join('|'), c = svgMemo.get(a);
+  const k = [pts.length, a.color, a.width, a.opacity, a.dash, a.hl, a.stack, a.v, a.pen, a.pw, a.tape, a.open].join('|'), c = svgMemo.get(a);
   if (c && c.p === pts && c.k === k) return c.s;
   const s = a.tape ? tapeSVG(a) : inkSVG0(a); svgMemo.set(a, {p:pts, k, s}); return s;
 };
@@ -206,7 +206,7 @@ const _exportSpec = window.exportSpec;
 // （書き込みの多いノートでは、ドライブ用 PDF を作るたびに全部の線を計算して数秒止まっていた。v1.0.67）
 const outMemo = new WeakMap();
 function outlineOf(o){
-  const src = SPEC_SRC.get(o), k = [o.points.length, o.width, o.pen, o.v, o.tol, o.color].join('|'), c = src && outMemo.get(src);
+  const src = SPEC_SRC.get(o), k = [o.points.length, o.width, o.pen, o.v, o.pw, o.tol, o.color].join('|'), c = src && outMemo.get(src);
   if (c && c.p === src.points && c.k === k) return c;
   const r = {p: src ? src.points : null, k, outline: inkOutline(o).map(q => [r2(q[0]), r2(q[1])]), points: o.points.map(q => [q[0], q[1]])};
   if (src) outMemo.set(src, r); return r;
@@ -569,7 +569,7 @@ function scribbleTargets(p, a){
 }
 function startStroke(e, pel, p, tool){
   const st = S.styles[tool], hl = tool === 'hlpen', tape = tool === 'tape', pen = e.pointerType === 'pen';
-  const a = {type:'ink', v:2, points:[], color:st.color, width:st.width, pen: pen && !hl && !tape, tol: Math.round(0.8 / S.zoom * 1000) / 1000};   // tol：ぶれを除く幅（書いたときの画面で 0.8 画素。0.35 にするとふちがギザギザに戻るのを v1.0.64 で確認）
+  const a = {type:'ink', v:2, points:[], color:st.color, width:st.width, pen: pen && !hl && !tape, pw: pen && !hl && !tape ? 1 : undefined, tol: Math.round(0.8 / S.zoom * 1000) / 1000};   // tol：ぶれを除く幅（書いたときの画面で 0.8 画素。0.35 にするとふちがギザギザに戻るのを v1.0.64 で確認）
   if (!hl && !tape && st.dash && st.dash !== 'solid') a.dash = st.dash;
   if (hl){ a.opacity = st.opacity; a.hl = true; if (st.stack) a.stack = true; }
   if (tape){ a.hl = true; a.stack = true; a.opacity = 1; a.tape = true; }
@@ -620,8 +620,8 @@ function startStroke(e, pel, p, tool){
     const [x, y] = ptFromEvent(ev, pel), l = a.points[a.points.length - 1];
     if (l && Math.hypot(x - l[0], y - l[1]) < minD) return;
     // 筆圧は急に跳ねることがあるので、前の点となだらかにつなぐ（0 は読めなかった値なので前の値を使う）
-    let pr = pen ? (ev.pressure > 0 ? ev.pressure : (l ? l[2] : 0.5)) : 0.5;
-    if (pen && l) pr = l[2] * 0.65 + pr * 0.35;
+    let pr = pen ? (ev.pressure > 0 ? Math.max(0.1, ev.pressure) : (l ? l[2] : 0.5)) : 0.5;   // 0 付近は 0.1 に揃える（書き出し・書き終わりで細くなりすぎない、v1.0.73）
+    if (pen && l) pr = l[2] * 0.7 + pr * 0.3;
     a.points.push([r2(x), r2(y), r3(pr)]);
   };
   // 「止めて直線」をオンにしたときだけ、書き終わりでペンを止めると直線になる（Shift はいつでも直線）

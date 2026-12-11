@@ -295,7 +295,7 @@ X.onLive = (pid, a) => {
   else {
     if (!liveOn){ liveOn = true; liveSid++; liveObj = null; }
     if (a === liveObj){ if (a.points.length <= liveSent) return; m = {t: 'live', who: devId, pid, sid: liveSid, from: liveSent, pts: a.points.slice(liveSent)}; }
-    else m = {t: 'live', who: devId, pid, sid: liveSid, a: {color: a.color, width: a.width, pen: a.pen, hl: a.hl, opacity: a.opacity, dash: a.dash, v: 2, type: 'ink', points: a.points}};
+    else m = {t: 'live', who: devId, pid, sid: liveSid, a: {color: a.color, width: a.width, pen: a.pen, pw: a.pw, hl: a.hl, opacity: a.opacity, dash: a.dash, v: 2, type: 'ink', points: a.points}};
     liveObj = a; liveSent = a.points.length;
   }
   for (const c of live()) c.send(m);
