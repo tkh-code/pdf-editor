@@ -2,13 +2,13 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<script>if (/[?&]debug=1(&|$)/.test(location.search)) document.write('<script src="debug.js?v=20261211j"><\/script>');</script>
+<script>if (/[?&]debug=1(&|$)/.test(location.search)) document.write('<script src="debug.js?v=20261211k"><\/script>');</script>
 <title>very goodnote — PDF 書き込み・PC と iPad で同時編集</title>
 <link rel="icon" href="favicon.ico?v=pp1"><link rel="apple-touch-icon" href="icon_192.png?v=pp1">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="very goodnote"><meta name="apple-mobile-web-app-status-bar-style" content="default"><meta name="theme-color" content="#ffffff">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="notebook.css?v=20261211j">
+<link rel="stylesheet" href="notebook.css?v=20261211k">
 <style>
 @font-face{font-family:"PE Gothic";src:url(fonts/BIZUDPGothic-Regular.ttf) format("truetype");font-weight:400;font-display:swap}
 @font-face{font-family:"PE Gothic";src:url(fonts/BIZUDPGothic-Bold.ttf) format("truetype");font-weight:700;font-display:swap}
@@ -187,7 +187,7 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
 #dwSetup summary{cursor:pointer;color:var(--sel)}
 #dwSetup ol{margin:6px 0 0;padding-left:20px;line-height:1.7}
 </style>
-<link rel="stylesheet" href="app.css?v=20261211j">
+<link rel="stylesheet" href="app.css?v=20261211k">
 </head>
 <body>
 <div id="app">
@@ -427,8 +427,8 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
 
 <script>
 'use strict';
-const APP_VER = '20261211j';
-const APP_INFO = {ver:'v1.0.78', date:'2026-12-11 19:00'};   // 公開のたびにバージョンと更新日時を上げる
+const APP_VER = '20261211k';
+const APP_INFO = {ver:'v1.0.79', date:'2026-12-11 15:50'};   // 公開のたびにバージョンと更新日時を上げる
 // ボタン・パネルの大きさ（端末ごと）。PC は既定で少し小さく
 (function(){ const def = matchMedia('(pointer:coarse)').matches ? '1' : '0.85';
   const set = v => { document.documentElement.style.setProperty('--ui', v); try{ localStorage.setItem('margin.ui', v); }catch(e){} };
@@ -2866,14 +2866,14 @@ setTool('select'); updateButtons();
 
 setTimeout(() => fontReady('gothic'), 3000);   // 4.5MB あるので、起動の邪魔をしないよう後で読む（使う直前にも読む）
 </script>
-<script src="notebook.js?v=20261211j"></script>
-<script src="sync.js?v=20261211j"></script>
-<script src="support.js?v=20261211j"></script>
-<script src="extras.js?v=20261211j"></script>
-<script src="cloud.js?v=20261211j"></script>
-<script src="bake.js?v=20261211j"></script>
-<script src="pgview.js?v=20261211j"></script>
-<script src="toolbox.js?v=20261211j"></script>
+<script src="notebook.js?v=20261211k"></script>
+<script src="sync.js?v=20261211k"></script>
+<script src="support.js?v=20261211k"></script>
+<script src="extras.js?v=20261211k"></script>
+<script src="cloud.js?v=20261211k"></script>
+<script src="bake.js?v=20261211k"></script>
+<script src="pgview.js?v=20261211k"></script>
+<script src="toolbox.js?v=20261211k"></script>
 <script>
 // 新しい版の知らせ：開いたままの画面（iPad など）が古い版のまま動き続けないように
 (function(){
