@@ -60,16 +60,17 @@ function sigOf(k, v){
   let h = 2166136261; for (let i = 0; i < s.length; i++){ h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
   return s.length + ':' + (h >>> 0);
 }
+// v1.0.75：保存のたびにドライブへ送る・中身を比べるのをやめた（書いている間の負担になる）。送る列に入れるだけにして、
+// 「ドライブへ送る」を押したときと一覧へ戻ったときにまとめて送る。中身が前に送ったものと同じかは送る直前に比べる
 IDB.put = async (k, v) => {
   const r = await raw.put(k, v);
   if (on() && SYNC_RE.test(k)){
-    const g = sigOf(k, v);
-    if (!C.pending.has(k) && C.remote[k] && SIG.get(k) === g) return r;
-    C.dels.delete(k); C.pending.add(k); saveQ(); kick(4000); if (k.startsWith('meta:') || k.startsWith('file:') || k.startsWith('out:')) NAMES = null;
+    const was = C.pending.has(k);
+    C.dels.delete(k); C.pending.add(k); if (!was){ saveQ(); paintLbl(); } if (k.startsWith('meta:') || k.startsWith('file:') || k.startsWith('out:')) NAMES = null;
   }
   return r;
 };
-IDB.del = async k => { const r = await raw.del(k); if (on() && SYNC_RE.test(k)){ C.pending.delete(k); if (C.remote[k]) C.dels.add(k); saveQ(); kick(2000); } return r; };
+IDB.del = async k => { const r = await raw.del(k); if (on() && SYNC_RE.test(k)){ C.pending.delete(k); if (C.remote[k]) C.dels.add(k); saveQ(); paintLbl(); } return r; };
 
 // ---- Google のログイン（GIS のトークン）----
 let tc = null, tokWait = null, gisP = null;
@@ -218,6 +219,7 @@ async function decode(res, k, r){
 async function upload(k){
   const v = await raw.get(k);
   if (v === undefined) return;
+  if (C.remote[k] && SIG.has(k) && SIG.get(k) === sigOf(k, v)) return;   // 前に送った中身と同じ
   const {body, type} = await encode(v), r = C.remote[k], pdf = isPdf(k, v);
   const nm = pdf ? ((await pdfNames()).get(k) || '無題.pdf') : k;
   const meta = r ? (pdf && r.name !== nm ? {name:nm} : {})
@@ -305,7 +307,7 @@ async function run0(){
       if (changed) LIB.renderLib();
     } catch(e){
       if (String(e.message) === 'auth') setState('need');
-      else { C.err = String(e.message || e); setState('err'); console.warn('ドライブと合わせられませんでした', e); setTimeout(() => kick(0), 30000); }
+      else { C.err = String(e.message || e); setState('err'); console.warn('ドライブと合わせられませんでした', e); setTimeout(() => { if (!docOpen()) kick(0); }, 30000); }   // 書いている間は送り直さない
     }
   })();
   try { await me; } finally { if (running === me){ running = null; if (again){ again = false; kick(1500); } } }
@@ -345,13 +347,17 @@ async function pull(rem){
 
 // ---- 表示（上段のボタン・一覧の上の帯）----
 const ICO = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 18a4.5 4.5 0 0 1-.6-8.96A6 6 0 0 1 18 8.5a4 4 0 0 1-.5 9.5z"/></svg>';
-const LBL = {off:'ログイン', need:'再接続', sync:'保存中', ok:'保存済み', err:'未送信'};
+const LBL = {off:'ログイン', need:'再接続', sync:'送信中', ok:'送信済み', err:'未送信'};
+const unsent = () => C.pending.size + C.dels.size;
+const docOpen = () => typeof S !== 'undefined' && S.pages && S.pages.length > 0;
+function lblOf(s){ return s === 'ok' && unsent() ? 'ドライブへ送る' : LBL[s] || 'ログイン'; }
+function paintLbl(){ try { const l = btn.querySelector('.lbl'), t = lblOf(C.state); if (l.textContent !== t){ l.textContent = t; btn.classList.toggle('unsent', C.state === 'ok' && !!unsent()); } } catch(e){} }
 const st = document.createElement('style');
 st.textContent = `
 .tb.cloud{position:relative;border:1px solid var(--line2);border-radius:20px;padding:6px 12px 6px 10px;margin-left:4px;flex:none}
 .tb.cloud .dot{width:8px;height:8px;border-radius:50%;background:#b8bfcc;display:inline-block;flex:none}
 .tb.cloud.ok .dot{background:#22a06b}.tb.cloud.sync .dot{background:#2f9bd6;animation:cldp 1s infinite alternate}
-.tb.cloud.need .dot,.tb.cloud.err .dot{background:#e5484d}
+.tb.cloud.need .dot,.tb.cloud.err .dot{background:#e5484d}.tb.cloud.ok.unsent .dot{background:#e8a33d}
 @keyframes cldp{to{opacity:.3}}
 .cld-bar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:0 0 14px;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--panel)}
 .cld-bar .ic{width:34px;height:34px;border-radius:9px;background:var(--accent-weak);color:var(--accent);display:flex;align-items:center;justify-content:center;flex:none}
@@ -378,13 +384,14 @@ function stateText(){
   if (C.state === 'need' && C.scopeBad) return '<span class="err">ドライブに保存する許可が足りません。「再接続」を押し、Google の許可の画面で表示された項目すべてにチェックを入れてください。</span>' + (C.pending.size ? 'まだ送っていない変更が ' + C.pending.size + ' 件あります（この端末には保存済み）。' : '');
   if (C.state === 'need') return 'ログインの期限（1 時間）が切れました。画面のどこかを押すと自動でつなぎ直します（「再接続」でも可）。' + (C.pending.size ? 'まだ送っていない変更が ' + C.pending.size + ' 件あります（この端末には保存済み）。' : '');
   if (C.state === 'sync') return 'ドライブと合わせています' + (C.total ? '（' + Math.min(C.n, C.total) + ' / ' + C.total + '）' : '') + '…';
-  if (C.state === 'err') return '<span class="err">ドライブに送れませんでした。30 秒後にもう一度送ります。</span>';
-  return 'Google ドライブの「' + FOLDER + '」フォルダに自動で保存しています' + (C.at ? '（最後に合わせた時刻 ' + fmtAt(C.at) + '）' : '') + '。';
+  if (C.state === 'err') return '<span class="err">ドライブに送れませんでした。</span>「ドライブへ送る」でもう一度送れます（この端末には保存済み）。';
+  return 'この端末に保存しています。Google ドライブの「' + FOLDER + '」フォルダへは「ドライブへ送る」を押したときと、一覧へ戻ったときに送ります。'
+    + (unsent() ? 'まだ送っていない変更が ' + unsent() + ' 件あります。' : '') + (C.at ? '（最後に送った時刻 ' + fmtAt(C.at) + '）' : '');
 }
 function setState(s){
   C.state = s;
   btn.className = 'tb cloud ' + s;
-  btn.querySelector('.lbl').textContent = LBL[s] || 'ログイン';
+  btn.querySelector('.lbl').textContent = lblOf(s); btn.classList.toggle('unsent', s === 'ok' && !!unsent());
   btn.title = C.email ? C.email + '：' + stateText().replace(/<[^>]+>/g, '') : 'Google アカウントでログインして、ノートをドライブに保存する';
   renderBar(); if (pop.isConnected) renderPop();
 }
@@ -394,13 +401,13 @@ function renderBar(){
   if (!bar){ bar = document.createElement('div'); bar.id = 'cldBar'; bar.className = 'cld-bar'; lib.before(bar); }
   bar.innerHTML = `<div class="ic">${ICO}</div><div class="tx"><b>${C.email ? esc(C.email) : 'Google アカウントでログイン'}</b><br>${stateText()}</div>`
     + (!C.email ? '<button class="pri" data-cld="login">ログイン</button>'
-      : (C.state === 'need' ? '<button class="pri" data-cld="re">再接続</button>' : '<button data-cld="now">今すぐ合わせる</button>') + '<button data-cld="out">ログアウト</button>');
+      : (C.state === 'need' ? '<button class="pri" data-cld="re">再接続</button>' : '<button class="pri" data-cld="now">ドライブへ送る</button>') + '<button data-cld="out">ログアウト</button>');
 }
 const pop = document.createElement('div'); pop.className = 'cld-pop';
 function renderPop(){
   pop.innerHTML = `<b>${C.email ? esc(C.email) : 'アカウント'}</b><div class="m">${stateText()}</div><div class="row">`
     + (!C.email ? '<button class="pri" data-cld="login">Google アカウントでログイン</button>'
-      : (C.state === 'need' ? '<button class="pri" data-cld="re">再接続</button>' : '<button data-cld="now">今すぐ合わせる</button>') + '<button data-cld="out">ログアウト</button>') + '</div>';
+      : (C.state === 'need' ? '<button class="pri" data-cld="re">再接続</button>' : '<button class="pri" data-cld="now">ドライブへ送る</button>') + '<button data-cld="out">ログアウト</button>') + '</div>';
 }
 function togglePop(){
   if (pop.isConnected){ pop.remove(); return; }
@@ -412,6 +419,7 @@ btn.addEventListener('click', e => {
   e.stopPropagation();
   if (!C.email) return login(true);
   if (C.state === 'need') return reconnect();
+  if (C.state === 'ok' && unsent()){ pop.remove(); kick(0, true); return; }   // 送っていない変更があれば、押すだけで送る
   togglePop();
 });
 document.addEventListener('click', e => {
@@ -436,12 +444,10 @@ function autoRefresh(){
 }
 
 // ---- 起動 ----
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') kick(800); });
-addEventListener('online', () => kick(500));
-setInterval(() => { if (document.visibilityState === 'visible') kick(0); }, 60000);
-if (clientId()) loadGIS().catch(() => {});
+// v1.0.75：起動時・1 分ごと・画面に戻ったときの自動の送受信はやめた。一覧へ戻ったとき（margin:home）と「ドライブへ送る」だけ
+addEventListener('margin:home', () => { if (C.email && tokOK()) kick(1500, true); });
+if (clientId()) setTimeout(() => loadGIS().catch(() => {}), 5000);   // ログインの部品は起動の邪魔をしないよう後で読む
 setState(!C.email ? 'off' : tokOK() ? 'ok' : 'need');
-if (C.email && tokOK()) (LIB.ready || Promise.resolve()).then(() => kick(300, true));
 
 window.CLOUD = {get email(){ return C.email; }, get state(){ return C.state; }, get scopeBad(){ return C.scopeBad; }, run:() => kick(0, true), _C:C, _raw:raw, _auto:autoRefresh, _setToken(t, ms){ C.token = t; C.exp = Date.now() + (ms || 3600e3); }};
 })();

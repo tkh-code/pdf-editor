@@ -1576,7 +1576,7 @@ async function restoreSession(rec, id){
     for (const f of rec.files){
       if (!byKey.has(f.key)){
         const blob = await IDB.get(f.key); if (!blob) throw new Error('元のファイルが見つかりません: ' + f.name);
-        const s = await _call('open', {file:blob, name:f.name});
+        const s = await _call('open', {file:blob, name:f.name, keep:1});
         byKey.set(f.key, {s, blob, srcs:[...new Set((s.pages || []).map(pg => pg.src))]});
       }
       const o = byKey.get(f.key), ns = o.srcs[f.k || 0] || o.srcs[0];
@@ -1671,7 +1671,7 @@ async function renderLib(){
   if (!list.length && !folders.length){ box.innerHTML = document.body.dataset.home === 'lib' ? '<div class="lib-none big">保存したデータはまだありません。「PDF を開く」か「新しいノート」から始めてください。</div>' : ''; return; }
   const shown = cur ? list.filter(m => m.folder === cur) : list;
   const cnt = f => list.filter(m => m.folder === f).length;
-  box.innerHTML = `<div class="lib-head"><b>保存したデータ</b><span>${list.length} 件・${window.CLOUD && CLOUD.email ? 'Google ドライブに自動で保存されます' : 'この端末に自動で保存されます'}</span></div>
+  box.innerHTML = `<div class="lib-head"><b>保存したデータ</b><span>${list.length} 件・${window.CLOUD && CLOUD.email ? 'この端末に保存・一覧へ戻るとドライブへ送ります' : 'この端末に自動で保存されます'}</span></div>
     <div class="lib-folders">
       <button class="lib-fd${cur ? '' : ' on'}" data-fd="">すべて <i>${list.length}</i></button>
       ${folders.map(f => `<button class="lib-fd${f === cur ? ' on' : ''}" data-fd="${esc(f)}">${ICO.dir}${esc(f)} <i>${cnt(f)}</i></button>`).join('')}

@@ -2,13 +2,13 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<script>if (/[?&]debug=1(&|$)/.test(location.search)) document.write('<script src="debug.js?v=20261211f"><\/script>');</script>
+<script>if (/[?&]debug=1(&|$)/.test(location.search)) document.write('<script src="debug.js?v=20261211g"><\/script>');</script>
 <title>very goodnote — PDF 書き込み・PC と iPad で同時編集</title>
 <link rel="icon" href="favicon.ico?v=pp1"><link rel="apple-touch-icon" href="icon_192.png?v=pp1">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="very goodnote"><meta name="apple-mobile-web-app-status-bar-style" content="default"><meta name="theme-color" content="#ffffff">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="notebook.css?v=20261211f">
+<link rel="stylesheet" href="notebook.css?v=20261211g">
 <style>
 @font-face{font-family:"PE Gothic";src:url(fonts/BIZUDPGothic-Regular.ttf) format("truetype");font-weight:400;font-display:swap}
 @font-face{font-family:"PE Gothic";src:url(fonts/BIZUDPGothic-Bold.ttf) format("truetype");font-weight:700;font-display:swap}
@@ -187,7 +187,7 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
 #dwSetup summary{cursor:pointer;color:var(--sel)}
 #dwSetup ol{margin:6px 0 0;padding-left:20px;line-height:1.7}
 </style>
-<link rel="stylesheet" href="app.css?v=20261211f">
+<link rel="stylesheet" href="app.css?v=20261211g">
 </head>
 <body>
 <div id="app">
@@ -427,8 +427,8 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
 
 <script>
 'use strict';
-const APP_VER = '20261211f';
-const APP_INFO = {ver:'v1.0.74', date:'2026-12-11 12:13'};   // 公開のたびにバージョンと更新日時を上げる
+const APP_VER = '20261211g';
+const APP_INFO = {ver:'v1.0.75', date:'2026-12-11 16:00'};   // 公開のたびにバージョンと更新日時を上げる
 // ボタン・パネルの大きさ（端末ごと）。PC は既定で少し小さく
 (function(){ const def = matchMedia('(pointer:coarse)').matches ? '1' : '0.85';
   const set = v => { document.documentElement.style.setProperty('--ui', v); try{ localStorage.setItem('margin.ui', v); }catch(e){} };
@@ -481,17 +481,110 @@ function busy(on){ $('#busy').classList.toggle('show', !!on); }
 const vis = p => (p.rot % 180) ? [p.bh, p.bw] : [p.bw, p.bh];
 const pageById = id => S.pages.find(p => p.id === id);
 // ===== PDF処理エンジン（ブラウザ内 Python のワーカー） =====
-const worker = new Worker('worker.js?v=' + APP_VER);
+// v1.0.75：Python の立ち上げに毎回 9〜13 秒かかり、PDF がなかなか開けなかった。
+// 開く・ページの表示は PDF.js（lib/pdfjs）で先に行い、保存・文字検索などは Python を後ろで準備してから使う。
+// Python が要る命令が来たら、PDF.js で開いたファイルを Python 側でも開いて番号を付け替える（PDF のページ順は同じ）
+let worker = null, workerT = 0;
 const pending = new Map(); let reqId = 0;
-worker.onmessage = e => {
-  const d = e.data;
-  if (d.ready){ $('#stMsg').textContent = ''; return; }
-  if (d.fatal){ $('#stMsg').textContent = 'PDFエンジンを読み込めませんでした（ネット接続を確認して再読み込みしてください）'; alert('PDFエンジンを読み込めませんでした: ' + d.fatal); return; }
-  const p = pending.get(d.id); if (!p) return; pending.delete(d.id);
-  d.error ? p.reject(new Error(d.error)) : p.resolve(d.result);
-};
-function call(cmd, args, transfer){
-  return new Promise((resolve, reject) => { const id = ++reqId; pending.set(id, {resolve, reject}); worker.postMessage({id, cmd, args}, transfer || []); });
+function getWorker(){
+  if (worker) return worker;
+  clearTimeout(workerT);
+  worker = new Worker('worker.js?v=' + APP_VER);
+  worker.onmessage = e => {
+    const d = e.data;
+    if (d.ready){ $('#stMsg').textContent = ''; return; }
+    if (d.fatal){ $('#stMsg').textContent = 'PDFエンジンを読み込めませんでした（ネット接続を確認して再読み込みしてください）'; alert('PDFエンジンを読み込めませんでした: ' + d.fatal); return; }
+    const p = pending.get(d.id); if (!p) return; pending.delete(d.id);
+    d.error ? p.reject(new Error(d.error)) : p.resolve(d.result);
+  };
+  return worker;
+}
+workerT = setTimeout(getWorker, 4000);   // 保存に備えて、起動して少ししたら後ろで準備を始める（最初の表示とは取り合わない）
+function wcall(cmd, args, transfer){
+  return new Promise((resolve, reject) => { const id = ++reqId; pending.set(id, {resolve, reject}); getWorker().postMessage({id, cmd, args}, transfer || []); });
+}
+const PJ = {lib:null, src:new Map(), n:0};
+const PJ_IMPORT = new Set(['FreeText', 'Square', 'Circle', 'Line', 'Ink', 'Highlight']);   // 開くときに書き込みとして取り込む注釈（pdfcore.py IMPORT_TYPES）
+function pjLoad(){
+  return PJ.lib || (PJ.lib = new Promise((res, rej) => {
+    const s = document.createElement('script'); s.src = 'lib/pdfjs/pdf.min.js';
+    s.onload = () => { const L = window.pdfjsLib; if (!L) return rej(new Error('pdfjs')); L.GlobalWorkerOptions.workerSrc = 'lib/pdfjs/pdf.worker.min.js'; res(L); };
+    s.onerror = () => { PJ.lib = null; rej(new Error('pdfjs')); };
+    document.head.appendChild(s);
+  }));
+}
+addEventListener('load', () => setTimeout(() => pjLoad().catch(() => {}), 200));   // 一覧を出したあとに読む（開くときは待って読む）
+// PDF.js で開く。取り込む注釈がある・パスワード付き・大きすぎるなどは null（Python で開く）
+async function pjOpen({file, data, name, keep}){
+  const blob = file || new Blob([data]);
+  if (blob.size > 400e6) return null;
+  const head = new Uint8Array(await blob.slice(0, 1024).arrayBuffer());
+  if (!String.fromCharCode.apply(null, head).includes('%PDF')) return null;
+  let L, doc; try { L = await pjLoad(); } catch(e){ return null; }
+  try {
+    doc = await L.getDocument({data:new Uint8Array(await blob.arrayBuffer()), cMapUrl:'lib/pdfjs/cmaps/', cMapPacked:true,
+      standardFontDataUrl:'lib/pdfjs/standard_fonts/', isEvalSupported:false, fontExtraProperties:false}).promise;
+  } catch(e){ return null; }
+  const sid = 'pj' + (++PJ.n) + Math.random().toString(36).slice(2, 8), pages = [];
+  let imp = false;
+  try {
+    for (let i = 1; i <= doc.numPages; i++){
+      const p = await doc.getPage(i), v = p.getViewport({scale:1});
+      const an = await p.getAnnotations({intent:'display'});
+      if (an.some(a => PJ_IMPORT.has(a.subtype))){ if (!keep){ doc.destroy(); return null; } imp = true; }
+      pages.push({src:sid, index:i - 1, w:v.width, h:v.height, rot:p.rotate});
+    }
+  } catch(e){ doc.destroy(); return null; }
+  // 保存したデータを開き直すとき（keep）は書き込みが中身に入っているので、取り込み済みの注釈は表示しない
+  PJ.src.set(sid, {doc, blob, name, py:null, annMode:imp ? L.AnnotationMode.DISABLE : L.AnnotationMode.ENABLE});
+  return {id:sid, name, pages};
+}
+const PJ_MAXPX = 12e6;   // iPad の canvas の上限（約 1,670 万画素）より小さく
+async function pjRender({src, index, rot, scale, w, h}){
+  let cw, ch, draw;
+  if (src === 'blank'){
+    const sw = (rot % 180) ? h : w, sh = (rot % 180) ? w : h;
+    const k = Math.min(1, Math.sqrt(PJ_MAXPX / (sw * sh * scale * scale)));
+    cw = Math.max(1, Math.round(sw * scale * k)); ch = Math.max(1, Math.round(sh * scale * k));
+  } else {
+    const o = PJ.src.get(src), pg = await o.doc.getPage(index + 1);
+    let v = pg.getViewport({scale, rotation:(pg.rotate + (rot || 0)) % 360});
+    const k = Math.min(1, Math.sqrt(PJ_MAXPX / (v.width * v.height)));
+    if (k < 1) v = pg.getViewport({scale:scale * k, rotation:(pg.rotate + (rot || 0)) % 360});
+    cw = Math.max(1, Math.ceil(v.width)); ch = Math.max(1, Math.ceil(v.height));
+    draw = c => pg.render({canvasContext:c, viewport:v, annotationMode:o.annMode, background:'#ffffff'}).promise;
+  }
+  const cv = document.createElement('canvas'); cv.width = cw; cv.height = ch;
+  const c = cv.getContext('2d', {alpha:false}); c.fillStyle = '#fff'; c.fillRect(0, 0, cw, ch);
+  if (draw) await draw(c);
+  const b = await new Promise(r => cv.toBlob(r, 'image/png'));
+  cv.width = cv.height = 0;
+  return b;
+}
+// Python が要る命令：PDF.js で開いたファイルを Python でも開き、番号を付け替えて渡す
+function pjPy(sid){
+  const o = PJ.src.get(sid);
+  return o.py || (o.py = wcall('open', {file:o.blob, name:o.name}).then(r => r.id));
+}
+async function pjSwap(args){
+  const ids = new Set();
+  const find = x => { if (typeof x === 'string'){ if (PJ.src.has(x)) ids.add(x); } else if (x && typeof x === 'object' && !ArrayBuffer.isView(x) && !(x instanceof ArrayBuffer) && !(x instanceof Blob)) for (const k in x) find(x[k]); };
+  find(args); if (!ids.size) return args;
+  const map = new Map(); for (const s of ids) map.set(s, await pjPy(s));
+  const rep = x => typeof x === 'string' ? (map.get(x) || x)
+    : x && typeof x === 'object' && !ArrayBuffer.isView(x) && !(x instanceof ArrayBuffer) && !(x instanceof Blob)
+      ? (Array.isArray(x) ? x.map(rep) : Object.fromEntries(Object.entries(x).map(([k, v]) => [k, rep(v)]))) : x;
+  return rep(args);
+}
+async function call(cmd, args, transfer){
+  if (cmd === 'open'){ const r = await pjOpen(args).catch(() => null); if (r) return r; const {keep, ...a} = args; return wcall('open', a, transfer); }
+  if (cmd === 'render' && !args.py && (args.src === 'blank' || PJ.src.has(args.src))) return pjRender(args);   // py:1 は寸法どおりの画像が要るとき（文字認識・見比べ）
+  if (cmd === 'close' && PJ.src.has(args.src)){
+    const o = PJ.src.get(args.src); PJ.src.delete(args.src); try { o.doc.destroy(); } catch(e){}
+    if (o.py) o.py.then(id => wcall('close', {src:id})).catch(() => {});
+    return true;
+  }
+  return wcall(cmd, await pjSwap(args), transfer);
 }
 // ページ画像（同じ条件の描画は使い回す）
 const imgCache = new Map(), imgWait = new Map();
@@ -2669,7 +2762,7 @@ $('#ocrGo').onclick = async e => {
       const rest = done ? Math.round((performance.now() - t0) / done * (todo.length - done) / 1000) : null;
       dwProgress('文字認識（OCR）', done / todo.length, `${done} / ${todo.length} ページ` + (rest != null ? `　残り約 ${dwFmtSec(rest)}` : ''));
       const sc = dpi / 72;
-      const png = await call('render', {src:p.src, index:p.index, rot:p.rot, scale:sc, w:p.bw, h:p.bh});
+      const png = await call('render', {py:1, src:p.src, index:p.index, rot:p.rot, scale:sc, w:p.bw, h:p.bh});
       const {data} = await w.recognize(new Blob([png], {type:'image/png'}));
       const lines = (data.lines || []).map(l => ({
         t: l.text.trim().replace(/(?<=[^\x00-\x7f])\s+(?=[^\x00-\x7f])/g, ''),
@@ -2707,8 +2800,8 @@ function cmpClose(){ $('#cmp').classList.remove('show'); CMP.scanning++; if (CMP
 async function cmpImages(i, scale){
   const pa = S.pages[i], ob = CMP.old.pages[i];
   const imgOf = async (bytes) => { const im = new Image(); im.src = URL.createObjectURL(new Blob([bytes], {type:'image/png'})); await im.decode(); return im; };
-  const a = pa ? await imgOf(await call('render', {src:pa.src, index:pa.index, rot:pa.rot, scale, w:pa.bw, h:pa.bh})) : null;
-  const b = ob ? await imgOf(await call('render', {src:CMP.old.id, index:ob.index, rot:0, scale, w:ob.w, h:ob.h})) : null;
+  const a = pa ? await imgOf(await call('render', {py:1, src:pa.src, index:pa.index, rot:pa.rot, scale, w:pa.bw, h:pa.bh})) : null;
+  const b = ob ? await imgOf(await call('render', {py:1, src:CMP.old.id, index:ob.index, rot:0, scale, w:ob.w, h:ob.h})) : null;
   return [a, b];
 }
 // 2枚を同じ大きさに重ね、黒い部分の違いを色分けする（新だけ=赤、古だけ=青、同じ=薄灰）
@@ -2770,17 +2863,17 @@ $('#cmpClose').onclick = cmpClose;
 
 // ===== 起動 =====
 setTool('select'); updateButtons();
-$('#stMsg').textContent = 'PDFエンジンを準備中…（初回は10秒ほどかかります）';
-fontReady('gothic');
+
+setTimeout(() => fontReady('gothic'), 3000);   // 4.5MB あるので、起動の邪魔をしないよう後で読む（使う直前にも読む）
 </script>
-<script src="notebook.js?v=20261211f"></script>
-<script src="sync.js?v=20261211f"></script>
-<script src="support.js?v=20261211f"></script>
-<script src="extras.js?v=20261211f"></script>
-<script src="cloud.js?v=20261211f"></script>
-<script src="bake.js?v=20261211f"></script>
-<script src="pgview.js?v=20261211f"></script>
-<script src="toolbox.js?v=20261211f"></script>
+<script src="notebook.js?v=20261211g"></script>
+<script src="sync.js?v=20261211g"></script>
+<script src="support.js?v=20261211g"></script>
+<script src="extras.js?v=20261211g"></script>
+<script src="cloud.js?v=20261211g"></script>
+<script src="bake.js?v=20261211g"></script>
+<script src="pgview.js?v=20261211g"></script>
+<script src="toolbox.js?v=20261211g"></script>
 <script>
 // 新しい版の知らせ：開いたままの画面（iPad など）が古い版のまま動き続けないように
 (function(){
