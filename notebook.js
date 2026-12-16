@@ -625,6 +625,7 @@ function liveCanvas(pel, p){
   cv.width = Math.ceil(cw * dpr); cv.height = Math.ceil(ch * dpr);
   Object.assign(cv.style, {inset:'auto', left:(x0 - pr.left) + 'px', top:(y0 - pr.top) + 'px', width:cw + 'px', height:ch + 'px'});
   pel.appendChild(cv);
+  const rm = cv.remove.bind(cv); cv.remove = () => { rm(); cv.width = cv.height = 0; };   // 外したらすぐメモリを返す（v1.0.83）
   const ctx = cv.getContext('2d'), k = pr.width / W * dpr;
   const reset = () => ctx.setTransform(k, 0, 0, k, -(x0 - pr.left) * dpr, -(y0 - pr.top) * dpr);
   reset();
@@ -834,6 +835,19 @@ function startStroke(e, pel, p, tool){
     addEventListener('touchmove', tmv, {passive:false, capture:true}); addEventListener('touchend', tend, true); addEventListener('touchcancel', tend, true);
     tT = setTimeout(() => finish(false), 400);   // 続きが来なければ、そこまでで残す
   };
+  // v1.0.83：iPad（Apple Pencil Pro など）では pointermove より touchmove の方が点が多く届くことがある。書き始めから両方を数え、
+  // touchmove の方が明らかに多ければ、以後の点は touchmove から取る（点を足すだけなので、描いた形は変わらない）
+  let src = 'p', nP = 0, nT = 0;
+  const tpar = ev => {
+    if (tmode || fixed || straight) return;
+    const t = [...ev.changedTouches].find(q => q.touchType === 'stylus'); if (!t) return;
+    nT++;
+    if (src === 'p'){ if (nT >= 6 && nT > nP * 1.3) src = 't'; else return; }
+    add({clientX:t.clientX, clientY:t.clientY, pressure:t.force || 0});
+    const [x, y] = ptFromEvent(t, pel); if (Math.hypot(x - armAt[0], y - armAt[1]) * S.zoom > 4) arm(x, y);
+    if (!raf) raf = requestAnimationFrame(draw);
+  };
+  if (pen) addEventListener('touchmove', tpar, {passive:true, capture:true});
   const mv = ev => {
     if (ev.pointerId !== e.pointerId) return;
     if (DBG){ const t0 = performance.now(); mv0(ev); DBG.mv(performance.now() - t0); } else mv0(ev);
@@ -846,7 +860,8 @@ function startStroke(e, pel, p, tool){
       straight = [r2(x), r2(y), straight[2]];
     } else {
       const evs = ev.getCoalescedEvents ? ev.getCoalescedEvents() : [];
-      for (const c of (evs.length ? evs : [ev])) add(c);
+      nP += evs.length || 1;
+      if (src === 'p') for (const c of (evs.length ? evs : [ev])) add(c);
       if (Math.hypot(x - armAt[0], y - armAt[1]) * S.zoom > 4) arm(x, y);
     }
     if (!raf) raf = requestAnimationFrame(draw);
@@ -856,6 +871,7 @@ function startStroke(e, pel, p, tool){
   };
   const finish0 = cancel => {
     removeEventListener('pointermove', mv); removeEventListener('pointerup', up); removeEventListener('pointercancel', cc);
+    if (pen){ removeEventListener('touchmove', tpar, {capture:true}); if (window.NBX) NBX.penStat = {pointer: nP, touch: nT, src, q: a.q || 0, n: a.points.length}; }
     clearTimeout(holdT); cancelAnimationFrame(raf); NB.penActive = false; NB.stroke = null; if (pen) NB.penUpAt = performance.now();
     if (tmode){ tmode = false; clearTimeout(tT); removeEventListener('touchmove', tmv, {capture:true}); removeEventListener('touchend', tend, true); removeEventListener('touchcancel', tend, true); }
     if (lk && !NB.pinch && !NB.touches.size) lockScroll(false);
