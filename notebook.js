@@ -171,8 +171,30 @@ function dejit3(P, s, e, D, eps){
   }
   return Q;
 }
+// 「画素刻みの戻し」（a.q：書いた画面の 1 画素をページ単位で、v1.0.82）：Safari はペンの位置を 1 画素刻み（整数）で渡すので、
+// そのままつなぐと斜めの線・ゆるい曲線が階段状に波打つ。前後 6 画素の点に合う直線へ寄せ、寄せる量は元の 1 画素の枠の中（0.6 画素）まで。
+// 角（50° 以上の折れ）の点は動かさず、角の向こうの点は使わない。書いている間も離した後も同じ計算
+function dq3(P, s, e, D, q){
+  const n = P.length, Q = P.slice(), W = q * 6, lim = q * 0.6, cf = new Map(), cor = j => { let v = cf.get(j); if (v === undefined){ v = corner3(P, j, D); cf.set(j, v); } return v; };
+  for (let i = Math.max(0, s); i <= Math.min(n - 1, e); i++){
+    if (cor(i)) continue;
+    const c = P[i]; let b = i, f = i;
+    while (b > 0 && i - b < C3W && hyp(P[b - 1][0] - c[0], P[b - 1][1] - c[1]) <= W){ b--; if (cor(b)) break; }
+    while (f < n - 1 && f - i < C3W && hyp(P[f + 1][0] - c[0], P[f + 1][1] - c[1]) <= W){ f++; if (cor(f)) break; }
+    if (f - b < 2) continue;
+    let sw = 0, mx = 0, my = 0;
+    for (let j = b; j <= f; j++){ const w = 1 - hyp(P[j][0] - c[0], P[j][1] - c[1]) / (W + q); sw += w; mx += w * P[j][0]; my += w * P[j][1]; }
+    mx /= sw; my /= sw; let sxx = 0, sxy = 0, syy = 0;
+    for (let j = b; j <= f; j++){ const w = 1 - hyp(P[j][0] - c[0], P[j][1] - c[1]) / (W + q), dx = P[j][0] - mx, dy = P[j][1] - my; sxx += w * dx * dx; sxy += w * dx * dy; syy += w * dy * dy; }
+    if (sxx + syy < q * q * sw) continue;   // 広がりが 1 画素ほどしかない（止まっている所）
+    const th = 0.5 * Math.atan2(2 * sxy, sxx - syy), ux = Math.cos(th), uy = Math.sin(th), t = (c[0] - mx) * ux + (c[1] - my) * uy;
+    const dx = Math.max(-lim, Math.min(lim, mx + ux * t - c[0])), dy = Math.max(-lim, Math.min(lim, my + uy * t - c[1]));
+    Q[i] = [c[0] + dx, c[1] + dy, c[2]];
+  }
+  return Q;
+}
 function center3(a, s, e){   // 元の点 s〜e を通る中心線。idx[k]：元の点 s+k が中心線の何番目か
-  const P = a.points, tol = a.tol || 0.4, D = tol * 2.5, step = tol * 0.75, Q = a.dj ? dejit3(P, s - 1, e + 1, D, tol * 0.5) : P;
+  const P = a.points, tol = a.tol || 0.4, D = a.q ? Math.max(tol * 2.5, a.q * 3) : tol * 2.5, step = tol * 0.75, Q = a.q ? dq3(P, s - 1, e + 1, D, a.q) : a.dj ? dejit3(P, s - 1, e + 1, D, tol * 0.5) : P;
   const C = [[Q[s][0], Q[s][1], P[s][2] ?? 0.5]], idx = [0];
   let t0 = s < e ? tan3(P, Q, s, D) : null;
   for (let i = s; i < e; i++){
@@ -239,7 +261,7 @@ const inkSVG0 = a => a.hl ? hlSVG(a) : inkDashed(a)   // 点線・鎖線は太�
   : `<polyline points="${a.points.map(q => q[0] + ',' + q[1]).join(' ')}" fill="none" stroke="${a.color}" stroke-width="${a.width}" stroke-linecap="round" stroke-linejoin="round"${a.opacity != null ? ` stroke-opacity="${a.opacity}"` : ''}/>`;
 // 同じ線は輪郭を計算し直さない（点列は変えるとき必ず作り直すか点を足すので、点列と見た目の値が同じなら前の結果を使える）
 const svgMemo = new WeakMap();
-const svgKey = a => [a.points.length, a.color, a.width, a.opacity, a.dash, a.hl, a.stack, a.v, a.pen, a.pw, a.tape, a.open, a.dj].join('|');
+const svgKey = a => [a.points.length, a.color, a.width, a.opacity, a.dash, a.hl, a.stack, a.v, a.pen, a.pw, a.tape, a.open, a.dj, a.q].join('|');
 // テープ：閉じているときは塗りつぶしの帯、開いているときは薄い帯と点線の枠（タップで切り替え）
 const tapeSVG = a => { const d = hlCenterD(a), w = a.width || 14;
   return a.open ? `<path d="${d}" fill="none" stroke="${a.color}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" stroke-opacity="0.16"/>`
@@ -684,6 +706,7 @@ function startStroke(e, pel, p, tool){
   const a = {type:'ink', v:3, points:[], color:st.color, width:st.width, pen: pen && !hl && !tape, pw: pen && !hl && !tape ? 1 : undefined, tol: Math.round(0.8 / S.zoom * 1000) / 1000};   // v:3（v1.0.81）：書いた点を全部通る線。tol は書いたときの画面で 0.8 画素（角の判定と曲線の刻みにだけ使い、点は間引かない）
   if (!hl && !tape && st.dash && st.dash !== 'solid') a.dash = st.dash;
   if (st.dj && !hl && !tape && !a.dash) a.dj = 1;   // ぶれ取り（v1.0.81）
+  if (!hl && !tape && Number.isInteger(e.clientX) && Number.isInteger(e.clientY)) a.q = Math.round(1 / S.zoom * 1000) / 1000;   // 位置が 1 画素刻みで届く端末（Safari・マウス）：画素刻みを戻す（v1.0.82）
   if (hl){ a.opacity = st.opacity; a.hl = true; if (st.stack) a.stack = true; }
   if (tape){ a.hl = true; a.stack = true; a.opacity = 1; a.tape = true; }
   if (a.layer === undefined) a.layer = S.layer || '';
