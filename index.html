@@ -2,13 +2,13 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<script>if (/[?&]debug=1(&|$)/.test(location.search)) document.write('<script src="debug.js?v=20261212a"><\/script>');</script>
+<script>if (/[?&]debug=1(&|$)/.test(location.search)) document.write('<script src="debug.js?v=20261212b"><\/script>');</script>
 <title>very goodnote — PDF 書き込み・PC と iPad で同時編集</title>
 <link rel="icon" href="favicon.ico?v=pp2"><link rel="apple-touch-icon" href="icon_192.png?v=pp2">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="very goodnote"><meta name="apple-mobile-web-app-status-bar-style" content="default"><meta name="theme-color" content="#ffffff">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="notebook.css?v=20261212a">
+<link rel="stylesheet" href="notebook.css?v=20261212b">
 <style>
 @font-face{font-family:"PE Gothic";src:url(fonts/BIZUDPGothic-Regular.ttf) format("truetype");font-weight:400;font-display:swap}
 @font-face{font-family:"PE Gothic";src:url(fonts/BIZUDPGothic-Bold.ttf) format("truetype");font-weight:700;font-display:swap}
@@ -54,7 +54,8 @@ button,select,input{font:inherit}
 #viewer{overflow:auto;position:relative;min-height:0}
 #pages{display:flex;flex-direction:column;align-items:center;gap:16px;padding:20px;width:max-content;min-width:100%;box-sizing:border-box}
 .page{position:relative;background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.3);flex:none}
-.page>img{position:absolute;inset:0;width:100%;height:100%;user-select:none;-webkit-user-drag:none}
+.page>img,.page>canvas.pgc{position:absolute;inset:0;width:100%;height:100%;user-select:none;-webkit-user-drag:none}
+.page>canvas.pgc{pointer-events:none}
 .page>canvas.dt{position:absolute;pointer-events:none}
 .layer{position:absolute;inset:0;overflow:hidden}
 .pno{position:absolute;left:-2px;top:-18px;font-size:11px;color:var(--muted)}
@@ -190,7 +191,7 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
 #dwSetup summary{cursor:pointer;color:var(--sel)}
 #dwSetup ol{margin:6px 0 0;padding-left:20px;line-height:1.7}
 </style>
-<link rel="stylesheet" href="app.css?v=20261212a">
+<link rel="stylesheet" href="app.css?v=20261212b">
 </head>
 <body>
 <div id="app">
@@ -433,8 +434,8 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
 
 <script>
 'use strict';
-const APP_VER = '20261212a';
-const APP_INFO = {ver:'v1.0.95', date:'2026-12-18 23:48'};   // 公開のたびにバージョンと更新日時を上げる
+const APP_VER = '20261212b';
+const APP_INFO = {ver:'v1.0.96', date:'2026-12-19 01:19'};   // 公開のたびにバージョンと更新日時を上げる
 // ボタン・パネルの大きさ（端末ごと）。PC は既定で少し小さく
 (function(){ const def = matchMedia('(pointer:coarse)').matches ? '1' : '0.85';
   const set = v => { document.documentElement.style.setProperty('--ui', v); try{ localStorage.setItem('margin.ui', v); }catch(e){} };
@@ -589,6 +590,7 @@ async function pjRender({src, index, rot, scale, w, h}){
   const cv = document.createElement('canvas'); cv.width = cw; cv.height = ch;
   const c = cv.getContext('2d', {alpha:false}); c.fillStyle = '#fff'; c.fillRect(0, 0, cw, ch);
   if (draw) await draw(c);
+  if (arguments[0].cv) return cv;   // 画面のページは canvas のまま使う（PNG に直すと大きな絵で Edge 0.3 秒・iPad 2〜4 秒、画面が止まっていた。v1.0.96）
   const b = await new Promise(r => cv.toBlob(r, 'image/png'));
   cv.width = cv.height = 0;
   return b;
@@ -647,6 +649,55 @@ function pageImage(p, scale, want){
   }, e => { imgWait.delete(key); throw e; });
   pr.job = job; imgWait.set(key, pr); rq.push(job); rqPump();
   return pr;
+}
+// 画面のページの絵（v1.0.96）：PDF.js で描いた canvas をそのまま img の上に置く（canvas.pgc）。サムネイル・比較などは今までどおり img
+const cvWait = new Map();
+function pageCanvas(p, scale, want){
+  const key = renderKey(p, scale) + '|cv', w = cvWait.get(key);
+  if (w){ w.job.wants.push(want); const i = rq.indexOf(w.job); if (i >= 0){ rq.splice(i, 1); rq.push(w.job); } return w; }
+  const job = {key, wants: [want], args: {src:p.src, index:p.index ?? 0, rot:p.rot, scale, w:p.bw, h:p.bh, cv:1}};
+  const pr = new Promise((res, rej) => { job.resolve = res; job.reject = rej; });
+  pr.finally(() => cvWait.delete(key)).catch(() => {});
+  pr.job = job; cvWait.set(key, pr); rq.push(job); rqPump();
+  return pr;
+}
+const zeroCv = c => { if (c){ c.remove(); c.width = c.height = 0; } };
+function pageCv(el){ return el.querySelector(':scope > canvas.pgc'); }
+function dropPage(el){ const img = el.querySelector(':scope > img'); zeroCv(pageCv(el)); if (img){ img.removeAttribute('src'); img.dataset.key = ''; } }
+// PDF と書き込みの絵を同じコマで入れ替える（v1.0.96）：拡大のあと、PDF だけ・書き込みだけ先にくっきりして、ずれて見えていた。
+// 組は「ページの絵(pdf)と書き込みの絵(ink)」「細かい絵：PDF(dt)と書き込み(iv)」。描き始めに PAGEEXP、描き終わりに PAGESWAP（入れ替えの関数を渡す）、
+// やめたら PAGECANCEL。組の相手が描き終わるまで待ち、そろったら同じコマで入れ替える。待つのは最長 GATE_MS まで
+const GATE_MS = 1200, GATE_GRP = {pdf:'a', ink:'a', dt:'b', iv:'b'};
+function gateOf(el, kind){
+  const m = el._gate || (el._gate = {}), g0 = GATE_GRP[kind];
+  let g = m[g0]; if (!g || g.z !== S.zoom){ if (g) gateFlush(g); g = m[g0] = {z: S.zoom, pend: 0, held: [], t: 0}; }
+  return g;
+}
+function gateFlush(g){ clearTimeout(g.t); g.t = 0; const h = g.held; g.held = []; for (const f of h) try { f(); } catch(e){ console.error(e); } }
+function gateCheck(g){ if (g.pend <= 0 && g.held.length){ g.pend = 0; const h = g.held; g.held = []; clearTimeout(g.t); g.t = 0; requestAnimationFrame(() => { for (const f of h) try { f(); } catch(e){ console.error(e); } }); } }
+window.PAGEEXP = (el, kind) => { if (el) gateOf(el, kind).pend++; };
+window.PAGECANCEL = (el, kind) => { if (!el) return; const g = gateOf(el, kind); g.pend--; gateCheck(g); };
+window.PAGESWAP = (el, kind, put) => {
+  if (!el){ put(); return; }
+  const g = gateOf(el, kind); g.pend--; g.held.push(put);
+  if (g.pend > 0){ if (!g.t) g.t = setTimeout(() => gateFlush(g), GATE_MS); return; }
+  gateCheck(g);
+};
+function loadPage(el, p, scale){
+  const img = el.querySelector(':scope > img'); if (!img) return;
+  if (!(p.src === 'blank' || (typeof PJ === 'object' && PJ.src.has(p.src)))) return loadImg(img, p, scale);   // PDF.js で開けないもの（Python で開いたもの）は今までどおり
+  const key = renderKey(p, scale); if (img.dataset.key === key) return;
+  img.dataset.key = key; PAGEEXP(el, 'pdf');
+  pageCanvas(p, scale, () => img.dataset.key === key && img.isConnected).then(cv => {
+    if (img.dataset.key !== key || !img.isConnected){ zeroCv(cv); PAGECANCEL(el, 'pdf'); return; }
+    cv.className = 'pgc'; cv.dataset.key = key;
+    const put = () => {
+      if (img.dataset.key !== key || !img.isConnected){ zeroCv(cv); return; }
+      const old = pageCv(el); if (old) old.replaceWith(cv); else img.after(cv); zeroCv(old);
+      el.dispatchEvent(new Event('pgc'));
+    };
+    PAGESWAP(el, 'pdf', put);
+  }).catch(() => PAGECANCEL(el, 'pdf'));
 }
 function loadImg(img, p, scale){
   const key = renderKey(p, scale); if (img.dataset.key === key) return;
@@ -943,15 +994,15 @@ function renderPages(){
     el._near = e.isIntersecting;
     if (e.isIntersecting){
       if (el._ldirty){ el._ldirty = false; renderLayer(p, el); }
-      loadImg(el.querySelector('img'), p, Math.min(4, S.zoom * (window.devicePixelRatio||1)));
+      loadPage(el, p, Math.min(4, S.zoom * (window.devicePixelRatio||1)));
       if (SPAN_T(S.tool)) loadSpans(p, el);
-    } else { const img = el.querySelector('img'); if (img && !img.getAttribute('src')) img.dataset.key = ''; }   // 描く前に通り過ぎたページは描かない
+    } else { const img = el.querySelector('img'); if (img && !img.getAttribute('src') && !pageCv(el)) img.dataset.key = ''; }   // 描く前に通り過ぎたページは描かない
   }), {root: viewer, rootMargin: '800px'});
   // 画面から遠く離れたページの画像は手放す（多いページを拡大して見ていくと、画像がたまって iPad が重くなり止まる。v1.0.66）
   farObs?.disconnect();
   farObs = new IntersectionObserver(es => es.forEach(e => {
     if (e.isIntersecting) return;
-    const img = e.target.querySelector('img'); if (img && img.getAttribute('src')){ img.removeAttribute('src'); img.dataset.key = ''; }
+    dropPage(e.target);
     const ly = e.target.querySelector('.layer'); e.target._near = false; if (ly && ly.firstChild){ ly.replaceChildren(); e.target._ldirty = true; }   // 遠いページの書き込みの要素も手放す
   }), {root: viewer, rootMargin: '2400px'});
   S.pages.forEach((p, i) => {
@@ -989,7 +1040,7 @@ function zoomPages(){
     const vr = viewer.getBoundingClientRect(), now = [], later = [];
     S.pages.forEach((p, i) => {
       const el = els2[i], r = el.getBoundingClientRect();
-      if (r.bottom > vr.top - 800 && r.top < vr.bottom + 800){ loadImg(el.querySelector('img'), p, Math.min(4, z * (window.devicePixelRatio||1))); now.push([p, el]); }
+      if (r.bottom > vr.top - 800 && r.top < vr.bottom + 800){ loadPage(el, p, Math.min(4, z * (window.devicePixelRatio||1))); now.push([p, el]); }
       else later.push([p, el]);
     });
     window.DETAIL?.soon();   // 拡大したときの細かい絵（detail.js）
@@ -998,7 +1049,7 @@ function zoomPages(){
       if (NBo.pinch || NBo.pan || NBo.stroke || window.ZP || (NBo.touches && NBo.touches.size)) return setTimeout(step, 120);
       const [p, el] = q.shift(); if (el.isConnected) renderLayer(p, el); setTimeout(step, q.length > later.length ? 0 : 30); };
     step();
-  }, 180);
+  }, 60);   // 拡大の確定（commitZoom）自体が手を止めて 160ms 後なので、ここでは長く待たない（v1.0.96 で 180→60）
 }
 function pageEl(pid){ return pagesEl.querySelector(`.page[data-pid="${pid}"]`); }
 
@@ -3176,16 +3227,16 @@ setTool('select'); updateButtons();
 
 setTimeout(() => fontReady('gothic'), 3000);   // 4.5MB あるので、起動の邪魔をしないよう後で読む（使う直前にも読む）
 </script>
-<script src="notebook.js?v=20261212a"></script>
-<script src="sync.js?v=20261212a"></script>
-<script src="support.js?v=20261212a"></script>
-<script src="extras.js?v=20261212a"></script>
-<script src="cloud.js?v=20261212a"></script>
-<script src="bake.js?v=20261212a"></script>
-<script src="detail.js?v=20261212a"></script>
-<script src="pgview.js?v=20261212a"></script>
-<script src="toolbox.js?v=20261212a"></script>
-<script>if (window.VGN_HOST >= 2 && window.chrome && chrome.webview) document.write('<script src="winapp.js?v=20261212a"><\/script>');   // Windows アプリ（exe 2 版以降）とのつなぎ
+<script src="notebook.js?v=20261212b"></script>
+<script src="sync.js?v=20261212b"></script>
+<script src="support.js?v=20261212b"></script>
+<script src="extras.js?v=20261212b"></script>
+<script src="cloud.js?v=20261212b"></script>
+<script src="bake.js?v=20261212b"></script>
+<script src="detail.js?v=20261212b"></script>
+<script src="pgview.js?v=20261212b"></script>
+<script src="toolbox.js?v=20261212b"></script>
+<script>if (window.VGN_HOST >= 2 && window.chrome && chrome.webview) document.write('<script src="winapp.js?v=20261212b"><\/script>');   // Windows アプリ（exe 2 版以降）とのつなぎ
 // 古い Windows アプリ（exe 1 版：自分では新しくならない）には、1 日 1 回だけ入れ直しの案内を出す
 else if (window.chrome && chrome.webview && !window.VGN_HOST && window === top) setTimeout(() => { try {
   const k = 'vgn.oldexe.' + new Date().toISOString().slice(0, 10); if (localStorage.getItem(k)) return; localStorage.setItem(k, '1');

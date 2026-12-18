@@ -169,9 +169,9 @@ def now():
 
 # ページの絵（アプリが描いた img）を元の大きさのまま数える：[幅, 黒っぽい画素数]
 DARK_JS = """(async i=>{const el=pageEl(S.pages[i].id);el.scrollIntoView();
-  for(let k=0;k<150;k++){const im=el.querySelector('img');if(im&&im.complete&&im.naturalWidth>0)break;await new Promise(r=>setTimeout(r,100));}
-  const im=el.querySelector('img');if(!im||!im.naturalWidth)return null;
-  const c=document.createElement('canvas');c.width=im.naturalWidth;c.height=im.naturalHeight;
+  for(let k=0;k<150;k++){const im=el.querySelector('canvas.pgc');if(im&&im.width>0)break;await new Promise(r=>setTimeout(r,100));}
+  const im=el.querySelector('canvas.pgc');if(!im||!im.width)return null;
+  const c=document.createElement('canvas');c.width=im.width;c.height=im.height;
   const g=c.getContext('2d');g.drawImage(im,0,0);const d=g.getImageData(0,0,c.width,c.height).data;let n=0;
   for(let k=0;k<d.length;k+=4)if(d[k]+d[k+1]+d[k+2]<450)n++;return [c.width,n]})"""
 

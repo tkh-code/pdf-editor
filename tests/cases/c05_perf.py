@@ -28,11 +28,11 @@ await new Promise(f=>setTimeout(f,1500));run=false;clearInterval(iv);
 return {tUp,tDone,maxGap:Math.max(...gaps),whole:t0-tDown+tDone}})"""
 # 拡大を 1 回：setZoom してから、見えているページの絵が最後に描き替わるまで（2.5 秒動きがなければ終わり）
 ZOOM = """(async z=>{const el=pageEl(S.pages[curIndex()].id);let last=0;const t0=performance.now();
-const mo=new MutationObserver(()=>{last=performance.now()-t0});mo.observe(el,{subtree:true,childList:true,attributes:true,attributeFilter:['src']});
+const mo=new MutationObserver(()=>{last=performance.now()-t0});mo.observe(el,{subtree:true,childList:true,attributes:true,attributeFilter:['src','data-key']});
 setZoom(z);const tSync=performance.now()-t0;
-for(;;){await new Promise(r=>setTimeout(r,100));const im=el.querySelector('img');
-  if(performance.now()-t0-last>2500&&im&&im.complete&&im.naturalWidth)break;if(performance.now()-t0>15000)break;}
-mo.disconnect();const im=el.querySelector('img');return {tSync,tDone:last,w:im?im.naturalWidth:0}})"""
+for(;;){await new Promise(r=>setTimeout(r,100));const im=el.querySelector('canvas.pgc');
+  if(performance.now()-t0-last>2500&&im&&im.width)break;if(performance.now()-t0>15000)break;}
+mo.disconnect();const im=el.querySelector('canvas.pgc');return {tSync,tDone:last,w:im?im.width:0}})"""
 
 
 async def run(T):
@@ -42,7 +42,7 @@ async def run(T):
     await pg.set_input_files('#fOpen', sample('p100.pdf'))
     await pg.wait_for_function("S.pages.length===100", timeout=120000)
     t1 = now()
-    await pg.wait_for_function("(()=>{const im=pageEl(S.pages[0].id)?.querySelector('img');return !!(im&&im.complete&&im.naturalWidth)})()", timeout=120000, polling=20)
+    await pg.wait_for_function("(()=>{const im=pageEl(S.pages[0].id)?.querySelector('canvas.pgc');return !!(im&&im.width)})()", timeout=120000, polling=20)
     t2 = now()
     T.perf('100 ページ：ページの枠が並ぶまで', round((t1 - t0) * 1000), 'ms')
     T.perf('100 ページ：1 ページ目の絵が出るまで（初回表示）', round((t2 - t0) * 1000), 'ms')

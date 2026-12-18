@@ -3,11 +3,11 @@ TIMEOUT = 400
 from lib import sample, open_pdf, dark_vs_ref
 
 IMG_OK = """(async i=>{const el=pageEl(S.pages[i].id);el.scrollIntoView();
-  for(let k=0;k<100;k++){const im=el.querySelector('img');if(im&&im.complete&&im.naturalWidth>0)break;await new Promise(r=>setTimeout(r,100));}
-  const im=el.querySelector('img');if(!im||!im.naturalWidth)return null;
-  const c=document.createElement('canvas');c.width=200;c.height=Math.round(200*im.naturalHeight/im.naturalWidth);
+  for(let k=0;k<100;k++){const im=el.querySelector('canvas.pgc');if(im&&im.width>0)break;await new Promise(r=>setTimeout(r,100));}
+  const im=el.querySelector('canvas.pgc');if(!im||!im.width)return null;
+  const c=document.createElement('canvas');c.width=200;c.height=Math.round(200*im.height/im.width);
   const g=c.getContext('2d');g.drawImage(im,0,0,c.width,c.height);const d=g.getImageData(0,0,c.width,c.height).data;let n=0;
-  for(let k=0;k<d.length;k+=4)if(d[k]+d[k+1]+d[k+2]<450)n++;return [im.naturalWidth,im.naturalHeight,n]})"""
+  for(let k=0;k<d.length;k+=4)if(d[k]+d[k+1]+d[k+2]<450)n++;return [im.width,im.height,n]})"""
 
 
 async def run(T):
@@ -66,6 +66,6 @@ async def run(T):
     T.ok(await pg.evaluate('curIndex()') == 499, '「最後のページ」で 500 ページ目へ')
     r = await dark_vs_ref(pg, sample('p500.pdf'), 499)
     T.ok(0.75 <= r[2] <= 1.33, '500 ページ目の絵が出る（黒い画素が PyMuPDF の描画と同程度）', r)
-    n = await pg.evaluate("[...document.querySelectorAll('#pages .page img')].filter(i=>i.getAttribute('src')).length")
+    n = await pg.evaluate("document.querySelectorAll('#pages .page > canvas.pgc').length")
     T.ok(n < 60, '遠いページの絵は手放している（絵のあるページ数）', n)
     T.ok(not pg.errs, 'ページのエラーなし', pg.errs[:3])

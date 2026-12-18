@@ -13,7 +13,7 @@ const busy = () => { const N = (window.NBX && NBX.NB) || {}; return !!(N.pinch |
 function drop(el){ const c = el && el._dt; if (!c) return; c.remove(); c.width = c.height = 0; el._dt = null; }
 function dropAll(){ for (const c of document.querySelectorAll('#pages .page > canvas.dt')){ const el = c.parentElement; if (el._dt === c) el._dt = null; c.remove(); c.width = c.height = 0; } }
 // ページの絵の細かさ（画面の 1 画素あたりの画像の画素）
-function baseRes(el){ const img = el.querySelector(':scope > img'); return img && img.naturalWidth && el.clientWidth ? img.naturalWidth / el.clientWidth : 0; }
+function baseRes(el){ const c = el.querySelector(':scope > canvas.pgc'), img = el.querySelector(':scope > img'), w = c ? c.width : img && img.naturalWidth; return w && el.clientWidth ? w / el.clientWidth : 0; }
 
 async function paint(el, p, job){
   const o = PJ.src.get(p.src); if (!o) return drop(el);
@@ -29,19 +29,26 @@ async function paint(el, p, job){
   const c0 = el._dt;
   if (c0 && c0._z === S.zoom && c0._k === k && c0._x0 <= x0 + 1 && c0._y0 <= y0 + 1 && c0._x1 >= x1 - 1 && c0._y1 >= y1 - 1) return;   // 今の絵で覆えている
   x0 = Math.floor(x0); y0 = Math.floor(y0); x1 = Math.ceil(x1); y1 = Math.ceil(y1);
-  const pg = await o.doc.getPage((p.index ?? 0) + 1); if (job !== D.job) return;
+  if (el._dtpre === S.zoom) el._dtpre = 0; else window.PAGEEXP?.(el, 'dt');
+  const cancel = () => window.PAGECANCEL?.(el, 'dt');
+  const pg = await o.doc.getPage((p.index ?? 0) + 1); if (job !== D.job) return cancel();
   const v = pg.getViewport({scale: S.zoom * k, rotation: (pg.rotate + (p.rot || 0)) % 360});
   const cw = Math.ceil((x1 - x0) * k), ch = Math.ceil((y1 - y0) * k);
   const cv = document.createElement('canvas'); cv.className = 'dt'; cv.width = cw; cv.height = ch;
   const c = cv.getContext('2d', {alpha: false}); c.fillStyle = '#fff'; c.fillRect(0, 0, cw, ch);
   const task = pg.render({canvasContext: c, viewport: v, transform: [1, 0, 0, 1, -x0 * k, -y0 * k], annotationMode: o.annMode, background: '#ffffff'});
   D.tasks.add(task);
-  try { await task.promise; } catch (e){ cv.width = cv.height = 0; return; } finally { D.tasks.delete(task); }
-  if (job !== D.job || !el.isConnected){ cv.width = cv.height = 0; return; }
+  try { await task.promise; } catch (e){ cv.width = cv.height = 0; cancel(); return; } finally { D.tasks.delete(task); }
+  if (job !== D.job || !el.isConnected){ cv.width = cv.height = 0; cancel(); return; }
   Object.assign(cv.style, {left: x0 / W * 100 + '%', top: y0 / H * 100 + '%', width: (x1 - x0) / W * 100 + '%', height: (y1 - y0) / H * 100 + '%'});
   Object.assign(cv, {_z: S.zoom, _k: k, _x0: x0, _y0: y0, _x1: x1, _y1: y1});
-  el.insertBefore(cv, el.querySelector(':scope > .layer'));
-  drop(el); el._dt = cv; D.n++;
+  const z = S.zoom;
+  const put = () => {   // 書き込みの細かい絵（bake.js の view）と同じコマで出す
+    if (!el.isConnected || S.zoom !== z){ cv.width = cv.height = 0; return; }
+    el.insertBefore(cv, el.querySelector(':scope > .layer'));
+    drop(el); el._dt = cv; D.n++;
+  };
+  window.PAGESWAP ? PAGESWAP(el, 'dt', put) : put();
 }
 
 async function now(){
@@ -54,11 +61,27 @@ async function now(){
     const p = pageById(el.dataset.pid); if (!p || p.src === 'blank') continue;
     keep.add(el);
     try { await paint(el, p, job); } catch (e){}
+    if (el._dtpre){ el._dtpre = 0; window.PAGECANCEL?.(el, 'dt'); }   // 描かなかった（足りていた・覆えていた）
     if (job !== D.job) return;
   }
   for (const c of [...document.querySelectorAll('#pages .page > canvas.dt')]) if (!keep.has(c.parentElement)) drop(c.parentElement);
 }
-function soon(ms){ clearTimeout(D.t); D.t = setTimeout(now, ms ?? 220); }
+function soon(ms){ clearTimeout(D.t); pre(); D.t = setTimeout(now, ms ?? 220); }
+// 細かい絵が要りそうなページを先に知らせる（書き込みの細かい絵が先にできても、PDF の細かい絵を待って同じコマで出すため）
+function need(p){
+  const [w, h] = vis(p), z = S.zoom, d = dprOf(), sc = Math.min(4, z * d), kc = Math.min(1, Math.sqrt(PJ_MAXPX / (w * h * sc * sc)));
+  return sc * kc / z < d * 0.9;
+}
+function pre(){
+  if (busy() || typeof window.PAGEEXP !== 'function') return;
+  const vr = viewer.getBoundingClientRect();
+  for (const el of pagesEl.querySelectorAll(':scope > .page')){
+    const r = el.getBoundingClientRect();
+    if (r.bottom < vr.top || r.top > vr.bottom || r.right < vr.left || r.left > vr.right) continue;
+    const p = pageById(el.dataset.pid); if (!p || p.src === 'blank' || !PJ.src.get(p.src)) continue;
+    if (el._dtpre !== S.zoom && need(p)){ el._dtpre = S.zoom; PAGEEXP(el, 'dt'); }
+  }
+}
 D.soon = soon; D.now = now; D.dropAll = dropAll;
 viewer.addEventListener('scroll', () => soon(), {passive: true});
 addEventListener('resize', () => soon());

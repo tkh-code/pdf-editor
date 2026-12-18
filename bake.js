@@ -178,11 +178,11 @@ function diff(E, L){
 }
 // 全部を少しずつ描く（T が見えている canvas のときはそのまま、そうでなければ描き終わってから入れ替える）
 function start(s, T){ const tok = ++s.tok; IK.st.full++; run(s, T, tok, false); }
-function startOff(s, T){ if (s.j) zcv(s.j.cv); s.j = T; const tok = ++s.tok; IK.st.full++; run(s, T, tok, true); }
+function startOff(s, T){ if (s.j) zcv(s.j.cv); s.j = T; const tok = ++s.tok; IK.st.full++; window.PAGEEXP?.(s.pel, 'ink'); run(s, T, tok, true); }
 async function run(s, T, tok, off){
   const ctx = T.cv.getContext('2d');
   for (;;){
-    if (tok !== s.tok) { if (off && s.j === T){ zcv(T.cv); s.j = null; } return; }
+    if (tok !== s.tok) { if (off){ if (s.j === T){ zcv(T.cv); s.j = null; } window.PAGECANCEL?.(s.pel, 'ink'); } return; }
     if (moving()){ await sleep(120); continue; }
     const L = s.list;   // 並びが変わったときは syncSlot が描き直しを始め直す（ここでは足された分を続けて描く）
     let i = T.ents.length; if (i >= L.length) break;
@@ -194,13 +194,19 @@ async function run(s, T, tok, off){
     if (i < L.length) await sleep(0);
   }
   T.done = true; IK.n++;
-  if (off){
+  const after = () => {
+    if (s.p && T.size !== sizeFor(s.W, s.H).size){ syncSlot(s, s.p); return; }   // 描いている間に拡大縮小した
+    if (!T.fit) viewSoon(s, 0);
+  };
+  if (!off){ after(); return; }
+  // 描き終わった絵は、PDF のページの絵と同じコマで入れ替える（index.html の PAGESWAP）。それまで s.j に置いておく（描き直しを重ねて始めない）
+  const put = () => {
+    if (s.j !== T){ zcv(T.cv); return; }
     s.j = null;
     if (!s.div.isConnected && !s.pel.isConnected){ zcv(T.cv); return; }
-    show(s, T); dropView(s);
-  }
-  if (s.p && T.size !== sizeFor(s.W, s.H).size){ syncSlot(s, s.p); return; }   // 描いている間に拡大縮小した
-  if (!T.fit) viewSoon(s, 0);
+    show(s, T); dropView(s); after();
+  };
+  window.PAGESWAP ? PAGESWAP(s.pel, 'ink', put) : put();
 }
 
 // ---- 拡大したときの細かい絵（view） ----
@@ -229,12 +235,13 @@ async function makeView(s){
   if (!inner){ dropView(s); return; }
   if (s.v && s.v.done && covers(s.v.r, inner)) return;   // 見えている範囲を覆っていれば描き直さない
   const r = viewRect(pel, z, VM), k = z * dpr(), tok = ++s.vtok;
+  window.PAGEEXP?.(pel, 'iv'); const cancel = () => { zcv(cv); window.PAGECANCEL?.(pel, 'iv'); };
   const cv = document.createElement('canvas'); cv.width = Math.max(1, Math.round((r.x1 - r.x0) * k)); cv.height = Math.max(1, Math.round((r.y1 - r.y0) * k)); cv.className = 'nb-iv';
   Object.assign(cv.style, {left: r.x0 * z + 'px', top: r.y0 * z + 'px', width: cv.width / dpr() + 'px', height: cv.height / dpr() + 'px'});
   const V = {cv, r, k, W: s.W, H: s.H, done: false}, ctx = cv.getContext('2d');
   let i = 0;
   for (;;){
-    if (tok !== s.vtok || s.d !== D){ zcv(cv); return; }
+    if (tok !== s.vtok || s.d !== D){ cancel(); return; }
     if (moving()){ await sleep(120); continue; }
     const E = D.ents; if (i >= E.length) break;
     const t0 = performance.now(), lim = scrolling() ? SLICE / 2 : SLICE;
@@ -244,9 +251,13 @@ async function makeView(s){
     const dt = performance.now() - t0; if (dt > IK.st.slice) IK.st.slice = dt;
     if (i < E.length) await sleep(0);
   }
-  if (tok !== s.vtok || s.d !== D || S.zoom !== z){ zcv(cv); return; }
-  if (s.v) zcv(s.v.cv);
-  V.done = true; s.v = V; s.div.appendChild(cv); hole(s); IK.nv++;
+  if (tok !== s.vtok || s.d !== D || S.zoom !== z){ cancel(); return; }
+  const put = () => {   // PDF の細かい絵（detail.js）と同じコマで出す
+    if (tok !== s.vtok || s.d !== D || S.zoom !== z){ zcv(cv); return; }
+    if (s.v) zcv(s.v.cv);
+    V.done = true; s.v = V; s.div.appendChild(cv); hole(s); IK.nv++;
+  };
+  window.PAGESWAP ? PAGESWAP(pel, 'iv', put) : put();
 }
 function viewSoon(s, ms){ clearTimeout(s.vT); s.vT = setTimeout(() => { s.vT = 0; makeView(s); }, ms ?? 200); }
 IK.view = pel => { for (const s of slotsOf(pel)) makeView(s); };
