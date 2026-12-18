@@ -1171,7 +1171,7 @@ function boxOf(list){
   return {x:x0, y:y0, w:x1 - x0, h:y1 - y0};
 }
 const dashIcon = k => { const pat = DASH_PAT[k]; return `<svg viewBox="0 0 44 8" width="44" height="8"><line x1="3" y1="4" x2="41" y2="4" stroke="currentColor" stroke-width="2" stroke-linecap="round"${pat ? ` stroke-dasharray="${pat.map(v => v * 2).join(' ')}"` : ''}/></svg>`; };
-// 選んだものを、ほかのページの同じ位置に貼る（v1.0.88）。位置はページの左上からの寸法のまま
+// 選んだものを、ほかのページの同じ位置に貼る（v1.0.88）。大きさの違うページでは位置を比率で合わせる
 function toPages(p, cur){
   const n = S.pages.length, me = S.pages.indexOf(p);
   if (!cur.length || n < 2) return;
@@ -1184,19 +1184,27 @@ function toPages(p, cur){
   idx = [...new Set(idx)].filter(i => i !== me);
   if (!idx.length){ toast('貼るページがありません', 2000); return; }
   pushUndo();
-  let out = 0;
+  // 大きさ・向きの違うページには、ページの幅・高さの比率で位置を合わせる（問い合わせ 行7）。中身の大きさはそのまま。
+  // 選んだもの全体の中心を比率で移し、はみ出すときはページの中へ寄せる
+  const [W0, H0] = vis(p), bb = boxOf(cur), cx = bb.x + bb.w / 2, cy = bb.y + bb.h / 2;
   for (const i of idx){
     const q = S.pages[i], [W, H] = vis(q);
+    let dx = 0, dy = 0;
+    if (Math.abs(W - W0) > 0.5 || Math.abs(H - H0) > 0.5){
+      dx = cx * W / W0 - cx; dy = cy * H / H0 - cy;
+      const fit = (lo, sz, d, M) => sz >= M ? d : Math.min(Math.max(d, -lo), M - (lo + sz));
+      dx = fit(bb.x, bb.w, dx, W); dy = fit(bb.y, bb.h, dy, H);
+    }
     for (const a of cur){
       const c = JSON.parse(JSON.stringify(a)); c.id = nid();
       if (c.type === 'edittext'){ c.type = 'text'; delete c.ox0; }
+      if (dx || dy) moveAnn(c, dx, dy);
       q.anns.push(c);
     }
-    const [W0, H0] = vis(p); if (Math.abs(W - W0) > 2 || Math.abs(H - H0) > 2) out++;
     if (pageEl(q.id)) renderLayer(q); renderThumbBadge(q);
   }
   S.dirty = true; updateButtons();
-  toast(`${idx.length} ページの同じ位置に貼りました` + (out ? `（うち ${out} ページは大きさが違うので、位置を確かめてください）` : ''), 3500);
+  toast(`${idx.length} ページに貼りました`, 2500);
 }
 function selMenu(p, layer, sel, b, ops){
   if (!sel.length) return;
