@@ -45,7 +45,7 @@ function hole(b){
   b.pen.style.clipPath = cp; b.hl.style.clipPath = cp;
 }
 const zero = b => { b.pen.width = b.pen.height = b.hl.width = b.hl.height = 0; dropView(b); };
-function unplace(b){ b.pen.remove(); b.hl.remove(); if (b.v){ b.v.pen.remove(); b.v.hl && b.v.hl.remove(); } for (const c of b.marked) c.classList.remove('bk'); b.marked = new Set(); }
+function unplace(b){ b.pen.remove(); b.hl.remove(); if (b.v){ b.v.pen.remove(); b.v.hl && b.v.hl.remove(); } for (const c of b.marked){ c.classList.remove('bk'); c._bkm = false; } b.marked = new Set(); }
 // canvas の座標（ページの単位 → 画素）。view は見えている範囲だけなので原点をずらす
 const tf = cv => cv._v ? [cv._s, 0, 0, cv._s, -cv._v.x0 * cv._s, -cv._v.y0 * cv._s] : [cv.width / cv._W, 0, 0, cv.height / cv._H, 0, 0];
 function free(pel){
@@ -222,9 +222,20 @@ function place(layer, b){
     if (b.v.pen.parentNode !== layer || b.v.pen.previousSibling !== b.pen) layer.insertBefore(b.v.pen, b.pen.nextSibling);
   }
   const set = new Set(b.ents.map(e => e.c));
-  for (const c of b.marked) if (!set.has(c)) c.classList.remove('bk');
-  for (const c of set) if (!c.classList.contains('bk')) c.classList.add('bk');
+  for (const c of b.marked) if (!set.has(c)){ c.classList.remove('bk'); c._bkm = false; }
+  for (const c of set){ if (!c.classList.contains('bk')) c.classList.add('bk'); c._bkm = true; }
   b.marked = set;
+}
+// 書き足した 1 本を今の絵に足す（v1.0.92）。合わないとき（拡大した・選んだ・絵が作り直された）はいつもの描き直し
+function addOne(pel, b, c){
+  if (pel._bk !== b || !c.isConnected || !c._ink || held(pel) || b.z !== S.zoom || b.pen.parentNode !== c.parentNode){ schedule(pel); return; }
+  const l = c.classList, a = c._ink.a;
+  if (a.hl || l.contains('sel') || l.contains('lsel') || c.style.transform || c.style.filter || c.style.opacity || b.ents.some(e => e.c === c)){ schedule(pel); return; }
+  for (const cv of [b.pen, b.v && b.v.pen]){
+    if (!cv || !cv.width) continue;
+    const ctx = cv.getContext('2d'); ctx.setTransform(...tf(cv)); paint(ctx, a); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
+  }
+  b.ents.push(ent(c)); l.add('bk'); c._bkm = true; b.marked.add(c);
 }
 function schedule(pel, ms){
   clearTimeout(pel._bkT);
@@ -238,6 +249,12 @@ const _renderLayer = window.renderLayer;
 window.renderLayer = function(p, el){
   const r = _renderLayer.apply(this, arguments);
   const pel = el || pageEl(p.id);
+  if (typeof RL !== 'undefined' && RL.done){   // 書き足した 1 本だけ：全部を数え直さず、少しあとでその 1 本を今の絵に描き足す
+    const c = RL.el; RL.el = null;
+    if (pel && pel._bk && c){ const b = pel._bk; clearTimeout(c._bkAdd); c._bkAdd = setTimeout(() => addOne(pel, b, c), 300); }
+    else if (pel) schedule(pel, 400);
+    return r;
+  }
   if (pel && pel._bk){
     const layer = pel.querySelector('.layer'), b = pel._bk;
     if (pel._bkHold !== true && sync(b, inkEls(layer))) place(layer, b);

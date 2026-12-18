@@ -50,8 +50,8 @@ window.__vgnBridge = true;
     const sid = [...srcs][0];
     if (sid === 'blank' || PJ.src.has(sid)) return;
     const L = await pjLoad();
-    const doc = await L.getDocument({data: new Uint8Array(b.slice(0)), cMapUrl: 'lib/pdfjs/cmaps/', cMapPacked: true,
-      standardFontDataUrl: 'lib/pdfjs/standard_fonts/', isEvalSupported: false, fontExtraProperties: false}).promise;
+    const doc = await L.getDocument({data: new Uint8Array(b.slice(0)), cMapUrl: new URL('lib/pdfjs/cmaps/', location.href).href, cMapPacked: true,
+      standardFontDataUrl: new URL('lib/pdfjs/standard_fonts/', location.href).href, isEvalSupported: false, fontExtraProperties: false}).promise;
     let ok = doc.numPages > 0;
     for (let i = 1; ok && i <= doc.numPages; i++) {
       const an = await (await doc.getPage(i)).getAnnotations({intent: 'display'});

@@ -126,10 +126,19 @@ def add_source(data, name, path=None):
     sid = uuid.uuid4().hex[:12]
     SOURCES[sid] = doc
     pages = []
+    toc = {}  # PDF にもとから入っている目次（v1.0.92）
+    try:
+        for lv, t, pno in (doc.get_toc(simple=True) if doc.is_pdf else [])[:3000]:
+            if t and t.strip() and 1 <= pno <= doc.page_count:
+                toc.setdefault(pno - 1, []).append({"t": t.strip(), "lv": min(int(lv), 9)})
+    except Exception:
+        toc = {}
     for p in doc:
         info = {"src": sid, "index": p.number,
                 "w": p.rect.width, "h": p.rect.height,  # 回転反映後の見た目サイズ
                 "rot": p.rotation}
+        if p.number in toc:
+            info["toc"] = toc[p.number]
         if doc.is_pdf and p.first_annot:
             anns = import_annots(p)
             if anns:
@@ -897,7 +906,16 @@ def build_pdf(spec, path=None):
         RUN["tag"] = uuid.uuid4().hex[:6]  # 縮小前に埋め込んだフォントと名前を分ける
     stamp_all(out, opts)
     # しおり（目次）
-    toc = [[1, pg["bookmark"], i + 1] for i, pg in enumerate(spec["pages"]) if pg.get("bookmark")]
+    toc, prev = [], 0
+    for i, pg in enumerate(spec["pages"]):
+        items = pg.get("toc") or ([{"t": pg["bookmark"], "lv": 1}] if pg.get("bookmark") else [])
+        for e in items:
+            t = str(e.get("t", "")).strip()
+            if not t:
+                continue
+            lv = max(1, min(int(e.get("lv", 1) or 1), prev + 1))  # 段は 1 つずつしか下げられない
+            toc.append([lv, t, i + 1])
+            prev = lv
     if toc:
         out.set_toc(toc)
 

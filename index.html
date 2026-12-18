@@ -2,13 +2,13 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<script>if (/[?&]debug=1(&|$)/.test(location.search)) document.write('<script src="debug.js?v=20261211w"><\/script>');</script>
+<script>if (/[?&]debug=1(&|$)/.test(location.search)) document.write('<script src="debug.js?v=20261211x"><\/script>');</script>
 <title>very goodnote — PDF 書き込み・PC と iPad で同時編集</title>
 <link rel="icon" href="favicon.ico?v=pp2"><link rel="apple-touch-icon" href="icon_192.png?v=pp2">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="very goodnote"><meta name="apple-mobile-web-app-status-bar-style" content="default"><meta name="theme-color" content="#ffffff">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="notebook.css?v=20261211w">
+<link rel="stylesheet" href="notebook.css?v=20261211x">
 <style>
 @font-face{font-family:"PE Gothic";src:url(fonts/BIZUDPGothic-Regular.ttf) format("truetype");font-weight:400;font-display:swap}
 @font-face{font-family:"PE Gothic";src:url(fonts/BIZUDPGothic-Bold.ttf) format("truetype");font-weight:700;font-display:swap}
@@ -188,7 +188,7 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
 #dwSetup summary{cursor:pointer;color:var(--sel)}
 #dwSetup ol{margin:6px 0 0;padding-left:20px;line-height:1.7}
 </style>
-<link rel="stylesheet" href="app.css?v=20261211w">
+<link rel="stylesheet" href="app.css?v=20261211x">
 </head>
 <body>
 <div id="app">
@@ -256,7 +256,10 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
     </div></div>
   </div>
 
-  <div id="side">
+  <div id="side" data-tab="pages">
+    <div id="sideTabs"><button class="tb on" data-st="pages">ページ</button><button class="tb" data-st="toc">しおり</button></div>
+    <div id="tocHead"><button class="tb" id="tocAddBtn" title="見ているページにしおりを付ける">＋ このページ</button></div>
+    <div id="tocList"></div>
     <div id="sideHead">
       <button class="tb" id="pRotL" title="左に回転">↺</button>
       <button class="tb" id="pRotR" title="右に回転">↻</button>
@@ -428,8 +431,8 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
 
 <script>
 'use strict';
-const APP_VER = '20261211w';
-const APP_INFO = {ver:'v1.0.91', date:'2026-12-18 23:30'};   // 公開のたびにバージョンと更新日時を上げる
+const APP_VER = '20261211x';
+const APP_INFO = {ver:'v1.0.92', date:'2026-12-18 19:25'};   // 公開のたびにバージョンと更新日時を上げる
 // ボタン・パネルの大きさ（端末ごと）。PC は既定で少し小さく
 (function(){ const def = matchMedia('(pointer:coarse)').matches ? '1' : '0.85';
   const set = v => { document.documentElement.style.setProperty('--ui', v); try{ localStorage.setItem('margin.ui', v); }catch(e){} };
@@ -525,8 +528,8 @@ async function pjOpen({file, data, name, keep}){
   if (!String.fromCharCode.apply(null, head).includes('%PDF')) return null;
   let L, doc; try { L = await pjLoad(); } catch(e){ return null; }
   try {
-    doc = await L.getDocument({data:new Uint8Array(await blob.arrayBuffer()), cMapUrl:'lib/pdfjs/cmaps/', cMapPacked:true,
-      standardFontDataUrl:'lib/pdfjs/standard_fonts/', isEvalSupported:false, fontExtraProperties:false}).promise;
+    doc = await L.getDocument({data:new Uint8Array(await blob.arrayBuffer()), cMapUrl:new URL('lib/pdfjs/cmaps/', location.href).href, cMapPacked:true,   // v1.0.92：相対だと PDF.js のワーカー（lib/pdfjs/）から見た場所を探し、日本語の文字が出なかった
+      standardFontDataUrl:new URL('lib/pdfjs/standard_fonts/', location.href).href, isEvalSupported:false, fontExtraProperties:false}).promise;
   } catch(e){ return null; }
   const sid = 'pj' + (++PJ.n) + Math.random().toString(36).slice(2, 8), pages = [];
   let imp = false;
@@ -538,9 +541,32 @@ async function pjOpen({file, data, name, keep}){
       pages.push({src:sid, index:i - 1, w:v.width, h:v.height, rot:p.rotate});
     }
   } catch(e){ doc.destroy(); return null; }
+  await pjToc(doc, pages).catch(() => {});
   // 保存したデータを開き直すとき（keep）は書き込みが中身に入っているので、取り込み済みの注釈は表示しない
   PJ.src.set(sid, {doc, blob, name, py:null, annMode:imp ? L.AnnotationMode.DISABLE : L.AnnotationMode.ENABLE});
   return {id:sid, name, pages};
+}
+// PDF にもとから入っている目次（しおり）を、ページごとの p.toc に分けて持つ（v1.0.92）
+async function pjToc(doc, pages){
+  const ol = await doc.getOutline(); if (!ol || !ol.length) return;
+  const refIdx = new Map(); let n = 0;
+  const pageOf = async dest => {
+    if (typeof dest === 'string') dest = await doc.getDestination(dest);
+    if (!Array.isArray(dest) || !dest.length) return -1;
+    const r = dest[0];
+    if (Number.isInteger(r)) return r;
+    if (r && typeof r === 'object'){ const k = r.num + 'R' + r.gen; if (!refIdx.has(k)) refIdx.set(k, await doc.getPageIndex(r).catch(() => -1)); return refIdx.get(k); }
+    return -1;
+  };
+  const walk = async (items, lv) => {
+    for (const it of items){
+      if (++n > 3000) return;
+      const i = await pageOf(it.dest).catch(() => -1), t = String(it.title || '').trim();
+      if (t && i >= 0 && pages[i]) (pages[i].toc || (pages[i].toc = [])).push({t, lv:Math.min(lv, 9)});
+      if (it.items && it.items.length) await walk(it.items, lv + 1);
+    }
+  };
+  await walk(ol, 1);
 }
 const PJ_MAXPX = 12e6;   // iPad の canvas の上限（約 1,670 万画素）より小さく
 async function pjRender({src, index, rot, scale, w, h}){
@@ -755,7 +781,7 @@ async function uploadFiles(files){
 function srcToPages(srcs){
   const out = [];
   for (const s of srcs) for (const pg of s.pages)
-    out.push({id:nid(), src:pg.src, index:pg.index, bw:pg.w, bh:pg.h, rot:0, anns:(pg.anns || []).map(a => ({...a, id:nid()})), name:s.name});
+    out.push({id:nid(), src:pg.src, index:pg.index, bw:pg.w, bh:pg.h, rot:0, anns:(pg.anns || []).map(a => ({...a, id:nid()})), name:s.name, ...(pg.toc && pg.toc.length ? {toc:pg.toc} : {})});
   return out;
 }
 async function openFiles(files, mode){   // mode: 'open' | 'insert' | {at:index}
@@ -803,9 +829,54 @@ function insertIndexAfterSelection(){
 
 // ===== 描画 =====
 function renderAll(){ renderThumbs(); renderPages(); renderProps(); updateButtons(); }
+// ===== しおり（目次） v1.0.92 =====
+// ページごとに p.toc = [{t, lv}]（lv は 1 から）。前の版の p.bookmark（1 ページ 1 つ）も読む
+const tocOf = p => Array.isArray(p.toc) ? p.toc : (p.bookmark ? [{t:p.bookmark, lv:1}] : []);
+const setToc = (p, list) => { delete p.bookmark; if (list.length) p.toc = list; else delete p.toc; };
+let tocSel = null;   // 選んでいる行 [pid, k]
+function renderToc(){
+  const box = $('#tocList'); if (!box || $('#side').dataset.tab !== 'toc') return;
+  const rows = [];
+  S.pages.forEach((p, i) => tocOf(p).forEach((e, k) => rows.push({p, i, k, e})));
+  if (tocSel && !rows.some(r => r.p.id === tocSel[0] && r.k === tocSel[1])) tocSel = null;
+  box.innerHTML = rows.length ? rows.map(({p, i, k, e}) => {
+    const on = tocSel && tocSel[0] === p.id && tocSel[1] === k, pad = 10 + (e.lv - 1) * 14;
+    return `<div class="toc-row${p.id === S.cur ? ' cur' : ''}${on ? ' on' : ''}" data-pid="${p.id}" data-k="${k}" style="padding-left:${pad}px">` +
+      `<span class="toc-t" title="${esc(e.t)}">${esc(e.t)}</span><span class="toc-n">${i + 1}</span></div>` +
+      (on ? `<div class="toc-act" style="padding-left:${pad}px"><button class="tb" data-ta="name">名前</button>` +
+        `<button class="tb" data-ta="up" title="1 段上げる"${e.lv <= 1 ? ' disabled' : ''}>← 上げる</button>` +
+        `<button class="tb" data-ta="down" title="1 段下げる"${e.lv >= 9 ? ' disabled' : ''}>下げる →</button>` +
+        `<button class="tb" data-ta="del">外す</button></div>` : '');
+  }).join('') : '<div class="toc-empty">しおりはまだありません。<br>見ているページに付けるときは「＋ このページ」を押してください。PDF にもとから目次があるときは、ここに出ます。</div>';
+}
+function setSideTab(t){
+  $('#side').dataset.tab = t; try { localStorage.setItem('pdfedit.sideTab', t); } catch(e){}
+  document.querySelectorAll('#sideTabs [data-st]').forEach(b => b.classList.toggle('on', b.dataset.st === t));
+  if (t === 'toc') renderToc();
+}
+function tocAdd(pid){
+  const p = pageById(pid || S.cur) || S.pages[0]; if (!p) return;
+  const i = S.pages.indexOf(p), list = tocOf(p);
+  const t = prompt(`${i + 1} ページ目に付けるしおりの名前`, ''); if (t === null || !t.trim()) return;
+  // 段は、このページか前のページの最後のしおりに合わせる
+  let lv = 1;
+  for (let j = i; j >= 0; j--){ const l = tocOf(S.pages[j]); if (l.length){ lv = l[l.length - 1].lv; break; } }
+  pushUndo(); setToc(p, [...list.map(e => ({...e})), {t:t.trim(), lv}]); tocSel = [p.id, tocOf(p).length - 1];
+  renderThumbs(); renderToc(); toast('しおりを付けました（保存した PDF の目次にも入ります）');
+}
+function tocAct(act){
+  if (!tocSel) return; const p = pageById(tocSel[0]); if (!p) return;
+  const list = tocOf(p).map(e => ({...e})), e = list[tocSel[1]]; if (!e) return;
+  if (act === 'name'){ const t = prompt('しおりの名前', e.t); if (t === null || !t.trim()) return; e.t = t.trim(); }
+  else if (act === 'up') e.lv = Math.max(1, e.lv - 1);
+  else if (act === 'down') e.lv = Math.min(9, e.lv + 1);
+  else if (act === 'del'){ list.splice(tocSel[1], 1); tocSel = null; }
+  pushUndo(); setToc(p, list); renderThumbs(); renderToc();
+}
 
 let thumbObs;
 function renderThumbs(){
+  renderToc();
   thumbsEl.innerHTML = '';
   thumbObs?.disconnect();
   thumbObs = new IntersectionObserver(es => es.forEach(e => {
@@ -816,7 +887,7 @@ function renderThumbs(){
     d.className = 'thumb' + (S.selPages.has(p.id) ? ' sel' : '') + (S.cur === p.id ? ' cur' : '');
     d.draggable = true; d.dataset.pid = p.id;
     const [w,h] = vis(p); const sc = Math.min(130/w, 170/h);
-    d.innerHTML = `<div class="tw" style="width:${Math.round(w*sc)+4}px;height:${Math.round(h*sc)+4}px"><img data-sc="${sc*1.5}" style="width:${Math.round(w*sc)}px;height:${Math.round(h*sc)}px">${p.anns.length ? '<span class="badge">編集</span>' : ''}</div><div class="num">${i+1}</div>${p.bookmark ? `<div class="bm" title="${esc(p.bookmark)}">🔖 ${esc(p.bookmark)}</div>` : ''}`;
+    d.innerHTML = `<div class="tw" style="width:${Math.round(w*sc)+4}px;height:${Math.round(h*sc)+4}px"><img data-sc="${sc*1.5}" style="width:${Math.round(w*sc)}px;height:${Math.round(h*sc)}px">${p.anns.length ? '<span class="badge">編集</span>' : ''}</div><div class="num">${i+1}</div>${tocOf(p).length ? `<div class="bm" title="${esc(tocOf(p)[0].t)}">${esc(tocOf(p)[0].t)}</div>` : ''}`;
     thumbsEl.appendChild(d);
     thumbObs.observe(d.querySelector('img'));
   });
@@ -944,8 +1015,127 @@ function arrowHead(a){
 
 // 画面から離れたページの書き込みは描かず、近づいたときに描く（全ページを一度に描くと、書き込みの多いノートで十数秒止まる。v1.0.67）
 function layerLazy(el){ if (el._near) return false; el._ldirty = true; return true; }
+// 書き込み 1 つの要素を作る（renderLayer と、書き足した 1 本だけを足す近道で使う）
+function annEl(p, a, z, ik){
+  const b = annBox(a);
+  const d = document.createElement('div');
+  d.className = 'ann ' + a.type + (S.sel && S.sel.aid === a.id ? ' sel' : '');
+  d.dataset.aid = a.id; d.dataset.pid = p.id;
+  if (a.by){ d.title = '書いた人：' + a.by; if (S.byColor) d.style.filter = `drop-shadow(0 0 1.5px ${authorColor(a.by)}) drop-shadow(0 0 1.5px ${authorColor(a.by)})`; }
+  Object.assign(d.style, {left:b.x*z+'px', top:b.y*z+'px', width:b.w*z+'px', height:b.h*z+'px'});
+  const font = FONTS[a.font] || FONTS.gothic;
+  switch (a.type){
+    case 'text': case 'edittext': {
+      const t = document.createElement('div'); t.className = 'txt'; t.textContent = a.text;
+      Object.assign(t.style, {fontFamily:font.css, fontWeight:font.weight, fontSize:a.size*z+'px', lineHeight:LH, color:a.color, background:txtBg(a)});
+      d.style.width = d.style.height = '';
+      d.appendChild(t); break;
+    }
+    case 'stamp': {
+      const t = document.createElement('div'); t.className = 'txt'; t.textContent = a.text;
+      Object.assign(t.style, {fontFamily:font.css, fontWeight:font.weight, fontSize:a.size*z+'px', lineHeight:LH, color:a.color});
+      Object.assign(d.style, {borderColor:a.color, borderWidth:Math.max(1,1.5*z)+'px', borderRadius:3*z+'px'});
+      d.appendChild(t); break;
+    }
+    case 'whiteout': d.style.background = a.fill || '#fff'; break;
+    case 'redact': d.style.background = a.fill || '#000'; break;
+    case 'note': {
+      const t = document.createElement('div'); t.className = 'txt'; t.textContent = a.text;
+      Object.assign(t.style, {fontFamily:font.css, fontWeight:font.weight, fontSize:a.size*z+'px', lineHeight:LH, color:a.color});
+      d.style.background = a.fill || '#fff59d';
+      d.appendChild(t); break;
+    }
+    case 'dateseal': d.innerHTML = sealSVG(a); break;
+    case 'dim': case 'area': case 'angle': d.innerHTML = measureSVG(a, b); break;
+    case 'cloud':
+      d.innerHTML = `<svg viewBox="${a.x} ${a.y} ${Math.max(a.w, .1)} ${Math.max(a.h, .1)}" preserveAspectRatio="none"><polygon points="${ptsAttr(cloudPts(a))}" fill="none" stroke="${a.color}" stroke-width="${a.width || 1.5}" stroke-linejoin="round"/></svg>`;
+      break;
+    case 'callout': {
+      const q = calloutAnchor(a), w = a.width || 1;
+      d.innerHTML = `<svg viewBox="${b.x} ${b.y} ${b.w} ${b.h}" preserveAspectRatio="none"><line x1="${a.x1}" y1="${a.y1}" x2="${q[0]}" y2="${q[1]}" stroke="${a.color}" stroke-width="${w}"/><circle cx="${a.x1}" cy="${a.y1}" r="${Math.max(1.2, w*1.3)}" fill="${a.color}"/></svg>`;
+      const bx = document.createElement('div'); bx.className = 'cbox';
+      Object.assign(bx.style, {left:(a.x-b.x)*z+'px', top:(a.y-b.y)*z+'px', width:a.w*z+'px', height:a.h*z+'px', border:`${Math.max(1, w*z)}px solid ${a.color}`, background:a.fill || 'transparent'});
+      const t = document.createElement('div'); t.className = 'txt'; t.textContent = a.text;
+      Object.assign(t.style, {fontFamily:font.css, fontWeight:font.weight, fontSize:a.size*z+'px', lineHeight:LH, color:a.color});
+      bx.appendChild(t); d.appendChild(bx);
+      break;
+    }
+    case 'issue': {
+      const g = issueGeom(a), c = issueColor(a), num = String(a.n || '');
+      const bub = document.createElement('div'); bub.className = 'ibub'; bub.textContent = num;
+      Object.assign(bub.style, {width:2*g.r*z+'px', height:2*g.r*z+'px', background:c, fontSize:g.size*(num.length >= 3 ? .75 : 1)*z+'px'});
+      d.appendChild(bub);
+      if (a.text){
+        const t = document.createElement('div'); t.className = 'itx'; t.textContent = a.text;
+        Object.assign(t.style, {left:(g.tx-a.x)*z+'px', top:(g.ty-a.y)*z+'px', fontSize:g.ts*z+'px', lineHeight:LH, color:c, textDecoration:a.done ? 'line-through' : ''});
+        d.appendChild(t);
+      }
+      if (a.done) d.classList.add('done');
+      break;
+    }
+    case 'highlight':   // 重ね塗りでなければ、重なっても濃くならない（不透明の色を「比較（暗）」で重ねる）
+      if (a.stack){ d.style.background = a.color; d.style.opacity = a.opacity ?? .35; }
+      else { d.style.background = flatColor(a.color, a.opacity ?? .35); d.classList.add('hlflat'); }
+      break;
+    case 'rect': case 'ellipse':
+      if (dashAttr(a)){   // 点線・鎖線は SVG で描く
+        const w = +a.width || 1, i = w / 2;
+        const shape = a.type === 'rect'
+          ? `<rect x="${a.x+i}" y="${a.y+i}" width="${Math.max(0, a.w-w)}" height="${Math.max(0, a.h-w)}"`
+          : `<ellipse cx="${a.x+a.w/2}" cy="${a.y+a.h/2}" rx="${Math.max(0, a.w/2-i)}" ry="${Math.max(0, a.h/2-i)}"`;
+        d.innerHTML = `<svg viewBox="${a.x} ${a.y} ${a.w} ${a.h}" preserveAspectRatio="none" style="position:absolute;inset:0;width:100%;height:100%;overflow:visible">${shape} fill="${a.fill || 'none'}" stroke="${a.color}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round"${dashAttr(a)}/></svg>`;
+        break;
+      }
+      Object.assign(d.style, {border:`${a.width*z}px solid ${a.color}`, background:a.fill || 'transparent', borderRadius: a.type==='ellipse' ? '50%' : '0'});
+      break;
+    case 'image': { const im = new Image(); im.src = imageURLs[a.img] || ''; d.appendChild(im); break; }
+    case 'line': case 'arrow': case 'ink': {
+      let inner;
+      if (a.type === 'ink'){ inner = inkSVG(a); if (a.hl && !a.stack) d.classList.add('hlflat'); }
+      else {
+        inner = `<line x1="${a.x1}" y1="${a.y1}" x2="${a.x2}" y2="${a.y2}" stroke="${a.color}" stroke-width="${a.width}" stroke-linecap="round"${dashAttr(a)}/>`;
+        if (a.type === 'arrow') inner += arrowHead(a).map(([x,y]) => `<line x1="${a.x2}" y1="${a.y2}" x2="${x}" y2="${y}" stroke="${a.color}" stroke-width="${a.width}" stroke-linecap="round"/>`).join('');
+      }
+      d.innerHTML = `<svg viewBox="${b.x} ${b.y} ${b.w} ${b.h}" preserveAspectRatio="none">${inner}</svg>`;
+      break;
+    }
+  }
+  if (S.sel && S.sel.aid === a.id){
+    if (a.type === 'callout'){
+      const h = document.createElement('div'); h.className = 'h pt'; h.dataset.h = 'p1';
+      h.style.left = (a.x1-b.x)*z+'px'; h.style.top = (a.y1-b.y)*z+'px'; d.appendChild(h);
+    } else if (a.type === 'line' || a.type === 'arrow' || a.type === 'dim'){
+      for (const k of ['1','2']){ const h = document.createElement('div'); h.className = 'h pt'; h.dataset.h = 'p'+k;
+        h.style.left = (a['x'+k]-b.x)*z+'px'; h.style.top = (a['y'+k]-b.y)*z+'px'; d.appendChild(h); }
+    } else if (!['text','edittext','ink','note','area','angle','issue'].includes(a.type)){
+      const h = document.createElement('div'); h.className = 'h se'; h.dataset.h = 'se'; d.appendChild(h);
+    }
+  }
+  if (ik) d._ink = {a, p:a.points, k:ik, z};
+  return d;
+}
+// 書き終わった手書き 1 本だけを足す（v1.0.92）。数千本あるページで、1 本書くたびに全部を並べ直して 0.2〜0.5 秒止まっていた。
+// 足せないとき（選択中・レイヤーの順・検索の表示など）は false を返し、いつもの描き直しにする
+const RL = {add: null, done: false, el: null};
+function addInkEl(p, el, a){
+  const layer = el.querySelector('.layer'); if (!layer || +layer.dataset.z !== S.zoom || layer.style.cssText) return false;
+  if (S.sel || layer.querySelector('.nb-lbox') || F.byPage.get(p.id)?.length || SPAN_T(S.tool) || p.anns[p.anns.length - 1] !== a || a.type !== 'ink' || a.hl) return false;
+  if (a.layer === undefined) a.layer = S.layer || '';
+  if (a.by === undefined) a.by = myAuthor();
+  if (S.byColor || (a.by && S.hideBy.has(a.by)) || S.hideLayers.has(a.layer || '')) return false;
+  const lyi = window.layerIndex || (() => 0), li = lyi(a.layer);
+  if (p.anns.some(b => b !== a && (lyi(b.layer) > li || (lyi(b.layer) === li && (b.type === 'whiteout' || b.type === 'redact'))))) return false;   // 後ろのレイヤー・白塗りより前に入る
+  let last = null;   // いちばん後ろの書き込みの要素のすぐあとに入れる（ページ番号・検索・枠などはその後ろ）
+  for (let c = layer.lastElementChild; c; c = c.previousElementSibling) if (c.classList.contains('ann')){ last = c; break; }
+  if (!last) return false;
+  const z = S.zoom, ik = [a.id, a.points.length, a.color, a.width, a.opacity, a.dash, a.hl, a.stack, a.v, a.pen, a.tape, a.open, a.by, '', false, p.id].join('|');
+  RL.el = annEl(p, a, z, ik); layer.insertBefore(RL.el, last.nextSibling);
+  return true;
+}
 function renderLayer(p, el){
+  RL.done = false;
   el = el || pageEl(p.id); if (!el || layerLazy(el)) return;
+  if (RL.add){ const a = RL.add; RL.add = null; if (addInkEl(p, el, a)){ RL.done = true; return; } }
   const layer = el.querySelector('.layer');
   // 作り直さずに済むもの（手書き）は前の要素をそのまま使い、最後に並びだけ合わせる（数百本の線でも速い）
   const out = [], put = n => { out.push(n); return n; }, reuse = new Map();
@@ -975,106 +1165,14 @@ function renderLayer(p, el){
       const o = reuse.get(a);
       if (o && o._ink.p === a.points && o._ink.k === ik){
         if (o._ink.z !== z){ const b = annBox(a); Object.assign(o.style, {left:b.x*z+'px', top:b.y*z+'px', width:b.w*z+'px', height:b.h*z+'px'}); o._ink.z = z; }
-        o.className = 'ann ink' + (isSel ? ' sel' : '') + (a.hl && !a.stack ? ' hlflat' : ''); if (o.style.transform) o.style.transform = '';
+        // 絵に焼いた印（bk）は残す。付け直すと数千本の線の見た目を 2 回計算し直し、1 本書くたびに止まっていた（v1.0.92）
+        const cn = 'ann ink' + (isSel ? ' sel' : '') + (a.hl && !a.stack ? ' hlflat' : '') + (o._bkm ? ' bk' : '');
+        if (o.className !== cn) o.className = cn;
+        if (o.style.transform) o.style.transform = '';
         put(o); continue;
       }
     }
-    const b = annBox(a);
-    const d = document.createElement('div');
-    d.className = 'ann ' + a.type + (S.sel && S.sel.aid === a.id ? ' sel' : '');
-    d.dataset.aid = a.id; d.dataset.pid = p.id;
-    if (a.by){ d.title = '書いた人：' + a.by; if (S.byColor) d.style.filter = `drop-shadow(0 0 1.5px ${authorColor(a.by)}) drop-shadow(0 0 1.5px ${authorColor(a.by)})`; }
-    Object.assign(d.style, {left:b.x*z+'px', top:b.y*z+'px', width:b.w*z+'px', height:b.h*z+'px'});
-    const font = FONTS[a.font] || FONTS.gothic;
-    switch (a.type){
-      case 'text': case 'edittext': {
-        const t = document.createElement('div'); t.className = 'txt'; t.textContent = a.text;
-        Object.assign(t.style, {fontFamily:font.css, fontWeight:font.weight, fontSize:a.size*z+'px', lineHeight:LH, color:a.color, background:txtBg(a)});
-        d.style.width = d.style.height = '';
-        d.appendChild(t); break;
-      }
-      case 'stamp': {
-        const t = document.createElement('div'); t.className = 'txt'; t.textContent = a.text;
-        Object.assign(t.style, {fontFamily:font.css, fontWeight:font.weight, fontSize:a.size*z+'px', lineHeight:LH, color:a.color});
-        Object.assign(d.style, {borderColor:a.color, borderWidth:Math.max(1,1.5*z)+'px', borderRadius:3*z+'px'});
-        d.appendChild(t); break;
-      }
-      case 'whiteout': d.style.background = a.fill || '#fff'; break;
-      case 'redact': d.style.background = a.fill || '#000'; break;
-      case 'note': {
-        const t = document.createElement('div'); t.className = 'txt'; t.textContent = a.text;
-        Object.assign(t.style, {fontFamily:font.css, fontWeight:font.weight, fontSize:a.size*z+'px', lineHeight:LH, color:a.color});
-        d.style.background = a.fill || '#fff59d';
-        d.appendChild(t); break;
-      }
-      case 'dateseal': d.innerHTML = sealSVG(a); break;
-      case 'dim': case 'area': case 'angle': d.innerHTML = measureSVG(a, b); break;
-      case 'cloud':
-        d.innerHTML = `<svg viewBox="${a.x} ${a.y} ${Math.max(a.w, .1)} ${Math.max(a.h, .1)}" preserveAspectRatio="none"><polygon points="${ptsAttr(cloudPts(a))}" fill="none" stroke="${a.color}" stroke-width="${a.width || 1.5}" stroke-linejoin="round"/></svg>`;
-        break;
-      case 'callout': {
-        const q = calloutAnchor(a), w = a.width || 1;
-        d.innerHTML = `<svg viewBox="${b.x} ${b.y} ${b.w} ${b.h}" preserveAspectRatio="none"><line x1="${a.x1}" y1="${a.y1}" x2="${q[0]}" y2="${q[1]}" stroke="${a.color}" stroke-width="${w}"/><circle cx="${a.x1}" cy="${a.y1}" r="${Math.max(1.2, w*1.3)}" fill="${a.color}"/></svg>`;
-        const bx = document.createElement('div'); bx.className = 'cbox';
-        Object.assign(bx.style, {left:(a.x-b.x)*z+'px', top:(a.y-b.y)*z+'px', width:a.w*z+'px', height:a.h*z+'px', border:`${Math.max(1, w*z)}px solid ${a.color}`, background:a.fill || 'transparent'});
-        const t = document.createElement('div'); t.className = 'txt'; t.textContent = a.text;
-        Object.assign(t.style, {fontFamily:font.css, fontWeight:font.weight, fontSize:a.size*z+'px', lineHeight:LH, color:a.color});
-        bx.appendChild(t); d.appendChild(bx);
-        break;
-      }
-      case 'issue': {
-        const g = issueGeom(a), c = issueColor(a), num = String(a.n || '');
-        const bub = document.createElement('div'); bub.className = 'ibub'; bub.textContent = num;
-        Object.assign(bub.style, {width:2*g.r*z+'px', height:2*g.r*z+'px', background:c, fontSize:g.size*(num.length >= 3 ? .75 : 1)*z+'px'});
-        d.appendChild(bub);
-        if (a.text){
-          const t = document.createElement('div'); t.className = 'itx'; t.textContent = a.text;
-          Object.assign(t.style, {left:(g.tx-a.x)*z+'px', top:(g.ty-a.y)*z+'px', fontSize:g.ts*z+'px', lineHeight:LH, color:c, textDecoration:a.done ? 'line-through' : ''});
-          d.appendChild(t);
-        }
-        if (a.done) d.classList.add('done');
-        break;
-      }
-      case 'highlight':   // 重ね塗りでなければ、重なっても濃くならない（不透明の色を「比較（暗）」で重ねる）
-        if (a.stack){ d.style.background = a.color; d.style.opacity = a.opacity ?? .35; }
-        else { d.style.background = flatColor(a.color, a.opacity ?? .35); d.classList.add('hlflat'); }
-        break;
-      case 'rect': case 'ellipse':
-        if (dashAttr(a)){   // 点線・鎖線は SVG で描く
-          const w = +a.width || 1, i = w / 2;
-          const shape = a.type === 'rect'
-            ? `<rect x="${a.x+i}" y="${a.y+i}" width="${Math.max(0, a.w-w)}" height="${Math.max(0, a.h-w)}"`
-            : `<ellipse cx="${a.x+a.w/2}" cy="${a.y+a.h/2}" rx="${Math.max(0, a.w/2-i)}" ry="${Math.max(0, a.h/2-i)}"`;
-          d.innerHTML = `<svg viewBox="${a.x} ${a.y} ${a.w} ${a.h}" preserveAspectRatio="none" style="position:absolute;inset:0;width:100%;height:100%;overflow:visible">${shape} fill="${a.fill || 'none'}" stroke="${a.color}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round"${dashAttr(a)}/></svg>`;
-          break;
-        }
-        Object.assign(d.style, {border:`${a.width*z}px solid ${a.color}`, background:a.fill || 'transparent', borderRadius: a.type==='ellipse' ? '50%' : '0'});
-        break;
-      case 'image': { const im = new Image(); im.src = imageURLs[a.img] || ''; d.appendChild(im); break; }
-      case 'line': case 'arrow': case 'ink': {
-        let inner;
-        if (a.type === 'ink'){ inner = inkSVG(a); if (a.hl && !a.stack) d.classList.add('hlflat'); }
-        else {
-          inner = `<line x1="${a.x1}" y1="${a.y1}" x2="${a.x2}" y2="${a.y2}" stroke="${a.color}" stroke-width="${a.width}" stroke-linecap="round"${dashAttr(a)}/>`;
-          if (a.type === 'arrow') inner += arrowHead(a).map(([x,y]) => `<line x1="${a.x2}" y1="${a.y2}" x2="${x}" y2="${y}" stroke="${a.color}" stroke-width="${a.width}" stroke-linecap="round"/>`).join('');
-        }
-        d.innerHTML = `<svg viewBox="${b.x} ${b.y} ${b.w} ${b.h}" preserveAspectRatio="none">${inner}</svg>`;
-        break;
-      }
-    }
-    if (S.sel && S.sel.aid === a.id){
-      if (a.type === 'callout'){
-        const h = document.createElement('div'); h.className = 'h pt'; h.dataset.h = 'p1';
-        h.style.left = (a.x1-b.x)*z+'px'; h.style.top = (a.y1-b.y)*z+'px'; d.appendChild(h);
-      } else if (a.type === 'line' || a.type === 'arrow' || a.type === 'dim'){
-        for (const k of ['1','2']){ const h = document.createElement('div'); h.className = 'h pt'; h.dataset.h = 'p'+k;
-          h.style.left = (a['x'+k]-b.x)*z+'px'; h.style.top = (a['y'+k]-b.y)*z+'px'; d.appendChild(h); }
-      } else if (!['text','edittext','ink','note','area','angle','issue'].includes(a.type)){
-        const h = document.createElement('div'); h.className = 'h se'; h.dataset.h = 'se'; d.appendChild(h);
-      }
-    }
-    if (ik) d._ink = {a, p:a.points, k:ik, z};
-    put(d);
+    put(annEl(p, a, z, ik));
   }
   // 検索で見つかった箇所
   for (const hit of (F.byPage.get(p.id) || [])){
@@ -2224,6 +2322,7 @@ function setCurrent(id){
   if (S.cur === id) return; S.cur = id;
   if (!S.sel && (S.tool === 'dim' || S.tool === 'area')) renderProps();   // 縮尺の欄をこのページの値に
   thumbsEl.querySelectorAll('.thumb').forEach(el => el.classList.toggle('cur', el.dataset.pid === id));
+  document.querySelectorAll('#tocList .toc-row').forEach(el => el.classList.toggle('cur', el.dataset.pid === id));
   const i = S.pages.findIndex(p => p.id === id); $('#navPage').value = i >= 0 ? i+1 : ''; $('#navTotal').textContent = S.pages.length;
   const t = thumbsEl.querySelector(`.thumb[data-pid="${id}"]`); if (t){ const r = t.getBoundingClientRect(), v = thumbsEl.getBoundingClientRect(); if (r.top < v.top || r.bottom > v.bottom) t.scrollIntoView({block:'nearest'}); }
 }
@@ -2292,7 +2391,7 @@ async function exportSpec(pages, opts){
   const marks = pages.map(p => pageMarks(S.pages.indexOf(p)));
   await Promise.all([...new Set(marks.flat().map(m => m.font))].filter(k => FONTS[k]?.web).map(fontReady));
   opts = {...opts, marks};
-  return {pages: pages.map(p => ({src:p.src, index:p.index, rot:p.rot, w:p.bw, h:p.bh, bookmark:p.bookmark || '', ocr:ocrLines(p),
+  return {pages: pages.map(p => ({src:p.src, index:p.index, rot:p.rot, w:p.bw, h:p.bh, bookmark:p.bookmark || '', toc:tocOf(p), ocr:ocrLines(p),
     annotations: p.anns.filter(a => !((a.type === 'text' || a.type === 'note' || a.type === 'callout') && !String(a.text || '').trim())).map(a => {
       const o = {...a}; SPEC_SRC.set(o, a);
       if (a.type === 'text' || a.type === 'edittext'){ o.baseline = baselineRatio(a.font); o.lineHeight = LH; }
@@ -2566,20 +2665,22 @@ $('#fReplace').onchange = async e => {
   if (!confirm(`選択中の ${idx.length} ページを、新しい ${np.length} ページに差し替えます。よろしいですか？`)) return;
   pushUndo();
   const del = new Set(idx.map(i => S.pages[i].id));
-  for (const p of np){ const old = S.pages[idx[np.indexOf(p)]]; if (old?.bookmark) p.bookmark = old.bookmark; }
+  for (const p of np){ const old = S.pages[idx[np.indexOf(p)]]; if (old?.bookmark) p.bookmark = old.bookmark; if (old?.toc) p.toc = old.toc.map(e => ({...e})); }
   S.pages = S.pages.filter(p => !del.has(p.id));
   S.pages.splice(idx[0], 0, ...np);
   S.selPages = new Set(np.map(p => p.id)); renderAll(); scrollToPage(np[0].id);
   toast(`${idx.length} ページを ${np.length} ページに差し替えました`);
 };
-$('#pMark').onclick = () => {
-  const idx = selectedIndexes(); if (!idx.length) return toast('しおりを付けるページを左で選んでください');
-  const p = S.pages[idx[0]];
-  const t = prompt(`${idx[0]+1} ページ目のしおり（目次）の名前\n空にすると外します`, p.bookmark || '');
-  if (t === null) return;
-  pushUndo(); p.bookmark = t.trim(); renderThumbs();
-  toast(p.bookmark ? 'しおりを付けました（保存したPDFの目次に出ます）' : 'しおりを外しました');
-};
+$('#pMark').onclick = () => { const idx = selectedIndexes(); setSideTab('toc'); tocAdd(idx.length ? S.pages[idx[0]].id : S.cur); };
+document.querySelectorAll('#sideTabs [data-st]').forEach(b => b.onclick = () => setSideTab(b.dataset.st));
+$('#tocAddBtn').onclick = () => tocAdd(S.cur);
+$('#tocList').addEventListener('click', e => {
+  const a = e.target.closest('[data-ta]'); if (a){ tocAct(a.dataset.ta); return; }
+  const r = e.target.closest('.toc-row'); if (!r) return;
+  tocSel = [r.dataset.pid, +r.dataset.k]; renderToc(); scrollToPage(r.dataset.pid);
+});
+$('#tocList').addEventListener('dblclick', e => { if (e.target.closest('.toc-row')) tocAct('name'); });
+try { if (localStorage.getItem('pdfedit.sideTab') === 'toc') setSideTab('toc'); } catch(e){}
 
 // ===== 印刷 =====
 async function printPDF(){
@@ -2961,15 +3062,15 @@ setTool('select'); updateButtons();
 
 setTimeout(() => fontReady('gothic'), 3000);   // 4.5MB あるので、起動の邪魔をしないよう後で読む（使う直前にも読む）
 </script>
-<script src="notebook.js?v=20261211w"></script>
-<script src="sync.js?v=20261211w"></script>
-<script src="support.js?v=20261211w"></script>
-<script src="extras.js?v=20261211w"></script>
-<script src="cloud.js?v=20261211w"></script>
-<script src="bake.js?v=20261211w"></script>
-<script src="pgview.js?v=20261211w"></script>
-<script src="toolbox.js?v=20261211w"></script>
-<script>if (window.VGN_HOST >= 2 && window.chrome && chrome.webview) document.write('<script src="winapp.js?v=20261211w"><\/script>');   // Windows アプリ（exe 2 版以降）とのつなぎ
+<script src="notebook.js?v=20261211x"></script>
+<script src="sync.js?v=20261211x"></script>
+<script src="support.js?v=20261211x"></script>
+<script src="extras.js?v=20261211x"></script>
+<script src="cloud.js?v=20261211x"></script>
+<script src="bake.js?v=20261211x"></script>
+<script src="pgview.js?v=20261211x"></script>
+<script src="toolbox.js?v=20261211x"></script>
+<script>if (window.VGN_HOST >= 2 && window.chrome && chrome.webview) document.write('<script src="winapp.js?v=20261211x"><\/script>');   // Windows アプリ（exe 2 版以降）とのつなぎ
 // 古い Windows アプリ（exe 1 版：自分では新しくならない）には、1 日 1 回だけ入れ直しの案内を出す
 else if (window.chrome && chrome.webview && !window.VGN_HOST && window === top) setTimeout(() => { try {
   const k = 'vgn.oldexe.' + new Date().toISOString().slice(0, 10); if (localStorage.getItem(k)) return; localStorage.setItem(k, '1');

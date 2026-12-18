@@ -84,3 +84,5 @@
 #lyPop{position:fixed;z-index:60;width:270px;max-height:60vh;overflow:auto;background:#fff;border:1px solid #E5E7EB;border-radius:8px;box-shadow:0 4px 12px rgba(17,24,39,.08);padding:4px 12px 12px;font-size:13px;color:#111827}
 #lyPop .ly-close{position:absolute;right:6px;top:6px;border:0;background:none;font-size:16px;color:#4B5563;cursor:pointer}
 #lyPop .props-layer h3{margin-top:8px!important}
+/* 手書き 1 本ごとの要素は大きさが決まっているので、中の計算を外に広げない（数千本のページで 1 本足すたびの配置計算を軽く。v1.0.92） */
+.layer>.ann.ink{contain:layout size style}
