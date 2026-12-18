@@ -1269,10 +1269,35 @@ function selMenu(p, layer, sel, b, ops){
   });
   layer.appendChild(m);
   // 位置：選んだものの上（入らなければ下）、ページの幅に収める
-  const mw = m.offsetWidth, mh = m.offsetHeight || 40, W = layer.clientWidth || pageEl(p.id)?.clientWidth || 0;
-  let top = b.y * z - mh - 8; if (top < 2) top = (b.y + b.h) * z + 8;
-  const left = Math.max(2, Math.min(b.x * z, W - mw - 2));
-  Object.assign(m.style, {left:left + 'px', top:top + 'px'});
+  const W = layer.clientWidth || pageEl(p.id)?.clientWidth || 0;
+  const placeMenu = () => {
+    const mw = m.offsetWidth, mh = m.offsetHeight || 40;
+    let top = b.y * z - mh - 8; if (top < 2) top = (b.y + b.h) * z + 8;
+    const left = Math.max(2, Math.min(b.x * z, W - mw - 2));
+    Object.assign(m.style, {left:left + 'px', top:top + 'px'});
+    return {mw, top};
+  };
+  placeMenu();
+  // 見えている範囲（画面の中・ページの中）で、浮かぶ道具箱に重ならない所へずらす。入りきらないときは折り返して幅を縮める
+  // （描き直しの途中ではまだ画面に付いていないことがあるので、付いてからもう一度）
+  const avoid = () => {
+    if (!m.isConnected || !layer.isConnected) return;
+    const lr = layer.getBoundingClientRect(), vr = viewer.getBoundingClientRect();
+    let lo = Math.max(lr.left, vr.left) + 2, hi = Math.min(lr.right, vr.left + viewer.clientWidth) - 2;
+    m.style.maxWidth = ''; let {mw, top} = placeMenu();
+    const tb = document.getElementById('tbox'), tr = tb && getComputedStyle(tb).display !== 'none' ? tb.getBoundingClientRect() : null;
+    if (tr && tr.width){
+      const y0 = lr.top + top, y1 = y0 + m.offsetHeight;
+      if (y1 > tr.top - 6 && y0 < tr.bottom + 6){   // 道具箱と同じ高さにかかる
+        if (tr.left + tr.width / 2 > (lo + hi) / 2) hi = Math.min(hi, tr.left - 8); else lo = Math.max(lo, tr.right + 8);
+      }
+    }
+    if (hi - lo < 120) return;
+    if (mw > hi - lo){ m.style.maxWidth = Math.floor(hi - lo) + 'px'; ({mw, top} = placeMenu()); }
+    const x = lr.left + parseFloat(m.style.left), nx = Math.max(lo, Math.min(x, hi - mw));
+    if (Math.abs(nx - x) > 0.5) m.style.left = (nx - lr.left) + 'px';
+  };
+  avoid(); requestAnimationFrame(avoid);
 }
 // 右下のつまみをドラッグして大きさを変える（左上を基準に縦横同じ比率）
 // 右辺のつまみは横だけ、下辺のつまみは縦だけ伸ばす（v1.0.90）
