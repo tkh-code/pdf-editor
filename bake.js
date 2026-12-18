@@ -32,8 +32,8 @@ function ent(a){
   return {a, p: a.points, n: a.points.length, c: a.color, w: a.width, o: a.opacity, d: a.dash, op: a.open, st: a.stack, hl: a.hl, by: byc(a),
     x0: b.x - m, y0: b.y - m, x1: b.x + b.w + m, y1: b.y + b.h + m};
 }
-const same = (e, a) => e.a === a && e.p === a.points && e.n === a.points.length && e.c === a.color && e.w === a.width && e.o === a.opacity &&
-  e.d === a.dash && e.op === a.open && e.st === a.stack && e.hl === a.hl && e.by === byc(a);
+const same = (e, a, bc) => e.a === a && e.p === a.points && e.n === a.points.length && e.c === a.color && e.w === a.width && e.o === a.opacity &&
+  e.d === a.dash && e.op === a.open && e.st === a.stack && e.hl === a.hl && e.by === (bc && a.by ? a.by : '');
 const hit = (e, r) => !(e.x0 > r.x1 || e.y0 > r.y1 || e.x1 < r.x0 || e.y1 < r.y0);
 
 // ---- canvas ----
@@ -155,17 +155,17 @@ function syncSlot(s, p){
   if (D.fit && s.v) dropView(s);
   if (!D.fit && !s.v && !s.j) viewSoon(s, 0);
 }
-const prefix = (E, L) => { if (E.length > L.length) return false; for (let i = 0; i < E.length; i++) if (!same(E[i], L[i])) return false; return true; };
+const prefix = (E, L) => { if (E.length > L.length) return false; const bc = S.byColor; for (let i = 0; i < E.length; i++) if (!same(E[i], L[i], bc)) return false; return true; };
 // 前に描いた並び E と今の並び L の違い。{add：後ろに足しただけの線} か {rects：描き直す範囲} か {full}
 function diff(E, L){
-  let i = 0; const n = Math.min(E.length, L.length);
-  while (i < n && same(E[i], L[i])) i++;
+  let i = 0; const n = Math.min(E.length, L.length), bc = S.byColor;
+  while (i < n && same(E[i], L[i], bc)) i++;
   if (i === E.length){ const add = L.slice(i); return {add, rects: [], ents: add.length ? E.concat(add.map(ent)) : E}; }
   const pos = new Map(); for (let k = i; k < E.length; k++) pos.set(E[k].a, k);
   const ents = E.slice(0, i), rects = []; let last = -1, ch = 0;
   for (let k = i; k < L.length; k++){
     const a = L[k], j = pos.get(a);
-    if (j !== undefined && same(E[j], a)){
+    if (j !== undefined && same(E[j], a, bc)){
       if (j < last) return {full: true};   // 並びが変わった
       last = j; pos.delete(a); ents.push(E[j]);
     } else { const e = ent(a); ents.push(e); rects.push(e); ch++; }

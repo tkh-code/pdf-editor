@@ -1155,22 +1155,25 @@ function annEl(p, a, z, ik){
 }
 // 手書きは canvas に描く（bake.js、v1.0.96）。要素で見せるのは、選んでいる線・投げ縄で選んだ線・再生中の線と、IK.off のページだけ
 // （要素はつまみ・移動・大きさ変え・再生の薄表示に使う）。canvas はレイヤーごとに 蛍光ペン（比較（暗））と ペン（重ね塗りの蛍光ペン・テープ・ペンの順）
-const inkOnCanvas = (el, sel, lset, play) => a => !el._inkDom && !(sel && sel === a.id) && !(lset && lset.has(a.id)) && !(play && play(a));
+const inkOnCanvas = (el, sel, lset, play) => el._inkDom ? () => false : !sel && !lset && !play ? () => true : a => !(sel && sel === a.id) && !(lset && lset.has(a.id)) && !(play && play(a));
 const inkSlotKey = a => (a.layer || '') + '\u0001' + (a.hl && !a.stack ? 'hl' : 'pen');
 function inkCtx(p, el){
   const IK = window.INKC; if (!IK || !IK.on || !window.INK) return null;
   const ids = window.NBX && NBX.lassoIds && NBX.lassoIds(p);
   return {IK, onCv: inkOnCanvas(el, S.sel && S.sel.pid === p.id ? S.sel.aid : null, ids && ids.length ? new Set(ids) : null, window.NXPLAY || null)};
 }
-const annHidden = a => (a.by && S.hideBy.has(a.by)) || S.hideLayers.has(a.layer || '');
-// レイヤーごとの canvas の線（描く順）
+const annHidden = a => (S.hideBy.size && a.by && S.hideBy.has(a.by)) || (S.hideLayers.size && S.hideLayers.has(a.layer || ''));
+// レイヤーごとの canvas の線（描く順）。lists：キー → {u, p, hl, ly}、byLy：レイヤー名 → [蛍光ペン, ペン]
+function inkPut(lists, byLy, a){
+  const ly = a.layer || '', hl = !!(a.hl && !a.stack);
+  let b = byLy.get(ly); if (!b) byLy.set(ly, b = [null, null]);
+  let o = b[hl ? 0 : 1];
+  if (!o){ const k = ly + '' + (hl ? 'hl' : 'pen'); lists.set(k, o = b[hl ? 0 : 1] = {u: [], p: [], hl, ly}); }
+  (a.hl ? o.u : o.p).push(a);   // ペンの canvas では、重ね塗りの蛍光ペン・テープを先（下）に描く
+}
 function inkLists(p, onCv){
-  const m = new Map();
-  for (const a of p.anns){
-    if (a.type !== 'ink' || annHidden(a) || !onCv(a)) continue;
-    const k = inkSlotKey(a); let o = m.get(k); if (!o) m.set(k, o = {u: [], p: [], hl: !!(a.hl && !a.stack), ly: a.layer || ''});
-    (a.hl ? o.u : o.p).push(a);   // ペンの canvas では、重ね塗りの蛍光ペン・テープを先（下）に描く
-  }
+  const m = new Map(), by = new Map();
+  for (const a of p.anns) if (a.type === 'ink' && !annHidden(a) && onCv(a)) inkPut(m, by, a);
   return m;
 }
 // 書き終わった手書き 1 本だけを足す（v1.0.92、v1.0.96 で canvas に描き足すだけに）。足せないときは false でいつもの描き直し
@@ -1200,20 +1203,18 @@ function renderLayer(p, el){
   for (const c of layer.children) if (c._ink) reuse.set(c._ink.a, c);
   const z = S.zoom;
   layer.dataset.z = z; layer.style.cssText = '';
-  for (const a of p.anns){
-    if (a.layer === undefined) a.layer = S.layer || '';   // レイヤー（新しく書いたものは今のレイヤーへ）
-    if (a.by === undefined) a.by = myAuthor();            // 書いた人（共有中の色分け・表示の切り替えに使う）
-  }
   const lyi = window.layerIndex || (() => 0), ic = inkCtx(p, el);
   // 重なりの順：レイヤー順。同じレイヤーでは 白塗り・墨消し → 蛍光ペン・マーカー → 手書き（canvas、要素の手書き）→ ほかの書き込み
   const order = a => ((a.type === 'whiteout' || a.type === 'redact') ? 0 : (a.type === 'highlight' || a.hl) ? 1 : a.type === 'ink' ? 2 : 3);
   const byLy = new Map(), grp = li => { let g = byLy.get(li); if (!g) byLy.set(li, g = [[], [], [], []]); return g; };
-  const lists = ic ? inkLists(p, ic.onCv) : new Map();
-  for (const a of p.anns){
-    if (a.type === 'ink' && ic && !annHidden(a) && ic.onCv(a)) continue;   // canvas に描く
+  const lists = new Map(), inkLy = new Map(), onCv = ic && ic.onCv, ly0 = S.layer || '', me = myAuthor();
+  for (const a of p.anns){   // 1 回の走査で分ける（5000 本のページで、描き直しのたびに何度も回さない）
+    if (a.layer === undefined) a.layer = ly0;   // レイヤー（新しく書いたものは今のレイヤーへ）
+    if (a.by === undefined) a.by = me;          // 書いた人（共有中の色分け・表示の切り替えに使う）
+    if (onCv && a.type === 'ink' && !annHidden(a) && onCv(a)){ inkPut(lists, inkLy, a); continue; }   // canvas に描く
     grp(lyi(a.layer))[order(a)].push(a);
   }
-  for (const o of lists.values()) grp(lyi(o.ly));
+  for (const ly of inkLy.keys()) grp(lyi(ly));
   // 文字修正の元文字を隠すマスク
   for (const a of p.anns) if (a.type === 'edittext'){
     const m = document.createElement('div'); m.className = 'mask';

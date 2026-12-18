@@ -1619,7 +1619,8 @@ function layerList(){
 }
 window.layerList = layerList;
 let lyIdx = null, lyIdxAt = 0;
-window.layerIndex = n => { if (!lyIdx || performance.now() - lyIdxAt > 500){ lyIdx = new Map(layerList().map((k, i) => [k, i])); lyIdxAt = performance.now(); } return lyIdx.get(n || '') ?? 0; };
+// 並びはレイヤーが増えたとき・名前を変えたとき（reLayer）だけ作り直す（前は 0.5 秒ごとに全ページの書き込みを数え直し、5000 本のページの描き直しで数 ms かかっていた。v1.0.96）
+window.layerIndex = n => { let i = lyIdx ? lyIdx.get(n || '') : undefined; if (i === undefined){ lyIdx = new Map(layerList().map((k, j) => [k, j])); lyIdxAt = performance.now(); i = lyIdx.get(n || ''); } return i ?? 0; };
 const reLayer = () => { lyIdx = null; S.pages.forEach(pp => renderLayer(pp)); renderProps(); renderPenBar(); };
 function setLayer(n){ S.layer = n || ''; S.hideLayers.delete(S.layer); reLayer(); }
 function addLayer(){
