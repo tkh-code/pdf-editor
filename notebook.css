@@ -86,3 +86,6 @@
 #lyPop .props-layer h3{margin-top:8px!important}
 /* 手書き 1 本ごとの要素は大きさが決まっているので、中の計算を外に広げない（数千本のページで 1 本足すたびの配置計算を軽く。v1.0.92） */
 .layer>.ann.ink{contain:layout size style}
+/* 拡大率で文字の幅・位置が変わらないように（字形の調整を拡大率ごとにしない・iPad の文字の自動拡大を止める。v1.0.93） */
+html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
+.layer .txt,.layer .mark{text-rendering:geometricPrecision;font-kerning:normal}
