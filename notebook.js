@@ -389,26 +389,6 @@ function setView(on){ NB.view = !!on; lsSet('view', NB.view); viewer.classList.t
 viewer.classList.toggle('nb-viewonly', NB.view);
 // 開いたら閲覧モード（v1.0.88）：資料を開くたびに閲覧モードから始める
 NB.viewDef = ls('viewDef', false);
-// 指で 1 回たたいてペン⇔消しゴム（v1.0.92）。Safari は Apple Pencil のダブルタップをページに渡さないので、その代わり
-NB.fingerSwap = ls('fingerSwap', false);
-function swapPenEraser(){
-  if (S.tool === 'eraser'){ setTool(NB.swapBack && NB.swapBack !== 'eraser' ? NB.swapBack : 'ink'); toast('ペンに戻しました', 900); }
-  else { NB.swapBack = S.tool; setTool('eraser'); toast('消しゴム（もう一度たたくとペンに戻る）', 1200); }
-}
-function fingerSwapTap(e){
-  if (!NB.fingerSwap || !NB.pencilOnly || NB.view || !['ink', 'hlpen', 'eraser'].includes(S.tool)) return;
-  const pel = e.target.closest('.page'); if (!pel || e.target.closest('.ann,.nb-lh,.nb-lmenu')) return;
-  const p = pageById(pel.dataset.pid);
-  if (p && p.anns.some(a => a.tape)){ const [x, y] = ptFromEvent(e, pel); if (tapeAt(p, x, y)) return; }   // テープをたたいたときはテープの開け閉め
-  const x0 = e.clientX, y0 = e.clientY, t0 = performance.now(), id = e.pointerId;
-  let multi = false;
-  const more = ev => { if (ev.pointerType === 'touch' && ev.pointerId !== id) multi = true; };
-  const done = ev => { if (ev.pointerId !== id) return;
-    removeEventListener('pointerup', done, true); removeEventListener('pointercancel', done, true); removeEventListener('pointerdown', more, true);
-    if (ev.type !== 'pointerup' || multi || NB.pinch || NB.penActive) return;
-    if (performance.now() - t0 < 300 && Math.hypot(ev.clientX - x0, ev.clientY - y0) < 10 && t0 - (NB.penUpAt || -9e9) > 400) swapPenEraser(); };
-  addEventListener('pointerup', done, true); addEventListener('pointercancel', done, true); addEventListener('pointerdown', more, true);
-}
 if (NB.viewDef){ NB.view = true; viewer.classList.add('nb-viewonly'); }
 addEventListener('margin:docopen', () => { if (NB.viewDef && !NB.view) setView(true); });
 viewer.addEventListener('pointerdown', e => {
@@ -459,7 +439,6 @@ pagesEl.addEventListener('pointerdown', e => {
     const annEl = e.target.closest('.ann'), selHit = !!(annEl && S.sel && annEl.dataset.aid === S.sel.aid) || !!e.target.dataset.h;
     if (S.tool === 'select' && annEl && !selHit){ e.stopImmediatePropagation(); fingerTap(e, annEl); return; }
     if (NB.pencilOnly){
-      if (NB.touches.size === 1) fingerSwapTap(e);
       if (!(S.tool === 'select' && selHit)) e.stopImmediatePropagation();
       return;
     }
@@ -1427,8 +1406,6 @@ function renderPenBar(){
   } else if (t === 'lasso'){
     h += `<button class="nb-tx${S.styles.lasso.rect ? '' : ' on'}" data-lrect="0" title="自由な形で囲む">自由</button><button class="nb-tx${S.styles.lasso.rect ? ' on' : ''}" data-lrect="1" title="ドラッグした四角で囲む">四角</button>` + sep + '<span class="nb-hint">囲んで選択 → 中をドラッグで移動</span>';
   }
-  if (['ink', 'hlpen', 'eraser'].includes(t) && (NB.penSeen || COARSE))
-    h += sep + `<button class="nb-tx${NB.fingerSwap ? ' on' : ''}" data-fswap title="オン：指で 1 回たたくと、ペンと消しゴムが切り替わる（Apple Pencil のダブルタップの代わり）">指タップで消しゴム</button>`;
   const lys = layerList();
   if (lys.length > 1) h += sep + `<select class="nb-lsel" title="書くレイヤー">${lys.map(n => `<option value="${esc(n)}"${n === (S.layer || '') ? ' selected' : ''}>${esc(layerLabel(n))}</option>`).join('')}</select>`;
   h += sep + `<button class="nb-tx${lyPop.hidden ? '' : ' on'}" data-lypop title="レイヤー：書き込みを分けて、表示・非表示を切り替える">レイヤー${lys.length > 1 ? ' ' + lys.length : ''}</button>`;
@@ -1439,7 +1416,6 @@ bar.addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
   if (b._long){ b._long = false; return; }
   if ('lypop' in b.dataset){ lyPopToggle(b); b.classList.toggle('on', !lyPop.hidden); return; }
-  if ('fswap' in b.dataset){ NB.fingerSwap = !NB.fingerSwap; lsSet('fingerSwap', NB.fingerSwap); renderPenBar(); toast(NB.fingerSwap ? '指タップで消しゴム：オン（指で 1 回たたくとペン⇔消しゴム。2 本指タップは今までどおり元に戻す）' : '指タップで消しゴム：オフ', 3000); return; }
   if ('viewdef' in b.dataset){ NB.viewDef = !NB.viewDef; lsSet('viewDef', NB.viewDef); if (NB.viewDef && !NB.view) setView(true); else renderPenBar(); toast(NB.viewDef ? '開いたら閲覧：オン（資料を開くたびに閲覧モードから始める）' : '開いたら閲覧：オフ', 2200); return; }
   if ('view' in b.dataset){ setView(!NB.view); toast(NB.view ? '閲覧モード：書き込みできません（もう一度押すと戻ります）' : '閲覧モードを終えました', 2000); return; }
   if (b.dataset.fav){ const f = FAVS[+b.dataset.fav]; if (!f) return; if (S.tool !== f.t) setTool(f.t); Object.assign(S.styles[f.t], {color:f.color, width:f.width}); if (f.t === 'ink') S.styles.ink.dash = f.dash || 'solid'; saveStyles(); renderPenBar(); renderProps(); return; }
