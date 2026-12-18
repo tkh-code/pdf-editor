@@ -410,6 +410,7 @@ window.renderLayer = function(p, el){
 const PL = {id:null, audio:null, url:'', raf:0, follow:true, last:-1};
 // 再生中（書いた順に表示）は、その録音の線を要素で見せる（線ごとに薄くする・光らせる）。ほかの線は canvas のまま（v1.0.96）
 window.NXPLAY = a => !!(PL.id && PL.follow && a.rec === PL.id);
+window.NXPLAYON = () => !!(PL.id && PL.follow);
 const replay = () => S.pages.forEach(p => { if (p.anns.some(a => a.rec != null)) renderLayer(p); });
 const player = document.createElement('div'); player.id = 'nxPlayer';
 player.innerHTML = `<button class="pp" data-pp title="再生・一時停止（スペース）">${IC.play}</button>

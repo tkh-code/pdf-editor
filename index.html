@@ -1161,7 +1161,8 @@ const inkSlotKey = a => (a.layer || '') + '\u0001' + (a.hl && !a.stack ? 'hl' : 
 function inkCtx(p, el){
   const IK = window.INKC; if (!IK || !IK.on || !window.INK) return null;
   const ids = window.NBX && NBX.lassoIds && NBX.lassoIds(p);
-  return {IK, onCv: inkOnCanvas(el, S.sel && S.sel.pid === p.id ? S.sel.aid : null, ids && ids.length ? new Set(ids) : null, window.NXPLAY || null)};
+  const sel = S.sel && S.sel.pid === p.id ? S.sel.aid : null, lset = ids && ids.length ? new Set(ids) : null, play = window.NXPLAY && (!window.NXPLAYON || NXPLAYON()) ? NXPLAY : null;   // 再生中だけ
+  return {IK, onCv: inkOnCanvas(el, sel, lset, play), all: !el._inkDom && !sel && !lset && !play};
 }
 const annHidden = a => (S.hideBy.size && a.by && S.hideBy.has(a.by)) || (S.hideLayers.size && S.hideLayers.has(a.layer || ''));
 // レイヤーごとの canvas の線（描く順）。lists：キー → {u, p, hl, ly}、byLy：レイヤー名 → [蛍光ペン, ペン]
@@ -1208,13 +1209,35 @@ function renderLayer(p, el){
   // 重なりの順：レイヤー順。同じレイヤーでは 白塗り・墨消し → 蛍光ペン・マーカー → 手書き（canvas、要素の手書き）→ ほかの書き込み
   const order = a => ((a.type === 'whiteout' || a.type === 'redact') ? 0 : (a.type === 'highlight' || a.hl) ? 1 : a.type === 'ink' ? 2 : 3);
   const byLy = new Map(), grp = li => { let g = byLy.get(li); if (!g) byLy.set(li, g = [[], [], [], []]); return g; };
-  const lists = new Map(), inkLy = new Map(), onCv = ic && ic.onCv, ly0 = S.layer || '', me = myAuthor();
-  for (const a of p.anns){   // 1 回の走査で分ける（5000 本のページで、描き直しのたびに何度も回さない）
+  const onCv = ic && ic.onCv, ly0 = S.layer || '', me = myAuthor();
+  const hid = S.hideBy.size || S.hideLayers.size, all = !!ic && ic.all;
+  let lastLy = null, lastB = null, lists = new Map(), inkLy = new Map();
+  const anns = p.anns;
+  // 前回と同じ書き込みが同じ順に並び、選択・隠す設定・レイヤーの並びも同じなら、前回の分け方をそのまま使う（5000 本のページの描き直しを軽く。v1.0.96）
+  const ck = [!!ic, ic && ic.all, S.sel && S.sel.pid === p.id ? S.sel.aid : '', (window.NBX && NBX.lassoIds && NBX.lassoIds(p) || []).join(','), window.NXPLAYON && NXPLAYON() ? 1 : 0,
+    [...S.hideBy].join(','), [...S.hideLayers].join(','), window.LYGEN || 0, S.byColor].join('');
+  const pc = el._rlc;
+  let hit = !!(pc && pc.ck === ck && pc.n === anns.length);
+  if (hit){ const arr = pc.arr; for (let i = 0; i < anns.length; i++) if (arr[i] !== anns[i]){ hit = false; break; } }
+  if (hit){
+    for (const [k, o] of pc.lists) lists.set(k, {u: o.u, p: o.p, hl: o.hl, ly: o.ly});
+    for (const [ly, b] of pc.inkLy) inkLy.set(ly, b);
+    for (const [li, g] of pc.byLy) byLy.set(li, g.map(x => x.slice()));
+  }
+  for (let i = 0; i < (hit ? 0 : anns.length); i++){   // 1 回の走査で分ける（5000 本のページで、描き直しのたびに何度も回さない）
+    const a = anns[i];
     if (a.layer === undefined) a.layer = ly0;   // レイヤー（新しく書いたものは今のレイヤーへ）
     if (a.by === undefined) a.by = me;          // 書いた人（共有中の色分け・表示の切り替えに使う）
-    if (onCv && a.type === 'ink' && !annHidden(a) && onCv(a)){ inkPut(lists, inkLy, a); continue; }   // canvas に描く
+    if (onCv && a.type === 'ink' && !(hid && annHidden(a)) && (all || onCv(a))){   // canvas に描く
+      const ly = a.layer || '';
+      if (ly !== lastLy || !lastB){ inkPut(lists, inkLy, a); lastLy = ly; lastB = inkLy.get(ly); continue; }
+      const k = a.hl && !a.stack ? 0 : 1, o = lastB[k];
+      if (o) (a.hl ? o.u : o.p).push(a); else inkPut(lists, inkLy, a);
+      continue;
+    }
     grp(lyi(a.layer))[order(a)].push(a);
   }
+  if (!hit) el._rlc = {ck, n: anns.length, arr: anns.slice(), lists, inkLy, byLy: new Map([...byLy].map(([li, g]) => [li, g.map(x => x.slice())]))};
   for (const ly of inkLy.keys()) grp(lyi(ly));
   // 文字修正の元文字を隠すマスク
   for (const a of p.anns) if (a.type === 'edittext'){
