@@ -447,6 +447,10 @@ body .cld-bar .ic{background:none;color:#111827;width:auto}
 #side-x{flex:none;align-self:center;margin:0 0 2px 2px}
 #props{position:relative}
 #props-x{position:absolute;right:6px;top:8px;z-index:1}
+/* 右の欄が狭いときも、欄の中身が右へはみ出して切れないように（色の欄が文字の欄になる端末では文字が入る幅に） */
+#props .row>:last-child{min-width:0;max-width:100%}
+#props .row input[type=color]{flex:none}
+.no-colorpick .row input[type=color],.no-colorpick .nb-cc,.no-colorpick .nb-scc,.no-colorpick .nb-sfc{width:76px;font-size:12px;padding:0 4px;border:1px solid var(--line2);border-radius:4px}
 
 /* ===== iPad（タッチが主の端末）での使いやすさ（問い合わせ 行15）=====
    見た目は変えず、押せる範囲だけ広げる。ボタンの中に透明な当たり（::before）を置き、ボタン本体より下に敷く

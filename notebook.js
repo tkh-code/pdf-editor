@@ -1739,6 +1739,8 @@ const propsX = panelX('props-x', '右の欄を閉じる（メニューの「パ�
 const _renderPropsX = window.renderProps;
 window.renderProps = function(){ const r = _renderPropsX.apply(this, arguments); const box = $('#props'); if (box && box.firstChild !== propsX) box.prepend(propsX); return r; };
 $('#props')?.prepend(propsX);
+// 色の欄が色見本にならない端末（色の選択に対応していないブラウザ）では、#0033cc の文字が欄からはみ出して切れていた。文字が入る幅にする
+{ const ci = document.createElement('input'); ci.type = 'color'; if (ci.type !== 'color') document.documentElement.classList.add('no-colorpick'); }
 
 // ===== ノートページ =====
 S.paper = ls('paper', 'grid');
