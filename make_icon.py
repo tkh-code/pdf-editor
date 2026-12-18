@@ -11,7 +11,7 @@ from PIL import Image, ImageDraw, ImageFilter
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 N = 2048
-C0, C1 = (70, 72, 214), (40, 160, 220)
+C0, C1 = (43, 93, 155), (43, 93, 155)   # v1.0.87：グラデーションをやめて強調色 1 色（#2B5D9B）
 NAVY = (34, 38, 92)
 AMBER, AMBER2 = (255, 186, 72), (236, 140, 40)
 

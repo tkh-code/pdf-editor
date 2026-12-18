@@ -66,7 +66,7 @@ public class DwJob {
 }
 
 public static class DwPdf {
-    public const string Version = "4";
+    public const string Version = "5";
 
     [StructLayout(LayoutKind.Sequential)] struct OPEN_MODE_EX { public int nSize, nOption, nAuthMode; }
     [StructLayout(LayoutKind.Sequential)] struct DOC_INFO { public int nSize, nPages, nVersion, nOriginalData; }
@@ -449,6 +449,8 @@ public static class DwPdf {
 
 // ---- PDF編集ソフトから呼ぶための小さな HTTP サーバー（127.0.0.1 のみ） ----
 public static class DwServer {
+    public static volatile bool Again;   // 新しい版を確かめるため一度止める（/update か 6 時間ごと）
+    static DateTime started;
     static Dictionary<string, DwJob> jobs = new Dictionary<string, DwJob>();
     static object lk = new object();
     static object runLock = new object();
@@ -462,7 +464,7 @@ public static class DwServer {
     }
 
     public static void Run(int port, int idleMinutes, string tempRoot) {
-        root = tempRoot; Directory.CreateDirectory(root);
+        root = tempRoot; Directory.CreateDirectory(root); started = DateTime.Now; Again = false;
         TcpListener l = new TcpListener(IPAddress.Loopback, port);
         l.Start();
         while (true) {
@@ -482,6 +484,7 @@ public static class DwServer {
                 foreach (string k in old) Remove(k);
             }
             if (idleMinutes > 0 && !active && (DateTime.Now - last).TotalMinutes > idleMinutes) break;
+            if (!active && (Again || (DateTime.Now - started).TotalHours >= 6)) { Again = true; break; }
         }
         l.Stop();
     }
@@ -556,6 +559,8 @@ public static class DwServer {
 
             if (path == "/ping") {
                 Json(s, 200, origin, "{\"ok\":true,\"version\":" + Js(DwPdf.Version) + ",\"threads\":" + Math.Min(Math.Max(Environment.ProcessorCount - 1, 1), 12) + "}");
+            } else if (path == "/update") {
+                Again = true; Json(s, 200, origin, "{\"ok\":true}");
             } else if (path == "/convert" && method == "POST") {
                 string name; if (!q.TryGetValue("name", out name) || name == "") name = "document.xdw";
                 string ext = Path.GetExtension(name).ToLowerInvariant(); if (ext != ".xbd") ext = ".xdw";
@@ -598,6 +603,29 @@ public static class DwServer {
 
 function Load-Engine($dll) {
     Add-Type -TypeDefinition $CS.Replace('__DLL__', $dll) -Language CSharp -ReferencedAssemblies System.Drawing
+}
+
+# ---------- 自動更新（v5）：公開ページに新しい版があれば入れ替えて起動し直す ----------
+$UpdateUrl = 'https://tkh-code.github.io/pdf-editor/docuworks/dw2pdf.ps1'
+if ($env:DW2PDF_UPDATEURL) { $UpdateUrl = $env:DW2PDF_UPDATEURL }   # 試験用
+function Get-ScriptVersion([string]$text) { $m = [regex]::Match($text, 'public const string Version = "(\d+)"'); if ($m.Success) { return [int]$m.Groups[1].Value } return -1 }
+function Update-Self {
+    if ($env:DW2PDF_NOUPDATE -or $PSCommandPath -notlike '*DocuWorksPDF*') { return }   # 入れた本体だけ更新する
+    try {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+        $r = Invoke-WebRequest -UseBasicParsing -TimeoutSec 15 -Uri ($UpdateUrl + '?t=' + [DateTime]::UtcNow.Ticks)
+        $bytes = $r.RawContentStream.ToArray()
+        $new = [Text.Encoding]::UTF8.GetString($bytes).TrimStart([char]0xFEFF)
+        $cur = [IO.File]::ReadAllText($PSCommandPath, [Text.Encoding]::UTF8)
+        if ((Get-ScriptVersion $new) -le (Get-ScriptVersion $cur) -or -not $new.Contains('function Update-Self')) { return }
+        $tmp = $PSCommandPath + '.new'
+        [IO.File]::WriteAllBytes($tmp, $bytes)
+        Move-Item -LiteralPath $tmp -Destination $PSCommandPath -Force
+        Unblock-File -LiteralPath $PSCommandPath -ErrorAction SilentlyContinue
+        $exe = [Diagnostics.Process]::GetCurrentProcess().Path
+        Start-Process -FilePath $exe -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $PSCommandPath + '" -Serve') -WindowStyle Hidden
+        exit 0
+    } catch { }
 }
 
 # ---------- セットアップ ----------
@@ -662,8 +690,13 @@ $dllPath = Find-XdwDll
 # ---------- 変換ヘルパー（PDF編集ソフトから使う） ----------
 if ($Serve) {
     if (-not $dllPath) { exit 1 }
+    Update-Self
     Load-Engine $dllPath
-    try { [DwServer]::Run($Port, 0, (Join-Path $env:TEMP 'dw2pdf_helper')) } catch { }   # 既に起動していればそのまま終わる
+    while ($true) {
+        try { [DwServer]::Run($Port, 0, (Join-Path $env:TEMP 'dw2pdf_helper')) } catch { exit 0 }   # 既に起動していればそのまま終わる
+        if (-not [DwServer]::Again) { break }
+        Update-Self   # 新しい版があれば入れ替えて起動し直す
+    }
     exit 0
 }
 

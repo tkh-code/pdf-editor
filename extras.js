@@ -150,14 +150,14 @@ css.textContent = `
 `;
 document.head.appendChild(css);
 
-// ===== ツールバーのボタン（ノート・録音） =====
+// ===== ツールバーのボタン（ノート。録音は v1.0.87 で外した） =====
 function addButtons(){
   const after = document.getElementById('bIssues'); if (!after || document.getElementById('nxOpen')) return;
-  const b1 = document.createElement('button'); b1.className = 'tb'; b1.id = 'nxOpen'; b1.title = 'このノートのタグ・リンク・タスク・録音・書き出し';
+  const b1 = document.createElement('button'); b1.className = 'tb'; b1.id = 'nxOpen'; b1.title = 'このノートのタグ・リンク・タスク・書き出し';
   b1.innerHTML = IC.note + '<span class="lbl">ノート情報</span>';
   const b2 = document.createElement('button'); b2.className = 'tb'; b2.id = 'nxRec'; b2.title = '録音（録音中に書いた線をタップすると、その時の音声を再生できます）';
   b2.innerHTML = IC.mic + '<span class="lbl">録音</span>';
-  after.after(b1, b2);
+  after.after(b1);   // 録音のボタンは v1.0.87 で外した（録音は使わない）
   b1.onclick = () => togglePanel();
   b2.onclick = () => R.mr ? stopRec() : startRec();
 }
@@ -166,10 +166,10 @@ addButtons();
 // ===== ノートのパネル =====
 const panel = document.createElement('div'); panel.id = 'nxPanel';
 panel.innerHTML = `<div class="nx-h"><b>ノート</b><button class="nx-x" title="閉じる">×</button></div>
-<div class="nx-tabs"><button data-t="tags">タグ</button><button data-t="links">リンク</button><button data-t="tasks">タスク</button><button data-t="recs">録音</button><button data-t="export">書き出し</button></div>
+<div class="nx-tabs"><button data-t="tags">タグ</button><button data-t="links">リンク</button><button data-t="tasks">タスク</button><button data-t="export">書き出し</button></div>
 <div class="nx-b"></div>`;
 document.body.appendChild(panel);
-let tab = 'tags'; try { tab = localStorage.getItem('nx.tab') || 'tags'; } catch(e){}
+let tab = 'tags'; try { tab = localStorage.getItem('nx.tab') || 'tags'; if (tab === 'recs') tab = 'tags'; } catch(e){}
 panel.querySelector('.nx-x').onclick = () => togglePanel(false);
 panel.querySelector('.nx-tabs').onclick = e => { const b = e.target.closest('button'); if (!b) return; tab = b.dataset.t; try { localStorage.setItem('nx.tab', tab); } catch(e){} renderPanel(); };
 function togglePanel(on){

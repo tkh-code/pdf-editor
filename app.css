@@ -377,3 +377,36 @@ body.vg-doc #tbox{display:flex}
 #toolbar>#penBar>*{flex:none}
 #toolbar>#penBar .nb-grip{display:none}
 body:not(.vg-doc) #toolbar>#penBar{display:none}
+
+/* ===== 色と影の整理（v1.0.87、AI 感の排除の規則）=====
+   地は白と #F8F9FA、文字は #111827・#4B5563、強調色は藍 1 色。グラデーションと強い影は使わず、線と余白で区切る */
+:root{
+  --bg:#F8F9FA; --panel:#FFFFFF; --line:#E5E7EB; --line2:#D1D5DB; --text:#111827; --muted:#4B5563;
+  --accent:#2B5D9B; --accent-2:#2B5D9B; --accent-weak:#EAF0F7; --sel:#2B5D9B; --hover:#F3F4F6;
+  --shadow:none;
+}
+#toolbar{box-shadow:none}
+.brand .logo b,.wel-name b{background:none;-webkit-background-clip:border-box;background-clip:border-box;color:#111827;-webkit-text-fill-color:#111827;font-weight:700}
+.brand img,.wel-head img{box-shadow:none}
+.tb.primary{box-shadow:none}
+.tb.tool.on{box-shadow:inset 0 0 0 1.5px var(--accent)}
+.thumb .tw{box-shadow:0 0 0 1px var(--line)}
+.thumb.sel .tw{box-shadow:none}
+.wcard,.lib-item{box-shadow:none}
+.lib-item:hover{transform:none;box-shadow:none}
+#syProg .bar i{background:var(--accent)}
+.menu,#findBar,#penBar,#nbRestore,#syProg,.tbx-fly,#moreMenu,.pgvMenu,.nb-dashl,#syncPop{box-shadow:0 4px 12px rgba(17,24,39,.08)}
+dialog{box-shadow:0 8px 24px rgba(17,24,39,.12)}
+#toast{background:#111827;box-shadow:none}
+.lib-th img,.pgvTh,.pgvRow{box-shadow:0 0 0 1px var(--line)}
+body .nx-tag{background:var(--accent-weak);color:var(--accent)}
+body .nx-tag.on{background:var(--accent);color:#fff}
+body .nx-sug .nx-tag{background:#F3F4F6;color:#4B5563}
+body .nx-row:hover{background:#F3F4F6}
+.tb.cloud.sync .dot{background:var(--accent)}
+/* スタート画面：カードの枠をやめ、上の細線と余白で区切る */
+.wel-cards{gap:28px}
+.wcard{background:transparent;border:0;border-top:1px solid var(--line);border-radius:0;padding:18px 2px 4px}
+.wc-ic{background:none;width:auto;height:auto;border-radius:0;color:#111827}
+body .cld-bar{border:0;border-top:1px solid var(--line);border-bottom:1px solid var(--line);border-radius:0;background:transparent;padding:14px 2px}
+body .cld-bar .ic{background:none;color:#111827;width:auto}
