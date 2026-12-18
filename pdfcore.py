@@ -209,10 +209,24 @@ def import_annots(page):
                 o = {"type": "arrow" if arrow else "line", "x1": p1.x, "y1": p1.y, "x2": p2.x, "y2": p2.y,
                      "color": stroke or "#e00000", "width": bw}
         elif t == pymupdf.PDF_ANNOT_INK:
+            # 半透明のインク注釈は蛍光ペンとして戻す（透明度を落とすと、開き直したときに塗りつぶしに見える）
+            try:
+                op = float(a.opacity if a.opacity is not None else 1)
+            except Exception:
+                op = 1.0
+            if op < 0 or op > 1:
+                op = 1.0
+            subj = (a.info or {}).get("subject", "")
+            hl = op < 0.95 or subj in ("vgn:hl", "vgn:hlstack")
             for stroke_pts in (a.vertices or []):
                 pts = [list(pymupdf.Point(p) * m) for p in stroke_pts]
                 if len(pts) >= 2:
-                    out.append({"type": "ink", "points": pts, "color": stroke or "#0033cc", "width": bw})
+                    o = {"type": "ink", "points": pts, "color": stroke or "#0033cc", "width": bw}
+                    if hl:
+                        o.update(hl=True, opacity=round(op, 3))
+                        if subj == "vgn:hlstack":
+                            o["stack"] = True
+                    out.append(o)
             done.append(a)
             continue
         elif t == pymupdf.PDF_ANNOT_HIGHLIGHT:
@@ -503,7 +517,7 @@ def add_native(page, a, derot):
         an.set_colors(stroke=hex2rgb(a.get("color"), (1, 1, 0)))
     else:
         return
-    an.set_info(title="PDF編集ソフト")
+    an.set_info(title="PDF編集ソフト", subject=("vgn:hlstack" if a.get("stack") else "vgn:hl") if t == "ink" and a.get("hl") else "")
     an.update()
     if t == "ink" and a.get("pen") and a.get("outline"):
         ink_pressure_ap(page, an, a, derot)
@@ -629,7 +643,7 @@ def add_flat_native(page, group, derot):
     an.set_colors(stroke=hex2rgb(a0.get("color"), (1, 0.9, 0)))
     an.set_border(width=float(a0.get("width", 10) or 10))
     an.set_opacity(float(a0.get("opacity", 0.35) or 0.35))
-    an.set_info(title="PDF編集ソフト")
+    an.set_info(title="PDF編集ソフト", subject="vgn:hl")
     an.update()
 
 

@@ -2,13 +2,13 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<script>if (/[?&]debug=1(&|$)/.test(location.search)) document.write('<script src="debug.js?v=20261211s"><\/script>');</script>
+<script>if (/[?&]debug=1(&|$)/.test(location.search)) document.write('<script src="debug.js?v=20261211t"><\/script>');</script>
 <title>very goodnote — PDF 書き込み・PC と iPad で同時編集</title>
 <link rel="icon" href="favicon.ico?v=pp2"><link rel="apple-touch-icon" href="icon_192.png?v=pp2">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="very goodnote"><meta name="apple-mobile-web-app-status-bar-style" content="default"><meta name="theme-color" content="#ffffff">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="notebook.css?v=20261211s">
+<link rel="stylesheet" href="notebook.css?v=20261211t">
 <style>
 @font-face{font-family:"PE Gothic";src:url(fonts/BIZUDPGothic-Regular.ttf) format("truetype");font-weight:400;font-display:swap}
 @font-face{font-family:"PE Gothic";src:url(fonts/BIZUDPGothic-Bold.ttf) format("truetype");font-weight:700;font-display:swap}
@@ -150,6 +150,7 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
 .ghostsvg{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none}
 .laser{position:absolute;width:12px;height:12px;margin:-6px 0 0 -6px;border-radius:50%;pointer-events:none;z-index:30;transition:opacity .6s,transform .6s;opacity:.95}
 .laser.fade{opacity:0;transform:scale(.4)}
+.laser-trail{position:absolute;left:0;top:0;width:100%;height:100%;overflow:visible;pointer-events:none;z-index:30}
 .laser-who{position:absolute;z-index:31;pointer-events:none;background:#ff1a1a;color:#fff;font-size:11px;padding:1px 6px;border-radius:8px;white-space:nowrap}
 #dIssues{width:min(860px,96vw)}
 #isTable{width:100%;border-collapse:collapse;font-size:13px}
@@ -187,7 +188,7 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
 #dwSetup summary{cursor:pointer;color:var(--sel)}
 #dwSetup ol{margin:6px 0 0;padding-left:20px;line-height:1.7}
 </style>
-<link rel="stylesheet" href="app.css?v=20261211s">
+<link rel="stylesheet" href="app.css?v=20261211t">
 </head>
 <body>
 <div id="app">
@@ -234,7 +235,7 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
       <button class="tb tool" data-tool="hlpen" title="蛍光ペン (K)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m9 15 6-6 3 3-6 6H9z"/><path d="M4 21h8" stroke-width="3" stroke-opacity=".5"/></svg><span class="lbl">蛍光ペン</span></button>
       <button class="tb tool" data-tool="eraser" title="消しゴム (X)：手書きの線を消す"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m7 21-4-4L14 6l6 6-9 9z"/><path d="M7 21h13M9 11l6 6"/></svg><span class="lbl">消しゴム</span></button>
       <button class="tb tool" data-tool="lasso" title="投げ縄 (Q)：囲んで選んで移動・削除・複製・色変更"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="3 2"><ellipse cx="12" cy="10" rx="8" ry="6"/><path d="M8 15c-1 3 1 5 3 5" stroke-dasharray="0"/></svg><span class="lbl">投げ縄</span></button>
-      <button class="tb tool" data-tool="text" title="文字 (T)：クリックで文字を追加／PDF の文字（青い枠）をクリックで書き換え／ドラッグで囲んで文字をコピー"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 5h14M12 5v14M9 19h6"/></svg><span class="lbl">文字</span></button>
+      <button class="tb tool" data-tool="text" title="文字 (T)：クリックで文字を追加／ドラッグで囲んで文字をコピー（元の文字の書き換えは右の欄で入にする）"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 5h14M12 5v14M9 19h6"/></svg><span class="lbl">文字</span></button>
       <button class="tb tool" data-tool="highlight" title="マーカー (H)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m9 11 6 6M4 20l3-1 11-11-3-3L4 16z"/></svg><span class="lbl">マーカー</span></button>
       <button class="tb tool" data-tool="rect" title="四角 (R)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="5" width="16" height="14"/></svg><span class="lbl">四角</span></button>
       <button class="tb tool" data-tool="ellipse" title="楕円 (O)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><ellipse cx="12" cy="12" rx="9" ry="7"/></svg><span class="lbl">楕円</span></button>
@@ -427,8 +428,8 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
 
 <script>
 'use strict';
-const APP_VER = '20261211s';
-const APP_INFO = {ver:'v1.0.87', date:'2026-12-18 19:00'};   // 公開のたびにバージョンと更新日時を上げる
+const APP_VER = '20261211t';
+const APP_INFO = {ver:'v1.0.88', date:'2026-12-18 21:00'};   // 公開のたびにバージョンと更新日時を上げる
 // ボタン・パネルの大きさ（端末ごと）。PC は既定で少し小さく
 (function(){ const def = matchMedia('(pointer:coarse)').matches ? '1' : '0.85';
   const set = v => { document.documentElement.style.setProperty('--ui', v); try{ localStorage.setItem('margin.ui', v); }catch(e){} };
@@ -1340,19 +1341,46 @@ document.addEventListener('paste', e => {
 });
 
 // ===== レーザーポインター =====
+// v1.0.88：点の連続でなく、つながった線で描き、1.5 秒かけて後ろから消える
+const LZ = new Map(), LZ_LIFE = 1500, LZ_GAP = 250;
+let lzRaf = 0;
 function laserDot(pid, x, y, color, who){
   const pel = pageEl(pid); if (!pel) return;
-  const z = S.zoom, d = document.createElement('div'); d.className = 'laser';
-  Object.assign(d.style, {left: x*z + 'px', top: y*z + 'px', background: color || '#ff1a1a', boxShadow: `0 0 10px 3px ${color || '#ff1a1a'}`});
-  pel.appendChild(d);
-  setTimeout(() => d.classList.add('fade'), 30);
-  setTimeout(() => d.remove(), 700);
+  const key = pid + '|' + (who || ''), now = performance.now(), col = color || '#ff1a1a';
+  let L = LZ.get(key);
+  if (!L || !L.svg.isConnected){
+    if (L) L.svg.remove();
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); svg.setAttribute('class', 'laser-trail');
+    svg.style.filter = `drop-shadow(0 0 4px ${col})`;
+    pel.appendChild(svg); L = {svg, pts: [], z: S.zoom}; LZ.set(key, L);
+  }
+  const last = L.pts[L.pts.length - 1];
+  L.pts.push({x, y, t: now, brk: !last || now - last.t > LZ_GAP}); L.col = col;
+  if (!lzRaf) lzRaf = requestAnimationFrame(laserTick);
   if (who){
     let t = pel.querySelector('.laser-who');
     if (!t){ t = document.createElement('div'); t.className = 'laser-who'; pel.appendChild(t); }
     t.textContent = who; Object.assign(t.style, {left: x*z + 12 + 'px', top: y*z + 8 + 'px'});
     clearTimeout(t._h); t._h = setTimeout(() => t.remove(), 900);
   }
+}
+
+function laserTick(){
+  lzRaf = 0; const now = performance.now(), z = S.zoom;
+  for (const [key, L] of LZ){
+    L.pts = L.pts.filter(q => now - q.t < LZ_LIFE);
+    if (!L.pts.length || !L.svg.isConnected){ L.svg.remove(); LZ.delete(key); continue; }
+    let h = '';
+    for (let i = 1; i < L.pts.length; i++){
+      const a = L.pts[i - 1], b = L.pts[i]; if (b.brk) continue;
+      const op = Math.max(0, 1 - (now - a.t) / LZ_LIFE), w = 1.5 + 3.5 * op;
+      h += `<line x1="${(a.x*z).toFixed(1)}" y1="${(a.y*z).toFixed(1)}" x2="${(b.x*z).toFixed(1)}" y2="${(b.y*z).toFixed(1)}" stroke="${L.col}" stroke-width="${w.toFixed(2)}" stroke-opacity="${op.toFixed(3)}" stroke-linecap="round"/>`;
+    }
+    const e = L.pts[L.pts.length - 1], eo = Math.max(0, 1 - (now - e.t) / LZ_LIFE);
+    h += `<circle cx="${(e.x*z).toFixed(1)}" cy="${(e.y*z).toFixed(1)}" r="5" fill="${L.col}" fill-opacity="${(0.95*eo).toFixed(3)}"/>`;
+    L.svg.innerHTML = h;
+  }
+  if (LZ.size) lzRaf = requestAnimationFrame(laserTick);
 }
 
 // ===== 書いた人 =====
@@ -1511,7 +1539,11 @@ async function loadSpans(p, el){
     if (SPAN_T(S.tool)) renderLayer(p);
   }
 }
-function SPAN_T(t){ return t === 'text' || t === 'edittext'; }   // 文字ツールで PDF の文字（青い枠）を出す
+S.pdfTextEdit = localStorage.getItem('vgn.pdfTextEdit') === '1';
+S.angleLock = localStorage.getItem('vgn.angleLock') === '1';   // 角度ロック（v1.0.88）：直線を水平・鉛直・45° にそろえる
+function lockAng(x0, y0, x, y){ const ang = Math.round(Math.atan2(y-y0, x-x0)/(Math.PI/4))*(Math.PI/4), L = Math.hypot(x-x0, y-y0); return [x0+L*Math.cos(ang), y0+L*Math.sin(ang)]; }
+function setAngleLock(on){ S.angleLock = !!on; localStorage.setItem('vgn.angleLock', on ? '1' : '0'); }   // 元の PDF の文字も書き換える（v1.0.88：既定は切り＝文字の追加だけ）
+function SPAN_T(t){ return t === 'edittext' || (t === 'text' && S.pdfTextEdit); }   // 文字ツールで PDF の文字（青い枠）を出す
 function drawSpans(p, layer){
   const spans = spanCache.get(`${p.src}|${p.index}|${p.rot}`);
   if (!spans) return;
@@ -1729,7 +1761,7 @@ pagesEl.addEventListener('pointerdown', e => {
     if (!started){ pushUndo(); p.anns.push(a); started = true; }
     if (tool === 'ink') a.points.push([x,y]);
     else if (tool === 'line' || tool === 'arrow' || tool === 'dim'){
-      if (ev.shiftKey || (tool === 'dim' && !ev.altKey && snapOrtho(x-x0, y-y0))){ const ang = Math.round(Math.atan2(y-y0, x-x0)/(Math.PI/4))*(Math.PI/4); const L = Math.hypot(x-x0,y-y0); x = x0+L*Math.cos(ang); y = y0+L*Math.sin(ang); }
+      if (ev.shiftKey || (S.angleLock && !ev.altKey) || (tool === 'dim' && !ev.altKey && snapOrtho(x-x0, y-y0))){ const ang = Math.round(Math.atan2(y-y0, x-x0)/(Math.PI/4))*(Math.PI/4); const L = Math.hypot(x-x0,y-y0); x = x0+L*Math.cos(ang); y = y0+L*Math.sin(ang); }
       a.x2 = x; a.y2 = y;
     } else {
       if (ev.shiftKey && tool !== 'highlight'){ const s = Math.max(Math.abs(x-x0), Math.abs(y-y0)); x = x0 + Math.sign(x-x0)*s; y = y0 + Math.sign(y-y0)*s; }
@@ -1785,7 +1817,7 @@ function setTool(t){
   document.querySelectorAll('#tools [data-tool]').forEach(b => b.classList.toggle('on', b.dataset.tool === t));
   viewer.className = 'tool-' + t;
   if (t === 'textsel' || t === 'edittext' || t === 'whiteout' || t === 'redact') return setTool('text');
-  if (t === 'text') toast('クリックで文字を追加／青い枠の文字をクリックで書き換え／ドラッグで囲んでコピー', 3500);
+  if (t === 'text') toast(S.pdfTextEdit ? 'クリックで文字を追加／青い枠の文字をクリックで書き換え／ドラッグで囲んでコピー' : 'クリックで文字を追加／ドラッグで囲んでコピー（元の文字の書き換えは右の欄で入にします）', 3500);
   S.pages.forEach(p => { const el = pageEl(p.id); if (el){ renderLayer(p, el); } });
   if (SPAN_T(t)){ // 表示中ページの文字を読み込み
     pagesEl.querySelectorAll('.page').forEach(el => { const r = el.getBoundingClientRect(), v = viewer.getBoundingClientRect();
@@ -1843,6 +1875,8 @@ function renderProps(){
     else h += `<div class="row"><label>表示単位</label><select id="msUnit"><option value="mm" ${S.scale.unit==='mm'?'selected':''}>mm</option><option value="m" ${S.scale.unit==='m'?'selected':''}>m</option></select></div>
       <div class="row"><button class="tb" id="msCal">寸法がわかる線で縮尺を合わせる</button></div>`;
   }
+  if (!a && ['line', 'arrow', 'dim'].includes(kind)) h += `<div class="row"><label>角度ロック</label><label title="入：水平・鉛直・45° にそろえる（Alt を押している間は自由な角度）"><input type="checkbox" id="angLock" ${S.angleLock ? 'checked' : ''}> 水平・鉛直・45°</label></div>`;
+  if (!a && kind === 'text') h += `<div class="row"><label>元の文字</label><label title="入：PDF にもとからある文字を青い枠で出し、クリックで書き換える　切：文字の追加だけ"><input type="checkbox" id="pdfTextEdit" ${S.pdfTextEdit ? 'checked' : ''}> 書き換える</label></div>`;
   if (a){
     if (a.type === 'dateseal') h += `<div class="row"><button class="tb" id="aSeal">文字・日付を変更…</button></div>`;
     if (['image','rect','ellipse','whiteout','highlight','stamp','note','dateseal','redact'].includes(a.type))
@@ -1896,11 +1930,13 @@ function renderProps(){
   box.querySelectorAll('[data-by]').forEach(cb => cb.onchange = () => { cb.checked ? S.hideBy.delete(cb.dataset.by) : S.hideBy.add(cb.dataset.by); S.pages.forEach(pp => renderLayer(pp)); });
   $('#byColor') && ($('#byColor').onchange = e => { S.byColor = e.target.checked; S.pages.forEach(pp => renderLayer(pp)); });
   $('#aDup') && ($('#aDup').onclick = () => { copyAnn(); pasteAnn(); });
+  $('#angLock') && ($('#angLock').onchange = e => { setAngleLock(e.target.checked); window.NBX?.renderPenBar?.(); });
+  $('#pdfTextEdit') && ($('#pdfTextEdit').onchange = e => { S.pdfTextEdit = e.target.checked; localStorage.setItem('vgn.pdfTextEdit', S.pdfTextEdit ? '1' : '0'); setTool('text'); });
 }
 function hintFor(k){
   return {
     select: '注釈をクリックで選択、ドラッグで移動。文字はダブルクリックで書き換え。',
-    text: 'クリックで文字を追加（Esc か外側クリックで確定）。<br>PDF にもとからある文字は青い枠で表示され、クリックすると書き換えられます。<br>ドラッグで囲むと、その範囲の文字をコピーします（Ctrl+V で Excel や Word に貼れます）。<br>置いた文字を直すときは、選択ツールでダブルクリック。',
+    text: 'クリックで文字を追加（Esc か外側クリックで確定）。<br>「元の文字：書き換える」を入にすると、PDF にもとからある文字が青い枠で表示され、クリックで書き換えられます。<br>ドラッグで囲むと、その範囲の文字をコピーします（Ctrl+V で Excel や Word に貼れます）。<br>置いた文字を直すときは、選択ツールでダブルクリック。',
     edittext: 'PDFにもとからある文字の行が青枠で表示されます。クリックすると書き換えできます。<br>※スキャンPDF（画像）の文字は対象外です。白塗り＋文字追加を使ってください。',
     whiteout: 'ドラッグで白い四角を置き、下の文字や図を隠します。',
     highlight: 'ドラッグで蛍光マーカーを引きます。',
@@ -2923,14 +2959,20 @@ setTool('select'); updateButtons();
 
 setTimeout(() => fontReady('gothic'), 3000);   // 4.5MB あるので、起動の邪魔をしないよう後で読む（使う直前にも読む）
 </script>
-<script src="notebook.js?v=20261211s"></script>
-<script src="sync.js?v=20261211s"></script>
-<script src="support.js?v=20261211s"></script>
-<script src="extras.js?v=20261211s"></script>
-<script src="cloud.js?v=20261211s"></script>
-<script src="bake.js?v=20261211s"></script>
-<script src="pgview.js?v=20261211s"></script>
-<script src="toolbox.js?v=20261211s"></script>
+<script src="notebook.js?v=20261211t"></script>
+<script src="sync.js?v=20261211t"></script>
+<script src="support.js?v=20261211t"></script>
+<script src="extras.js?v=20261211t"></script>
+<script src="cloud.js?v=20261211t"></script>
+<script src="bake.js?v=20261211t"></script>
+<script src="pgview.js?v=20261211t"></script>
+<script src="toolbox.js?v=20261211t"></script>
+<script>if (window.VGN_HOST >= 2 && window.chrome && chrome.webview) document.write('<script src="winapp.js?v=20261211t"><\/script>');   // Windows アプリ（exe 2 版以降）とのつなぎ
+// 古い Windows アプリ（exe 1 版：自分では新しくならない）には、1 日 1 回だけ入れ直しの案内を出す
+else if (window.chrome && chrome.webview && !window.VGN_HOST && window === top) setTimeout(() => { try {
+  const k = 'vgn.oldexe.' + new Date().toISOString().slice(0, 10); if (localStorage.getItem(k)) return; localStorage.setItem(k, '1');
+  toast('Windows アプリの新しい版があります。次の版からは自動で新しくなります。配布の zip（https://tkh-code.github.io/pdf-editor/winapp/very-goodnote-windows.zip）を展開して install.bat を一度だけ実行してください。', 15000);
+} catch (e) {} }, 4000);</script>
 <script>
 // 新しい版の知らせ：開いたままの画面（iPad など）が古い版のまま動き続けないように
 (function(){

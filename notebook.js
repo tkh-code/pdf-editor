@@ -24,7 +24,7 @@ if (!ls('snapReset1', false)){ delete S.styles.ink.snap; const o = ls('ink', nul
 S.styles.hlpen = {color:'#ffe600', width:10, opacity:0.4, ...ls('hlpen', {})};
 S.styles.eraser = {r:12, mode:'stroke', ...ls('eraser', {})};
 S.styles.tape = {color:'#7fb2e5', width:14, ...ls('tape', {})};   // テープ（タップで隠す・見せる。v1.0.68）
-S.styles.lasso = {};
+S.styles.lasso = {...ls('lasso', {})};   // rect:true で四角く囲む（v1.0.88）
 { const sv = ls('shapes', {}); for (const k of SHAPES) if (S.styles[k] && sv[k]) Object.assign(S.styles[k], sv[k]); }
 delete S.styles.ink.scrib;   // ぐしゃ消しは外した（v1.0.72）
 const saveStyles = () => { const k = S.styles.ink; lsSet('ink', {color:k.color, width:k.width, dash:k.dash || 'solid', ...(k.snap ? {snap:true} : {}), ...(k.shape ? {shape:true} : {}), ...(k.dj ? {dj:true} : {}), }); lsSet('hlpen', S.styles.hlpen); lsSet('eraser', S.styles.eraser); lsSet('tape', S.styles.tape); };
@@ -384,6 +384,10 @@ function fingerTap(e, annEl){
 NB.view = ls('view', false);
 function setView(on){ NB.view = !!on; lsSet('view', NB.view); viewer.classList.toggle('nb-viewonly', NB.view); renderPenBar(); }
 viewer.classList.toggle('nb-viewonly', NB.view);
+// 開いたら閲覧モード（v1.0.88）：資料を開くたびに閲覧モードから始める
+NB.viewDef = ls('viewDef', false);
+if (NB.viewDef){ NB.view = true; viewer.classList.add('nb-viewonly'); }
+addEventListener('margin:docopen', () => { if (NB.viewDef && !NB.view) setView(true); });
 viewer.addEventListener('pointerdown', e => {
   if (!e.target.closest('#pages')) return;
   if (tapeTap(e)) return;
@@ -800,7 +804,7 @@ function startStroke(e, pel, p, tool){
   };
   // 「止めて直線」をオンにしたときだけ、書き終わりでペンを止めると直線になる（Shift はいつでも直線）
   // 「図形」をオンにしたときは、止めると直線・円・三角・四角に整える
-  const shapeOn = !!st.shape && !hl && !tape, snapOn = !!st.snap || shapeOn;
+  const shapeOn = !!st.shape && !hl && !tape, snapOn = !!st.snap || shapeOn || (!!S.angleLock && !tape);   // 角度ロック中は止めると直線（水平・鉛直・45°）
   let straight = null, fixed = null, holdT = 0, armAt = null, raf = 0;
   const shape = () => fixed ? {...a, points:fixed} : straight ? {...a, points:[a.points[0], straight]} : a;
   const draw = () => { const t0 = DBG && performance.now(); raf = 0; const sh = shape(); paintLive(sh); sv.dataset.n = sh.points.length + (straight ? 's' : ''); window.NBX?.onLive?.(p.id, sh); if (DBG) DBG.frame(performance.now() - t0); };
@@ -813,7 +817,8 @@ function startStroke(e, pel, p, tool){
       const f = a.points[0], l = a.points[a.points.length - 1];
       if (Math.hypot(l[0] - f[0], l[1] - f[1]) * S.zoom < 30) return;
       const avg = a.points.reduce((s, q) => s + q[2], 0) / a.points.length;
-      a.points[0] = [f[0], f[1], r3(avg)]; straight = [l[0], l[1], r3(avg)]; draw();
+      const [lx, ly] = S.angleLock ? lockAng(f[0], f[1], l[0], l[1]) : l;
+      a.points[0] = [f[0], f[1], r3(avg)]; straight = [r2(lx), r2(ly), r3(avg)]; draw();
     }, 600);
   };
   if (DBG) DBG.strokeStart();
@@ -857,7 +862,8 @@ function startStroke(e, pel, p, tool){
     if (fixed) return;
     if (straight || ev.shiftKey){
       if (!straight){ const f = a.points[0]; straight = [x, y, f[2]]; }
-      straight = [r2(x), r2(y), straight[2]];
+      const [sx, sy] = S.angleLock ? lockAng(a.points[0][0], a.points[0][1], x, y) : [x, y];
+      straight = [r2(sx), r2(sy), straight[2]];
     } else {
       const evs = ev.getCoalescedEvents ? ev.getCoalescedEvents() : [];
       nP += evs.length || 1;
@@ -1025,12 +1031,16 @@ function startLasso(e, pel, p){
   const LC = liveCanvas(pel, p), sv = LC.cv, ctx = LC.ctx, z = S.zoom;
   const pts = [[x0, y0]]; let raf = 0;
   let drawnL = 1, dl = 0;   // 囲みの線は増えた区間だけ描き足す
-  const show = () => { raf = 0; ctx.lineWidth = 1.2 / z; ctx.setLineDash([5 / z, 4 / z]); ctx.strokeStyle = '#1a73e8';
+  const rect = !!S.styles.lasso.rect; let cur = [x0, y0];
+  const rectPts = () => [[x0, y0], [cur[0], y0], [cur[0], cur[1]], [x0, cur[1]]];
+  const show = () => { raf = 0;
+    if (rect){ LC.clear(); ctx.lineWidth = 1.2 / z; ctx.setLineDash([5 / z, 4 / z]); ctx.strokeStyle = '#1a73e8'; ctx.lineDashOffset = 0; ctx.strokeRect(Math.min(x0, cur[0]), Math.min(y0, cur[1]), Math.abs(cur[0] - x0), Math.abs(cur[1] - y0)); return; } ctx.lineWidth = 1.2 / z; ctx.setLineDash([5 / z, 4 / z]); ctx.strokeStyle = '#1a73e8';
     for (let i = drawnL; i < pts.length; i++){ const q0 = pts[i - 1], q1 = pts[i]; ctx.beginPath(); ctx.lineDashOffset = -dl; ctx.moveTo(q0[0], q0[1]); ctx.lineTo(q1[0], q1[1]); ctx.stroke(); dl += Math.hypot(q1[0] - q0[0], q1[1] - q0[1]); }
     drawnL = pts.length; sv.dataset.n = pts.length; };
   const mv = ev => {
     if (ev.pointerId !== e.pointerId) return;
     const [x, y] = ptFromEvent(ev, pel), l = pts[pts.length - 1];
+    if (rect){ cur = [x, y]; if (!raf) raf = requestAnimationFrame(show); return; }
     if (Math.hypot(x - l[0], y - l[1]) * z < 2) return;
     pts.push([x, y]); if (!raf) raf = requestAnimationFrame(show);
   };
@@ -1038,6 +1048,7 @@ function startLasso(e, pel, p){
     if (ev.pointerId !== e.pointerId) return;
     removeEventListener('pointermove', mv); removeEventListener('pointerup', up); removeEventListener('pointercancel', up);
     cancelAnimationFrame(raf); sv.remove(); NB.penActive = false; NB.stroke = null;
+    if (rect){ if (Math.abs(cur[0] - x0) * z < 3 || Math.abs(cur[1] - y0) * z < 3) return; pts.splice(0, pts.length, ...rectPts()); }
     if (pts.length < 3) return;
     const bb = [Math.min(...pts.map(q => q[0])), Math.min(...pts.map(q => q[1])), Math.max(...pts.map(q => q[0])), Math.max(...pts.map(q => q[1]))];
     const sel = p.anns.filter(a => !hiddenAnn(a) && lassoHit(a, pts, bb));
@@ -1144,13 +1155,40 @@ function boxOf(list){
   return {x:x0, y:y0, w:x1 - x0, h:y1 - y0};
 }
 const dashIcon = k => { const pat = DASH_PAT[k]; return `<svg viewBox="0 0 44 8" width="44" height="8"><line x1="3" y1="4" x2="41" y2="4" stroke="currentColor" stroke-width="2" stroke-linecap="round"${pat ? ` stroke-dasharray="${pat.map(v => v * 2).join(' ')}"` : ''}/></svg>`; };
+// 選んだものを、ほかのページの同じ位置に貼る（v1.0.88）。位置はページの左上からの寸法のまま
+function toPages(p, cur){
+  const n = S.pages.length, me = S.pages.indexOf(p);
+  if (!cur.length || n < 2) return;
+  const v = prompt(`同じ位置に貼るページを入れてください（例：2-5, 8）
+「すべて」で今のページ以外の全ページ（今は ${me + 1} ページ目／全 ${n} ページ）`, 'すべて');
+  if (v == null) return;
+  let idx = [];
+  if (/^\s*(すべて|全部|全て|all)?\s*$/i.test(v)) idx = S.pages.map((_, i) => i);
+  else { try { for (const [a, b] of parseRanges(v, n)) for (let i = a; i <= b; i++) idx.push(i); } catch(err){ toast(err.message, 3000); return; } }
+  idx = [...new Set(idx)].filter(i => i !== me);
+  if (!idx.length){ toast('貼るページがありません', 2000); return; }
+  pushUndo();
+  let out = 0;
+  for (const i of idx){
+    const q = S.pages[i], [W, H] = vis(q);
+    for (const a of cur){
+      const c = JSON.parse(JSON.stringify(a)); c.id = nid();
+      if (c.type === 'edittext'){ c.type = 'text'; delete c.ox0; }
+      q.anns.push(c);
+    }
+    const [W0, H0] = vis(p); if (Math.abs(W - W0) > 2 || Math.abs(H - H0) > 2) out++;
+    if (pageEl(q.id)) renderLayer(q); renderThumbBadge(q);
+  }
+  S.dirty = true; updateButtons();
+  toast(`${idx.length} ページの同じ位置に貼りました` + (out ? `（うち ${out} ページは大きさが違うので、位置を確かめてください）` : ''), 3500);
+}
 function selMenu(p, layer, sel, b, ops){
   if (!sel.length) return;
   const z = S.zoom, sep = '<span class="nb-sep"></span>';
   const cs = sel.filter(hasColor), ws = sel.filter(hasWidth), ts = sel.filter(a => TXT_TYPES.includes(a.type)), ds = sel.filter(DASHABLE);
   const col = cs[0] ? cs[0].color : '#000000', dash = ds[0] ? (ds[0].dash || 'solid') : 'solid';
   const m = document.createElement('div'); m.className = 'nb-lmenu nb-smenu';
-  let h = `<button data-act="del">削除</button><button data-act="dup">複製</button>`;
+  let h = `<button data-act="del">削除</button><button data-act="dup">複製</button>${S.pages.length > 1 ? '<button data-act="topages" title="選んだものを、ほかのページの同じ位置に貼る">ほかのページへ</button>' : ''}`;
   if (cs.length) h += sep + SEL_COLS.map(c => `<button class="nb-sw sm${col.toLowerCase() === c ? ' on' : ''}" data-col="${c}" style="background:${c}" title="色を変える"></button>`).join('') +
     `<input type="color" class="nb-cc sm" value="${/^#[0-9a-f]{6}$/i.test(col) ? col : '#000000'}" title="ほかの色">`;
   if (ws.length) h += sep + `<span class="nb-lbl">太さ</span><button class="nb-pm" data-act="w-" title="細く">−</button><span class="nb-val">${fmtN(ws[0].width || 1)}</span><button class="nb-pm" data-act="w+" title="太く">＋</button>`;
@@ -1180,6 +1218,7 @@ function selMenu(p, layer, sel, b, ops){
       a.points = [[f[0], f[1], avg], [l[0], l[1], avg]];
     }));
     if (act === 'dup') return apply(cur => ops.dup(cur));
+    if (act === 'topages') return toPages(p, ops.get ? ops.get() : sel);
     if (btn.dataset.col) return apply(cur => cur.forEach(a => { if (hasColor(a)) a.color = btn.dataset.col; }));
     if (btn.dataset.dash) return apply(cur => cur.forEach(a => { if (DASHABLE(a)) a.dash = btn.dataset.dash === 'solid' ? undefined : btn.dataset.dash; if (a.dash === undefined) delete a.dash; }));
     if (act === 'w+' || act === 'w-') return apply(cur => cur.forEach(a => {
@@ -1276,6 +1315,7 @@ const PB_COLORS = {ink:['#1a1a1a', '#0033cc', '#e00000', '#0a8a3a', '#ff8c00'], 
 const PB_WIDTH = {ink:[1, 2, 3.5], hlpen:[6, 10, 16], tape:[8, 14, 22]};
 const ER_SIZE = [[6, '小'], [12, '中'], [24, '大']];
 const bar = document.createElement('div'); bar.id = 'penBar'; ($('#toolbar') || document.body).appendChild(bar);
+const lyPop = document.createElement('div'); lyPop.id = 'lyPop'; lyPop.hidden = true; document.body.appendChild(lyPop);
 // v1.0.63：上の帯の 2 段目に固定（データを開いている間はいつも出し、道具を変えても図面がずれない）
 // パレットはつまみ（⠿）をドラッグで動かせる。位置は端末に残し、つまみのダブルクリック（ダブルタップ）で元の位置へ
 let barPos = ls('barPos', null);
@@ -1315,7 +1355,7 @@ function favHTML(){
   return FAVS.map((f, i) => `<button class="nb-fav${favKey(f) === cur ? ' on' : ''}" data-fav="${i}" title="お気に入り：${nm[f.t]} ${f.width}pt（長押しで外す）">${ico(f)}</button>`).join('')
     + (cur ? `<button class="nb-fav nb-favadd" data-favadd title="今のペンをお気に入りに入れる">☆</button>` : '');
 }
-const viewBtn = () => `<span class="nb-sep"></span><button class="nb-tx nb-viewbtn${NB.view ? ' on' : ''}" data-view title="オン：書き込み・選択をせず見るだけ（ペンでもスクロール）">閲覧</button>`;
+const viewBtn = () => `<span class="nb-sep"></span><button class="nb-tx nb-viewbtn${NB.view ? ' on' : ''}" data-view title="オン：書き込み・選択をせず見るだけ（ペンでもスクロール）">閲覧</button><button class="nb-tx${NB.viewDef ? ' on' : ''}" data-viewdef title="オン：資料を開くたびに閲覧モードから始める（書くときは「閲覧」を押して戻す）">開いたら閲覧</button>`;
 function renderPenBar(){
   const t = S.tool, sh = shapeTarget();
   if (NB.view){ bar.innerHTML = '<span class="nb-hint">閲覧モード：書き込みできません（テープはタップで開閉）</span>' + viewBtn(); placeBar(); bar.classList.add('show'); return; }
@@ -1333,7 +1373,7 @@ function renderPenBar(){
     h += `<input type="color" class="nb-cc" value="${st.color}" title="ほかの色">` + sep;
     if (t === 'ink') h += `<select class="nb-dsel" title="線の種類">${DASH_NAMES.map(([k, l]) => `<option value="${k}"${(st.dash || 'solid') === k ? ' selected' : ''}>${l}</option>`).join('')}</select>` + sep;
     h += PB_WIDTH[t].map((w, i) => `<button class="nb-wd${+st.width === w ? ' on' : ''}" data-w="${w}" title="太さ ${w}pt"><i style="width:${[4, 7, 11][i] + (t === 'hlpen' ? 4 : 0)}px;height:${[4, 7, 11][i] + (t === 'hlpen' ? 4 : 0)}px;background:${st.color}"></i></button>`).join('');
-    if (t !== 'tape') h += sep + `<button class="nb-tx${st.snap ? ' on' : ''}" data-snap title="オン：書き終わりでペンを少し止めると直線になる（Shift を押しながらでも直線）">直線</button>`;
+    if (t !== 'tape') h += sep + `<button class="nb-tx${st.snap ? ' on' : ''}" data-snap title="オン：書き終わりでペンを少し止めると直線になる（Shift を押しながらでも直線）">直線</button><button class="nb-tx${S.angleLock ? ' on' : ''}" data-alock title="オン：直線を水平・鉛直・45° にそろえる（書き終わりで止めるか Shift で直線）">角度ロック</button>`;
     if (t === 'ink') h += `<button class="nb-tx${st.dj ? ' on' : ''}" data-dj title="オン：書いた線のふちが細かく波打つときに、1 画素未満のぶれだけを取る（点を動かすのは 0.4 画素まで・角はそのまま）。オフ：書いた点をそのまま通る">ぶれ取り</button>`;
     if (t === 'ink') h += `<button class="nb-tx${st.shape ? ' on' : ''}" data-shape title="オン：書き終わりでペンを少し止めると、直線・円・楕円・三角・四角に整える">図形</button>`;
     if (t === 'tape') h += sep + '<span class="nb-hint">タップで隠す・見せる</span><button class="nb-tx" data-tapeall="1" title="このページのテープを全部隠す">全部隠す</button><button class="nb-tx" data-tapeall="0" title="このページのテープを全部見せる">全部見せる</button>';
@@ -1344,16 +1384,19 @@ function renderPenBar(){
     h += ER_SIZE.map(([r, l]) => `<button class="nb-tx${st.r === r ? ' on' : ''}" data-er="${r}">${l}</button>`).join('');
     h += sep + `<button class="nb-tx${st.hlOnly ? ' on' : ''}" data-ehl title="オン：蛍光ペンだけ消す（ペンの線は残す）">蛍光ペンだけ</button><button class="nb-tx${st.back ? ' on' : ''}" data-eback title="オン：消し終わったら前のペンに戻る">消したら戻る</button>`;
   } else if (t === 'lasso'){
-    h += '<span class="nb-hint">囲んで選択 → 中をドラッグで移動</span>';
+    h += `<button class="nb-tx${S.styles.lasso.rect ? '' : ' on'}" data-lrect="0" title="自由な形で囲む">自由</button><button class="nb-tx${S.styles.lasso.rect ? ' on' : ''}" data-lrect="1" title="ドラッグした四角で囲む">四角</button>` + sep + '<span class="nb-hint">囲んで選択 → 中をドラッグで移動</span>';
   }
   const lys = layerList();
   if (lys.length > 1) h += sep + `<select class="nb-lsel" title="書くレイヤー">${lys.map(n => `<option value="${esc(n)}"${n === (S.layer || '') ? ' selected' : ''}>${esc(layerLabel(n))}</option>`).join('')}</select>`;
+  h += sep + `<button class="nb-tx${lyPop.hidden ? '' : ' on'}" data-lypop title="レイヤー：書き込みを分けて、表示・非表示を切り替える">レイヤー${lys.length > 1 ? ' ' + lys.length : ''}</button>`;
   // 「ペンだけで書く」ボタンは外した（Apple Pencil を使うと自動でオン）
   bar.innerHTML = h + viewBtn(); placeBar(); bar.classList.add('show');
 }
 bar.addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
   if (b._long){ b._long = false; return; }
+  if ('lypop' in b.dataset){ lyPopToggle(b); b.classList.toggle('on', !lyPop.hidden); return; }
+  if ('viewdef' in b.dataset){ NB.viewDef = !NB.viewDef; lsSet('viewDef', NB.viewDef); if (NB.viewDef && !NB.view) setView(true); else renderPenBar(); toast(NB.viewDef ? '開いたら閲覧：オン（資料を開くたびに閲覧モードから始める）' : '開いたら閲覧：オフ', 2200); return; }
   if ('view' in b.dataset){ setView(!NB.view); toast(NB.view ? '閲覧モード：書き込みできません（もう一度押すと戻ります）' : '閲覧モードを終えました', 2000); return; }
   if (b.dataset.fav){ const f = FAVS[+b.dataset.fav]; if (!f) return; if (S.tool !== f.t) setTool(f.t); Object.assign(S.styles[f.t], {color:f.color, width:f.width}); if (f.t === 'ink') S.styles.ink.dash = f.dash || 'solid'; saveStyles(); renderPenBar(); renderProps(); return; }
   if ('favadd' in b.dataset){ const f = curFav(); if (!FAVS.some(x => favKey(x) === favKey(f))){ FAVS.push(f); if (FAVS.length > 10) FAVS.shift(); lsSet('favs', FAVS); toast('お気に入りに入れました（長押しで外す）', 1500); } renderPenBar(); return; }
@@ -1372,6 +1415,8 @@ bar.addEventListener('click', e => {
   else if ('ehl' in b.dataset){ st.hlOnly = !st.hlOnly; if (!st.hlOnly) delete st.hlOnly; }
   else if ('eback' in b.dataset){ st.back = !st.back; if (!st.back) delete st.back; }
   else if ('stack' in b.dataset){ st.stack = !st.stack; if (!st.stack) delete st.stack; }
+  else if (b.dataset.lrect){ S.styles.lasso.rect = b.dataset.lrect === '1'; if (!S.styles.lasso.rect) delete S.styles.lasso.rect; lsSet('lasso', S.styles.lasso); renderPenBar(); return; }
+  else if ('alock' in b.dataset){ setAngleLock(!S.angleLock); toast(S.angleLock ? '角度ロック：オン（止めるか Shift で、水平・鉛直・45° の直線）' : '角度ロック：オフ'); }
   else if ('snap' in b.dataset){ st.snap = !st.snap; if (!st.snap) delete st.snap; toast(st.snap ? '直線：オン（書き終わりで止めると直線）' : '直線：オフ（書いたとおりの線）'); }
   else if ('pencil' in b.dataset){ setPencilOnly(!NB.pencilOnly); toast(NB.pencilOnly ? 'ペンで書き、指はスクロール・拡大' : '指でも書けます（2本指で拡大・移動）'); return; }
   saveStyles(); renderPenBar(); renderProps();
@@ -1507,11 +1552,23 @@ function layerPanel(){
 const _renderProps = window.renderProps;
 window.renderProps = function(){
   _renderProps.apply(this, arguments);
+  lyPopRender();
   const box = $('#props'), html = layerPanel(); if (!html) return;
   const hint = [...box.children].reverse().find(el => el.classList && el.classList.contains('hint') && el.querySelector('kbd'));
   if (hint) hint.insertAdjacentHTML('beforebegin', html); else box.insertAdjacentHTML('beforeend', html);
 };
-$('#props').addEventListener('click', e => {
+// 道具欄の「レイヤー」から開く小さな欄（v1.0.88：右の欄を閉じていてもレイヤーを使える）
+function lyPopRender(){ if (lyPop.hidden) return; const h = layerPanel(); if (!h){ lyPop.hidden = true; return; } lyPop.innerHTML = '<button class="ly-close" data-lyclose title="閉じる">×</button>' + h; }
+function lyPopToggle(btn){
+  if (!lyPop.hidden){ lyPop.hidden = true; return; }
+  lyPop.hidden = false; lyPopRender(); if (lyPop.hidden) return;
+  const r = (btn || bar).getBoundingClientRect();
+  lyPop.style.left = Math.max(8, Math.min(innerWidth - 290, r.left)) + 'px'; lyPop.style.top = (r.bottom + 6) + 'px';
+}
+lyPop.addEventListener('pointerdown', e => e.stopPropagation());
+lyPop.addEventListener('click', e => { if (e.target.closest('[data-lyclose]')) lyPop.hidden = true; });
+addEventListener('margin:home', () => { lyPop.hidden = true; });
+for (const box of [$('#props'), lyPop]) box.addEventListener('click', e => {
   if (e.target.closest('[data-lyadd]')) return addLayer();
   const row = e.target.closest('.ly-row'); if (!row) return;
   const n = row.dataset.ly;
@@ -1519,7 +1576,7 @@ $('#props').addEventListener('click', e => {
   else if (e.target.closest('[data-lyren]')) renameLayer(n);
   else if (e.target.closest('[data-lydel]')) deleteLayer(n);
 });
-$('#props').addEventListener('change', e => {
+for (const box of [$('#props'), lyPop]) box.addEventListener('change', e => {
   if (!e.target.matches('[data-lyvis]')) return;
   const n = e.target.closest('.ly-row').dataset.ly;
   e.target.checked ? S.hideLayers.delete(n) : S.hideLayers.add(n);
@@ -1986,7 +2043,7 @@ const TABS = (() => {
     if (id === AS.docId && S.pages.length){ if (next) await openDoc(next); else await goHome(); }
     render();
   }
-  return {render, add, remove, close, has: id => ids.includes(id), title: id => titles.get(id), setTitle(id, t){ titles.set(id, t); render(); }};
+  return {render, add, remove, close, list: () => [...ids], has: id => ids.includes(id), title: id => titles.get(id), setTitle(id, t){ titles.set(id, t); render(); }};
 })();
 addEventListener('margin:switch', () => { AS.prevTab = AS.docId; });
 addEventListener('margin:docopen', () => { if (AS.docId) TABS.add(AS.docId); AS.prevTab = null; TABS.render(); });
@@ -1997,6 +2054,19 @@ document.addEventListener('click', e => {
   if (e.target.closest('[data-tabx]')){ TABS.close(t.dataset.tab); return; }
   if (t.dataset.tab !== AS.docId || !S.pages.length){ AS.prevTab = AS.docId; openDoc(t.dataset.tab); }
 });
+// Ctrl+Tab／Ctrl+Shift+Tab（Ctrl+PageDown／PageUp も）で隣のタブへ（v1.0.88）。ふつうのブラウザのタブで開いているときは、ブラウザが先に取るので効かない
+addEventListener('keydown', e => {
+  if (!e.ctrlKey || e.altKey || e.metaKey) return;
+  const k = e.key, back = (k === 'Tab' && e.shiftKey) || k === 'PageUp', fwd = (k === 'Tab' && !e.shiftKey) || k === 'PageDown';
+  if (!back && !fwd) return;
+  const ids = TABS.list(); if (!ids.length) return;
+  e.preventDefault(); e.stopPropagation();
+  if (NB.stroke) return;
+  const cur = S.pages.length ? ids.indexOf(AS.docId) : -1;
+  const i = cur < 0 ? (fwd ? 0 : ids.length - 1) : (cur + (fwd ? 1 : -1) + ids.length) % ids.length;
+  if (ids[i] === AS.docId && S.pages.length) return;
+  AS.prevTab = AS.docId; openDoc(ids[i]);
+}, true);
 document.addEventListener('auxclick', e => { const t = e.button === 1 && e.target.closest('#tabBar [data-tab]'); if (t){ e.preventDefault(); TABS.close(t.dataset.tab); } });
 $('#bHome') && ($('#bHome').onclick = () => goHome('lib'));
 { const br = document.querySelector('.brand'); if (br){ br.style.cursor = 'pointer'; br.title = 'スタート画面に戻る（開いているデータは自動で保存されています）'; br.onclick = () => goHome('start'); } }

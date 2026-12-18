@@ -79,3 +79,8 @@
 .ann.bk>svg{display:none}
 .nb-bake{position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none}
 .nb-bake.hl{mix-blend-mode:darken}
+
+/* レイヤーの小さな欄（v1.0.88） */
+#lyPop{position:fixed;z-index:60;width:270px;max-height:60vh;overflow:auto;background:#fff;border:1px solid #E5E7EB;border-radius:8px;box-shadow:0 4px 12px rgba(17,24,39,.08);padding:4px 12px 12px;font-size:13px;color:#111827}
+#lyPop .ly-close{position:absolute;right:6px;top:6px;border:0;background:none;font-size:16px;color:#4B5563;cursor:pointer}
+#lyPop .props-layer h3{margin-top:8px!important}
