@@ -4,3 +4,5 @@ __pycache__/
 確認_*/
 feedback_gas/
 windows_src/
+tests/private/
+tests/out/

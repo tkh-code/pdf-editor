@@ -351,7 +351,7 @@ window.exportSpec = async function(pages, opts){
       if (o.type === 'ink' && o.hl){ o.points = inkCenter(o).map(q => [r2(q[0]), r2(q[1])]); if (o.points.length === 1) o.points.push([o.points[0][0] + 0.01, o.points[0][1]]); delete o.pen; if (!o.stack) o.flat = true; continue; }
       if (o.type === 'highlight' && !o.stack){ o.flat = true; continue; }
       if (o.type === 'ink' && inkDashed(o)){ o.points = inkCenter(o).map(q => [r2(q[0]), r2(q[1])]); continue; }
-      if (o.type === 'ink' && (o.v === 2 || o.v === 3)){ const m = outlineOf(o); o.outline = m.outline; o.points = m.points; }
+      if (o.type === 'ink' && (o.v === 2 || o.v === 3)){ const m = outlineOf(o); if (o.pen) o.pr = o.points.map(q => Math.round((q[2] ?? 0.5) * 1000) / 1000); o.outline = m.outline; o.points = m.points; }   // pr：筆圧（注釈として保存したあと開き直しても戻るように。v1.0.95）
     }
     // 蛍光ペンはペンの下に
     const rank = o => (['whiteout', 'redact', 'edittext'].includes(o.type) ? 0 : (o.type === 'ink' && o.hl) || o.type === 'highlight' ? 1 : 2);

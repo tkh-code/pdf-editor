@@ -2175,7 +2175,7 @@ $('#bInsert').onclick = e => {
   ]);
 };
 $('#fInsert').onchange = e => { const at = S._insertAt; S._insertAt = null; openFiles(e.target.files, at != null ? {at} : 'insert'); e.target.value = ''; };
-$('#fOpen').onchange = e => { openFiles(e.target.files, 'open'); e.target.value = ''; };
+$('#fOpen').onchange = e => { const f = [...e.target.files]; e.target.value = ''; openFiles(f, 'open'); };   // 写してから空にする（開いている間に開くと、保存を待つ間に中身が消えていた）
 async function pickOpen(){
   if (!window.showOpenFilePicker) return $('#fOpen').click();
   let hs;
