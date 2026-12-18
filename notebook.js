@@ -32,7 +32,7 @@ delete S.styles.ink.scrib;   // ぐしゃ消しは外した（v1.0.72）
 const saveStyles = () => { const k = S.styles.ink; lsSet('ink', {color:k.color, width:k.width, dash:k.dash || 'solid', ...(k.snap ? {snap:true} : {}), ...(k.shape ? {shape:true} : {}), ...(k.dj ? {dj:true} : {}), }); lsSet('hlpen', S.styles.hlpen); lsSet('eraser', S.styles.eraser); lsSet('tape', S.styles.tape); };
 
 // ===== 線の形（筆圧つきの輪郭） =====
-function inkRadius(a, p){ const w = (a.width || 2) / 2, q = Math.min(1, Math.max(0, p)); return !a.pen ? w : a.pw ? w * (0.75 + 0.4 * q) : w * (0.55 + 0.9 * q); }   // v1.0.73：新しい線（pw:1）は 0.75〜1.15 倍。前に書いた線は 0.55〜1.45 倍のまま（v1.0.58 で 0.35〜1.65 倍から狭めた）
+function inkRadius(a, p){ const w = (a.width || 2) / 2, q = Math.min(1, Math.max(0, p)); return !a.pen ? w : a.sp ? w * (0.45 + 0.8 * q) : a.pw ? w * (0.75 + 0.4 * q) : w * (0.55 + 0.9 * q); }   // v1.0.73：新しい線（pw:1）は 0.75〜1.15 倍。前に書いた線は 0.55〜1.45 倍のまま（v1.0.58 で 0.35〜1.65 倍から狭めた）
 const hyp = (x, y) => Math.sqrt(x * x + y * y);   // Math.hypot は遅い（輪郭の計算が 3 割ほど速くなる、v1.0.74）
 function circlePts(cx, cy, r, n){ const o = []; for (let i = 0; i < n; i++){ const t = i / n * Math.PI * 2; o.push([cx + Math.cos(t) * r, cy + Math.sin(t) * r]); } return o; }
 // 点列 → 塗りつぶしの輪郭（左側・終端の丸・右側・始端の丸）
@@ -551,7 +551,7 @@ function movePinch(e){
   const P = NB.pinch; if (e.touches.length < 2) return;
   const [a, b] = e.touches, m = tmid(a, b);
   if (P.lazy){ if (tdist(a, b) < 30) return; P.lazy = false; P.d0 = tdist(a, b); P.m0 = m; P.hit = pinchHit(m); const pr = pagesEl.getBoundingClientRect(); pagesEl.style.transformOrigin = `${m.x - pr.left}px ${m.y - pr.top}px`; return; }
-  P.k = Math.min(5, Math.max(0.2, P.z0 * tdist(a, b) / P.d0)) / P.z0;
+  P.k = Math.min(ZMAX, Math.max(0.2, P.z0 * tdist(a, b) / P.d0)) / P.z0;
   P.tx = m.x - P.m0.x; P.ty = m.y - P.m0.y;
   if (Math.abs(P.k - 1) > 0.04 || Math.hypot(P.tx, P.ty) > 10) P.moved = true;   // 2 本指タップ（元に戻す）と見分けるためだけに使う
   // 指の動きを次の描画で反映（1 コマに何回 touchmove が来ても 1 回だけ書く）。万一スクロールが動いていても、その分を足して指の間の点を動かさない
@@ -714,6 +714,8 @@ function startStroke(e, pel, p, tool){
   const a = {type:'ink', v:3, points:[], color:st.color, width:st.width, pen: pen && !hl && !tape, pw: pen && !hl && !tape ? 1 : undefined, tol: Math.round(0.8 / S.zoom * 1000) / 1000};   // v:3（v1.0.81）：書いた点を全部通る線。tol は書いたときの画面で 0.8 画素（角の判定と曲線の刻みにだけ使い、点は間引かない）
   if (!hl && !tape && st.dash && st.dash !== 'solid') a.dash = st.dash;
   if (st.dj && !hl && !tape && !a.dash) a.dj = 1;   // ぶれ取り（v1.0.81）
+  const spd = !pen && !hl && !tape && !!st.spd;   // 速さで強弱（v1.0.95）：筆圧のない入力（マウス・指）で、速く書くと細く、ゆっくりだと太く
+  if (spd){ a.pen = true; a.pw = 1; a.sp = 1; }
   if (!hl && !tape && Number.isInteger(e.clientX) && Number.isInteger(e.clientY)) a.q = Math.round(1 / S.zoom * 1000) / 1000;   // 位置が 1 画素刻みで届く端末（Safari・マウス）：画素刻みを戻す（v1.0.82）
   if (hl){ a.opacity = st.opacity; a.hl = true; if (st.stack) a.stack = true; }
   if (tape){ a.hl = true; a.stack = true; a.opacity = 1; a.tape = true; }
@@ -796,13 +798,16 @@ function startStroke(e, pel, p, tool){
     else ctx.fill(oPath(O), 'nonzero');
     return oBox(O);
   };
+  let lastT = 0, pred = [];   // pred：ブラウザが予測した次の位置（getPredictedEvents）。書いている途中だけ先に描いて遅れを詰める（v1.0.95）
   const minD = a.v === 3 ? 0.25 / S.zoom : 0.6 / S.zoom;   // v1.0.81：間引かない（同じ位置に重なった点だけ除く）
   const add = ev => {
     const [x, y] = ptFromEvent(ev, pel), l = a.points[a.points.length - 1];
     if (l && Math.hypot(x - l[0], y - l[1]) < minD) return;
     // 筆圧は急に跳ねることがあるので、前の点となだらかにつなぐ（0 は読めなかった値なので前の値を使う）
     let pr = pen ? (ev.pressure > 0 ? Math.max(0.1, ev.pressure) : (l ? l[2] : 0.5)) : 0.5;   // 0 付近は 0.1 に揃える（書き出し・書き終わりで細くなりすぎない、v1.0.73）
-    if (pen && l) pr = l[2] * 0.7 + pr * 0.3;
+    if (spd){ const t = ev.timeStamp || performance.now();   // 画面上の速さ（画素/ms）から 0.15〜0.9 の筆圧の代わりを作る
+      pr = l && lastT ? Math.min(0.9, Math.max(0.15, 0.9 - 0.45 * Math.hypot(x - l[0], y - l[1]) * S.zoom / Math.max(4, t - lastT))) : 0.7; lastT = t; }
+    if ((pen || spd) && l) pr = l[2] * 0.7 + pr * 0.3;
     a.points.push([r2(x), r2(y), r3(pr)]);
   };
   // 「止めて直線」をオンにしたときだけ、書き終わりでペンを止めると直線になる（Shift はいつでも直線）
@@ -810,7 +815,8 @@ function startStroke(e, pel, p, tool){
   const shapeOn = !!st.shape && !hl && !tape, snapOn = !!st.snap || shapeOn || (!!S.angleLock && !tape);   // 角度ロック中は止めると直線（水平・鉛直・45°）
   let straight = null, fixed = null, holdT = 0, armAt = null, raf = 0;
   const shape = () => fixed ? {...a, points:fixed} : straight ? {...a, points:[a.points[0], straight]} : a;
-  const draw = () => { const t0 = DBG && performance.now(); raf = 0; const sh = shape(); paintLive(sh); sv.dataset.n = sh.points.length + (straight ? 's' : ''); window.NBX?.onLive?.(p.id, sh); if (DBG) DBG.frame(performance.now() - t0); };
+  const draw = () => { const t0 = DBG && performance.now(); raf = 0; const sh = shape();
+    if (sh === a && pred.length && a.v === 3 && !hl && !dashed){ const k = a.points.length, l = a.points[k - 1]; for (const q of pred) a.points.push([q[0], q[1], l[2]]); paintLive(a); a.points.length = k; } else paintLive(sh); sv.dataset.n = sh.points.length + (straight ? 's' : ''); window.NBX?.onLive?.(p.id, sh); if (DBG) DBG.frame(performance.now() - t0); };
   const arm = (x, y) => {
     armAt = [x, y]; clearTimeout(holdT);
     if (!snapOn) return;
@@ -871,6 +877,9 @@ function startStroke(e, pel, p, tool){
       const evs = ev.getCoalescedEvents ? ev.getCoalescedEvents() : [];
       nP += evs.length || 1;
       if (src === 'p') for (const c of (evs.length ? evs : [ev])) add(c);
+      pred = [];
+      if (ev.getPredictedEvents){ const l = a.points[a.points.length - 1]; for (const c of ev.getPredictedEvents().slice(0, 2)){ const [px, py] = ptFromEvent(c, pel);
+        if (l && Math.hypot(px - l[0], py - l[1]) * S.zoom < 40) pred.push([r2(px), r2(py)]); } }
       if (Math.hypot(x - armAt[0], y - armAt[1]) * S.zoom > 4) arm(x, y);
     }
     if (!raf) raf = requestAnimationFrame(draw);
@@ -879,6 +888,7 @@ function startStroke(e, pel, p, tool){
     if (DBG){ const t0 = performance.now(); finish0(cancel); DBG.upDone(performance.now() - t0); } else finish0(cancel);
   };
   const finish0 = cancel => {
+    pred = [];
     removeEventListener('pointermove', mv); removeEventListener('pointerup', up); removeEventListener('pointercancel', cc);
     if (pen){ removeEventListener('touchmove', tpar, {capture:true}); if (window.NBX) NBX.penStat = {pointer: nP, touch: nT, src, q: a.q || 0, n: a.points.length}; }
     clearTimeout(holdT); cancelAnimationFrame(raf); NB.penActive = false; NB.stroke = null; if (pen) NB.penUpAt = performance.now();
@@ -1394,6 +1404,7 @@ function renderPenBar(){
     if (t === 'ink') h += `<select class="nb-dsel" title="線の種類">${DASH_NAMES.map(([k, l]) => `<option value="${k}"${(st.dash || 'solid') === k ? ' selected' : ''}>${l}</option>`).join('')}</select>` + sep;
     h += PB_WIDTH[t].map((w, i) => `<button class="nb-wd${+st.width === w ? ' on' : ''}" data-w="${w}" title="太さ ${w}pt"><i style="width:${[4, 7, 11][i] + (t === 'hlpen' ? 4 : 0)}px;height:${[4, 7, 11][i] + (t === 'hlpen' ? 4 : 0)}px;background:${st.color}"></i></button>`).join('');
     if (t !== 'tape') h += sep + `<button class="nb-tx${st.snap ? ' on' : ''}" data-snap title="オン：書き終わりでペンを少し止めると直線になる（Shift を押しながらでも直線）">直線</button><button class="nb-tx${S.angleLock ? ' on' : ''}" data-alock title="オン：直線を水平・鉛直・45° にそろえる（書き終わりで止めるか Shift で直線）">角度ロック</button>`;
+    if (t === 'ink') h += `<button class="nb-tx${st.spd ? ' on' : ''}" data-spd title="オン：マウスや指で書くとき、速く書くと細く、ゆっくり書くと太くなる（Apple Pencil は筆圧で変わるので関係なし）">速さで強弱</button>`;
     if (t === 'ink') h += `<button class="nb-tx${st.dj ? ' on' : ''}" data-dj title="オン：書いた線のふちが細かく波打つときに、1 画素未満のぶれだけを取る（点を動かすのは 0.4 画素まで・角はそのまま）。オフ：書いた点をそのまま通る">ぶれ取り</button>`;
     if (t === 'ink') h += `<button class="nb-tx${st.shape ? ' on' : ''}" data-shape title="オン：書き終わりでペンを少し止めると、直線・円・楕円・三角・四角に整える">図形</button>`;
     if (t === 'tape') h += sep + '<span class="nb-hint">タップで隠す・見せる</span><button class="nb-tx" data-tapeall="1" title="このページのテープを全部隠す">全部隠す</button><button class="nb-tx" data-tapeall="0" title="このページのテープを全部見せる">全部見せる</button>';
@@ -1431,6 +1442,7 @@ bar.addEventListener('click', e => {
   else if (b.dataset.w){ st.width = +b.dataset.w; }
   else if (b.dataset.em){ st.mode = b.dataset.em; }
   else if (b.dataset.er){ st.r = +b.dataset.er; }
+  else if ('spd' in b.dataset){ st.spd = !st.spd; if (!st.spd) delete st.spd; toast(st.spd ? '速さで強弱：オン（マウス・指で速く書くと細く、ゆっくりだと太く）' : '速さで強弱：オフ（太さ一定）', 2200); }
   else if ('dj' in b.dataset){ st.dj = !st.dj; if (!st.dj) delete st.dj; toast(st.dj ? 'ぶれ取り：オン（1 画素未満のぶれだけを取る。角はそのまま）' : 'ぶれ取り：オフ（書いた点をそのまま通る）', 2200); }
   else if ('shape' in b.dataset){ st.shape = !st.shape; if (!st.shape) delete st.shape; toast(st.shape ? '図形：オン（書き終わりで止めると直線・円・四角などに整える）' : '図形：オフ', 2000); }
   else if ('scrib' in b.dataset){ st.scrib = !st.scrib; if (!st.scrib) delete st.scrib; toast(st.scrib ? 'ぐしゃ消し：オン（線の上をぐしゃぐしゃ書くと消える）' : 'ぐしゃ消し：オフ', 2000); }

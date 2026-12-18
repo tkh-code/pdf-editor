@@ -1,0 +1,67 @@
+// 拡大したときの細かい絵（v1.0.95）
+// ページの絵は 1 枚の画像で、大きさに上限（4 倍・1,200 万画素）があるので、それより拡大すると PDF の線や文字がぼやける。
+// 拡大・スクロールが止まったら、画面に見えている範囲（＋まわり）だけを画面と同じ細かさで描いて、ページの絵の上に重ねる。
+// 位置と大きさはページに対する割合で持つので、次に拡大しても位置はずれない（描き直すまで少しぼやけるだけ）。
+'use strict';
+(() => {
+const MARGIN = 0.25;         // 見えている範囲のまわりに足す割合（少しスクロールしても描き直さずに済む）
+const MAXPX = 8e6;           // 1 枚の画素数の上限
+const D = window.DETAIL = {n: 0, job: 0, t: 0, tasks: new Set()};
+const dprOf = () => window.devicePixelRatio || 1;
+const busy = () => { const N = (window.NBX && NBX.NB) || {}; return !!(N.pinch || N.pan || N.stroke || window.ZP); };
+
+function drop(el){ const c = el && el._dt; if (!c) return; c.remove(); c.width = c.height = 0; el._dt = null; }
+function dropAll(){ for (const c of document.querySelectorAll('#pages .page > canvas.dt')){ const el = c.parentElement; if (el._dt === c) el._dt = null; c.remove(); c.width = c.height = 0; } }
+// ページの絵の細かさ（画面の 1 画素あたりの画像の画素）
+function baseRes(el){ const img = el.querySelector(':scope > img'); return img && img.naturalWidth && el.clientWidth ? img.naturalWidth / el.clientWidth : 0; }
+
+async function paint(el, p, job){
+  const o = PJ.src.get(p.src); if (!o) return drop(el);
+  const dpr = dprOf(), W = el.clientWidth, H = el.clientHeight;
+  if (!W || !H) return;
+  const vr = viewer.getBoundingClientRect(), r = el.getBoundingClientRect();
+  const mx = vr.width * MARGIN, my = vr.height * MARGIN;
+  let x0 = Math.max(0, vr.left - mx - r.left), y0 = Math.max(0, vr.top - my - r.top);
+  let x1 = Math.min(W, vr.right + mx - r.left), y1 = Math.min(H, vr.bottom + my - r.top);
+  if (x1 <= x0 || y1 <= y0) return drop(el);
+  let k = dpr; if ((x1 - x0) * (y1 - y0) * k * k > MAXPX) k = Math.sqrt(MAXPX / ((x1 - x0) * (y1 - y0)));
+  if (baseRes(el) >= k * 0.9) return drop(el);   // ページの絵で足りている
+  const c0 = el._dt;
+  if (c0 && c0._z === S.zoom && c0._k === k && c0._x0 <= x0 + 1 && c0._y0 <= y0 + 1 && c0._x1 >= x1 - 1 && c0._y1 >= y1 - 1) return;   // 今の絵で覆えている
+  x0 = Math.floor(x0); y0 = Math.floor(y0); x1 = Math.ceil(x1); y1 = Math.ceil(y1);
+  const pg = await o.doc.getPage((p.index ?? 0) + 1); if (job !== D.job) return;
+  const v = pg.getViewport({scale: S.zoom * k, rotation: (pg.rotate + (p.rot || 0)) % 360});
+  const cw = Math.ceil((x1 - x0) * k), ch = Math.ceil((y1 - y0) * k);
+  const cv = document.createElement('canvas'); cv.className = 'dt'; cv.width = cw; cv.height = ch;
+  const c = cv.getContext('2d', {alpha: false}); c.fillStyle = '#fff'; c.fillRect(0, 0, cw, ch);
+  const task = pg.render({canvasContext: c, viewport: v, transform: [1, 0, 0, 1, -x0 * k, -y0 * k], annotationMode: o.annMode, background: '#ffffff'});
+  D.tasks.add(task);
+  try { await task.promise; } catch (e){ cv.width = cv.height = 0; return; } finally { D.tasks.delete(task); }
+  if (job !== D.job || !el.isConnected){ cv.width = cv.height = 0; return; }
+  Object.assign(cv.style, {left: x0 / W * 100 + '%', top: y0 / H * 100 + '%', width: (x1 - x0) / W * 100 + '%', height: (y1 - y0) / H * 100 + '%'});
+  Object.assign(cv, {_z: S.zoom, _k: k, _x0: x0, _y0: y0, _x1: x1, _y1: y1});
+  el.insertBefore(cv, el.querySelector(':scope > .layer'));
+  drop(el); el._dt = cv; D.n++;
+}
+
+async function now(){
+  if (busy()){ soon(); return; }
+  const job = ++D.job; for (const t of D.tasks) try { t.cancel(); } catch (e){}
+  const vr = viewer.getBoundingClientRect(), keep = new Set();
+  for (const el of pagesEl.querySelectorAll(':scope > .page')){
+    const r = el.getBoundingClientRect();
+    if (r.bottom < vr.top || r.top > vr.bottom || r.right < vr.left || r.left > vr.right) continue;
+    const p = pageById(el.dataset.pid); if (!p || p.src === 'blank') continue;
+    keep.add(el);
+    try { await paint(el, p, job); } catch (e){}
+    if (job !== D.job) return;
+  }
+  for (const c of [...document.querySelectorAll('#pages .page > canvas.dt')]) if (!keep.has(c.parentElement)) drop(c.parentElement);
+}
+function soon(ms){ clearTimeout(D.t); D.t = setTimeout(now, ms ?? 220); }
+D.soon = soon; D.now = now; D.dropAll = dropAll;
+viewer.addEventListener('scroll', () => soon(), {passive: true});
+addEventListener('resize', () => soon());
+// ページの絵が描き上がったとき（細かさが足りているかが変わる）
+document.addEventListener('load', e => { if (e.target.tagName === 'IMG' && e.target.parentElement?.classList.contains('page')) soon(); }, true);
+})();

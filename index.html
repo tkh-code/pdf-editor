@@ -55,6 +55,7 @@ button,select,input{font:inherit}
 #pages{display:flex;flex-direction:column;align-items:center;gap:16px;padding:20px;width:max-content;min-width:100%;box-sizing:border-box}
 .page{position:relative;background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.3);flex:none}
 .page>img{position:absolute;inset:0;width:100%;height:100%;user-select:none;-webkit-user-drag:none}
+.page>canvas.dt{position:absolute;pointer-events:none}
 .layer{position:absolute;inset:0;overflow:hidden}
 .pno{position:absolute;left:-2px;top:-18px;font-size:11px;color:var(--muted)}
 .tool-text .layer,.tool-edittext .layer{cursor:text}
@@ -568,6 +569,7 @@ async function pjToc(doc, pages){
   };
   await walk(ol, 1);
 }
+const ZMAX = 16;          // 拡大の上限（1600%。v1.0.95 で 500% から。500% を超える所は detail.js が見えている範囲だけ細かく描く）
 const PJ_MAXPX = 12e6;   // iPad の canvas の上限（約 1,670 万画素）より小さく
 async function pjRender({src, index, rot, scale, w, h}){
   let cw, ch, draw;
@@ -953,6 +955,7 @@ function zoomPages(){
       if (r.bottom > vr.top - 800 && r.top < vr.bottom + 800){ loadImg(el.querySelector('img'), p, Math.min(4, z * (window.devicePixelRatio||1))); now.push([p, el]); }
       else later.push([p, el]);
     });
+    window.DETAIL?.soon();   // 拡大したときの細かい絵（detail.js）
     const q = now.concat(later), NBo = (window.NBX && NBX.NB) || {};
     const step = () => { if (S.zoom !== z || !q.length) return;
       if (NBo.pinch || NBo.pan || NBo.stroke || window.ZP || (NBo.touches && NBo.touches.size)) return setTimeout(step, 120);
@@ -2334,12 +2337,12 @@ viewer.addEventListener('scroll', () => {
 });
 function setZoom(z, keepCenter=true){
   if (ZP){ clearTimeout(ZP.t); commitZoom(); }
-  z = Math.min(5, Math.max(0.2, z));
+  z = Math.min(ZMAX, Math.max(0.2, z));
   const ratio = z / S.zoom; const cy = viewer.scrollTop + viewer.clientHeight/2, cx = viewer.scrollLeft + viewer.clientWidth/2;
   S.zoom = z; zoomPages();
   if (keepCenter){ viewer.scrollTop = cy*ratio - viewer.clientHeight/2; viewer.scrollLeft = cx*ratio - viewer.clientWidth/2; }
 }
-function fitWidth(render=true){ const p = pageById(S.cur) || S.pages[0]; if (!p) return; const [w] = vis(p); const z = viewer.clientWidth > 300 ? (viewer.clientWidth - 60) / w : 1; if (render) setZoom(z, false); else S.zoom = Math.min(5, Math.max(.2, z)); }
+function fitWidth(render=true){ const p = pageById(S.cur) || S.pages[0]; if (!p) return; const [w] = vis(p); const z = viewer.clientWidth > 300 ? (viewer.clientWidth - 60) / w : 1; if (render) setZoom(z, false); else S.zoom = Math.min(ZMAX, Math.max(.2, z)); }
 $('#bZoomIn').onclick = () => smoothZoom(1.2, null, null, true);
 $('#bZoomOut').onclick = () => smoothZoom(1/1.2, null, null, true);
 $('#bFit').onclick = () => fitWidth();
@@ -2356,7 +2359,7 @@ function smoothZoom(f, ax, ay, anim){
     pagesEl.style.transformOrigin = `${ax - pr.left}px ${ay - pr.top}px`;
     pagesEl.style.willChange = 'transform';
   }
-  ZP.k = Math.min(5, Math.max(0.2, ZP.z0 * ZP.k * f)) / ZP.z0;
+  ZP.k = Math.min(ZMAX, Math.max(0.2, ZP.z0 * ZP.k * f)) / ZP.z0;
   pagesEl.style.transition = anim ? 'transform .16s ease-out' : '';
   pagesEl.style.transform = `scale(${ZP.k})`;
   $('#zoomLabel').textContent = Math.round(ZP.z0 * ZP.k * 100) + '%';
@@ -2368,7 +2371,7 @@ function commitZoom(){
   let hit = null;
   for (const el of pagesEl.children){ const r = el.getBoundingClientRect(); if (P.ay <= r.bottom + 8){ hit = {el, fx:(P.ax - r.left) / r.width, fy:(P.ay - r.top) / r.height}; break; } }
   pagesEl.style.transition = ''; pagesEl.style.transform = ''; pagesEl.style.transformOrigin = ''; pagesEl.style.willChange = '';
-  S.zoom = Math.min(5, Math.max(0.2, P.z0 * P.k)); zoomPages();
+  S.zoom = Math.min(ZMAX, Math.max(0.2, P.z0 * P.k)); zoomPages();
   if (hit && hit.el.isConnected){
     const r = hit.el.getBoundingClientRect();
     viewer.scrollLeft += r.left + hit.fx * r.width - P.ax;
@@ -3068,6 +3071,7 @@ setTimeout(() => fontReady('gothic'), 3000);   // 4.5MB あるので、起動の
 <script src="extras.js?v=20261211z"></script>
 <script src="cloud.js?v=20261211z"></script>
 <script src="bake.js?v=20261211z"></script>
+<script src="detail.js?v=20261211z"></script>
 <script src="pgview.js?v=20261211z"></script>
 <script src="toolbox.js?v=20261211z"></script>
 <script>if (window.VGN_HOST >= 2 && window.chrome && chrome.webview) document.write('<script src="winapp.js?v=20261211z"><\/script>');   // Windows アプリ（exe 2 版以降）とのつなぎ
