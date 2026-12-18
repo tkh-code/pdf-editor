@@ -227,6 +227,7 @@ dialog .btns .ok{background:var(--accent);border-color:var(--accent)}
 .nb-lh{position:absolute;width:14px;height:14px;margin:-7px 0 0 -7px;background:#fff;border:2px solid var(--accent);border-radius:4px;cursor:nwse-resize;z-index:6;touch-action:none;pointer-events:auto}
 .nb-lh.x{width:8px;height:18px;margin:-9px 0 0 -4px;border-radius:3px;cursor:ew-resize}
 .nb-lh.y{width:18px;height:8px;margin:-4px 0 0 -9px;border-radius:3px;cursor:ns-resize}
+.nb-lh.ep{border-radius:50%;cursor:move}   /* 直線の端のつまみ（問い合わせ 行18） */
 .nb-dsel{font:inherit;font-size:12px;padding:3px 4px;border:1px solid var(--line);border-radius:6px;background:#fff}
 @media (pointer:coarse){ .nb-lh{width:22px;height:22px;margin:-11px 0 0 -11px} .nb-lh.x{width:12px;height:28px;margin:-14px 0 0 -6px} .nb-lh.y{width:28px;height:12px;margin:-6px 0 0 -14px} .nb-smenu>button.nb-pm{width:36px;line-height:26px} }
 .lib-ops{position:absolute;top:14px;right:14px;display:flex;gap:4px;opacity:0;transition:opacity .12s}
@@ -434,3 +435,58 @@ body .cld-bar .ic{background:none;color:#111827;width:auto}
 .toc-act .tb[disabled]{opacity:.4}
 .toc-empty{padding:14px 12px;font-size:12px;color:var(--muted);line-height:1.6}
 .thumb .bm{color:var(--accent)}
+
+/* 左の欄・右の欄を 1 つずつ閉じる（問い合わせ 行20）。「パネル」ボタンで両方とも戻る */
+#app.no-side{grid-template-columns:0 1fr calc(252px * var(--ui,1))}
+#app.no-props{grid-template-columns:calc(208px * var(--ui,1)) 1fr 0}
+#app.compact,#app.no-side.no-props{grid-template-columns:0 1fr 0}
+#app.no-side #side,#app.no-props #props{display:none}
+#app.no-side #viewer{grid-column:2}
+.pnl-x{border:0;background:none;font:inherit;font-size:16px;line-height:1;color:#4B5563;cursor:pointer;padding:4px 7px;border-radius:6px}
+.pnl-x:hover{background:var(--hover)}
+#side-x{flex:none;align-self:center;margin:0 0 2px 2px}
+#props{position:relative}
+#props-x{position:absolute;right:6px;top:8px;z-index:1}
+/* 右の欄が狭いときも、欄の中身が右へはみ出して切れないように（色の欄が文字の欄になる端末では文字が入る幅に） */
+#props .row>:last-child{min-width:0;max-width:100%}
+#props .row input[type=color]{flex:none}
+.no-colorpick .row input[type=color],.no-colorpick .nb-cc,.no-colorpick .nb-scc,.no-colorpick .nb-sfc{width:76px;font-size:12px;padding:0 4px;border:1px solid var(--line2);border-radius:4px}
+
+/* ===== iPad（タッチが主の端末）での使いやすさ（問い合わせ 行15）=====
+   見た目は変えず、押せる範囲だけ広げる。ボタンの中に透明な当たり（::before）を置き、ボタン本体より下に敷く
+   （z-index:-1。隣のボタンの上には重ならないので、見えているボタンを押せば必ずそのボタンになる） */
+@supports (height:100dvh){ #app{height:100dvh} }   /* Safari の下の帯の分だけ画面がはみ出してずれないように */
+#toolbar{padding-top:calc(env(safe-area-inset-top,0px) / var(--ui,1))}         /* ホーム画面から開いたとき、時計の帯の下に潜らない */
+#status{padding-bottom:calc(4px + env(safe-area-inset-bottom,0px) / var(--ui,1))}
+#toast{bottom:calc(40px + env(safe-area-inset-bottom,0px))}
+.sy-ask{top:calc(14px + env(safe-area-inset-top,0px))}
+#nbRestore{top:calc(12px + env(safe-area-inset-top,0px))}
+#cmp{padding:env(safe-area-inset-top,0px) 0 env(safe-area-inset-bottom,0px)}
+@media (pointer:coarse){
+  /* 長押しで文字の選択・コピーの吹き出し・虫眼鏡を出さない（入力欄と書き換え中の文字は除く）、ダブルタップで拡大しない、画面全体を引っぱらない */
+  html,body{overscroll-behavior:none;overflow:hidden;touch-action:manipulation}
+  body{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
+  input,textarea,[contenteditable=true],.ann .txt[contenteditable=true]{-webkit-user-select:text;user-select:text;-webkit-touch-callout:default}
+  input[type=checkbox],input[type=radio],input[type=range],input[type=color],select{-webkit-user-select:none;user-select:none}
+  #viewer,#thumbs,#tocList,#props,#empty,.pgvBody,#cmpBody{overscroll-behavior:contain}
+  /* 押せる範囲を 44px に */
+  .bar1,#tools,.tbx-fly,#moreMenu,#sideTabs,#sideHead,#tocHead,#tocList,.toc-act,#props,#status,#tabBar,#tabBar .tab,#findBar,#toolbar>#penBar,#penBar,.nb-lmenu,#lyPop,.menu,#syncPop,.lib-item,.lib-folders,.wel-libbar,.pgvHead,.pgvFoot,.pgvTh,#cmpBar,#empty,dialog{isolation:isolate}
+  /* （.pgvBm・#lyPop .ly-close はもとから absolute なので触らない） */
+  .tb,#stNav button,#findBar button,.sy-x,.props-layer .ly-b,.props-layer .ly-name,#tabBar .tab button,
+  .nb-lmenu>button,.nb-dashb,.nb-sw,.nb-wd,.nb-fav,.nb-tx,.lib-ops button,.lib-fdops button,.lib-fd,.pgvMore,.pgvClose,#cmpBar button,.menu button,dialog .btns button,dialog .r button,#side-x{position:relative}
+  .tb::before,#stNav button::before,#findBar button::before,.sy-x::before,#lyPop .ly-close::before,.props-layer .ly-b::before,.props-layer .ly-name::before,#tabBar .tab button::before,
+  .nb-lmenu>button::before,.nb-dashb::before,.nb-sw::before,.nb-wd::before,.nb-fav::before,.nb-tx::before,.lib-ops button::before,.lib-fdops button::before,.lib-fd::before,.pgvMore::before,.pgvBm::before,.pgvClose::before,#cmpBar button::before,.menu button::before,dialog .btns button::before,dialog .r button::before,.pnl-x::before{
+    content:"";position:absolute;z-index:-1;left:50%;top:50%;width:max(100%,44px);height:max(100%,44px);transform:translate(-50%,-50%)}
+  /* 線の端・大きさのつまみも指でつかみやすく（見た目はそのまま） */
+  .h::before{content:"";position:absolute;left:50%;top:50%;width:34px;height:34px;transform:translate(-50%,-50%)}
+  #props input[type=checkbox],#lyPop input[type=checkbox]{width:18px;height:18px}
+  /* メニューの行は 44px（並んだ行どうしは当たりを重ねられないので、行の高さで取る） */
+  #moreMenu .tb,#tbox .tbx-fly .tb,.menu button,.pgvMenu button{min-height:44px}
+  /* 行が詰まっていて当たりを広げきれない所だけ、ボタンを少し大きく */
+  #sideHead{gap:6px}
+  #sideHead .tb{min-height:34px;min-width:36px;justify-content:center}
+  #stNav{gap:6px}
+  #stNav button{min-width:30px;min-height:26px}
+  /* 縦向きなどで色・太さの帯が入りきらないときは、並びはそのままで 2 段に折り返す（隠れた右側に気づけないため） */
+  #toolbar>#penBar{flex-wrap:wrap;height:auto;min-height:50px;row-gap:4px;padding-top:4px;padding-bottom:4px}
+}

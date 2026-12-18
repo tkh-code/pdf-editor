@@ -178,6 +178,22 @@ IMPORT_TYPES = {pymupdf.PDF_ANNOT_FREE_TEXT, pymupdf.PDF_ANNOT_SQUARE, pymupdf.P
                 pymupdf.PDF_ANNOT_LINE, pymupdf.PDF_ANNOT_INK, pymupdf.PDF_ANNOT_HIGHLIGHT}
 
 
+def _pen_info(doc, xref, subj):
+    """書き出したときの筆圧（subject の vgn:pen:v:pw:tol と、注釈の辞書の /VGNPr）を読む。無ければ None。"""
+    if not subj.startswith("vgn:pen"):
+        return None
+    try:
+        f = (subj.split(":") + ["", "", ""])[2:5]
+        typ, val = doc.xref_get_key(xref, "VGNPr")
+        if typ != "array":
+            return None
+        pr = [float(v) for v in val.strip("[] ").split()]
+        num = lambda v: float(v) if v not in ("", "None") else None
+        return {"pr": pr, "v": int(float(f[0] or 3)), "pw": num(f[1]), "tol": num(f[2])}
+    except Exception:
+        return None
+
+
 def import_annots(page):
     """Acrobat などで付けた注釈（文字・四角・円・線・手書き・マーカー）を編集できる形に取り込み、
     元の注釈はページから外す（保存時に取り込んだものを書き直すので二重にならない）。"""
@@ -199,9 +215,10 @@ def import_annots(page):
             fill = fill or stroke   # FreeText は /C が背景色
             text = (a.info or {}).get("content", "")
             subj = (a.info or {}).get("subject", "")
+            own = (a.info or {}).get("title", "") == "PDF編集ソフト"   # このソフトで書いた文字は枠の左上がそのまま位置（余白を足すと開き直すたびにずれる）
             if text.strip():
                 o = {"type": "text", "text": text, "font": "gothic", "size": round(size, 1), "color": col,
-                     "x": r.x0 + 2, "y": r.y0 + 1}
+                     "x": r.x0 + (0 if own else 2), "y": r.y0 + (0 if own else 1)}
                 if subj.startswith("vgn:textbg:"):   # 背景色つきの文字（v1.0.89）
                     _, _, bg, bga = (subj.split(":") + ["", ""])[:4]
                     o.update(bg=bg if bg.startswith("#") else fill, bga=float(bga or 1))
@@ -231,10 +248,18 @@ def import_annots(page):
                 op = 1.0
             subj = (a.info or {}).get("subject", "")
             hl = op < 0.95 or subj in ("vgn:hl", "vgn:hlstack")
+            pen = _pen_info(page.parent, a.xref, subj) if not hl else None
             for stroke_pts in (a.vertices or []):
                 pts = [list(pymupdf.Point(p) * m) for p in stroke_pts]
                 if len(pts) >= 2:
                     o = {"type": "ink", "points": pts, "color": stroke or "#0033cc", "width": bw}
+                    if pen and len(pen["pr"]) == len(pts):   # 筆圧つきの手書き（このソフト用の印 vgn:pen と /VGNPr）
+                        o["points"] = [q + [p] for q, p in zip(pts, pen["pr"])]
+                        o.update(pen=True, v=pen["v"])
+                        if pen["pw"] is not None:
+                            o["pw"] = pen["pw"]
+                        if pen["tol"] is not None:
+                            o["tol"] = pen["tol"]
                     if hl:
                         o.update(hl=True, opacity=round(op, 3))
                         if subj == "vgn:hlstack":
@@ -555,10 +580,18 @@ def add_native(page, a, derot):
         an.set_colors(stroke=hex2rgb(a.get("color"), (1, 1, 0)))
     else:
         return
-    an.set_info(title="PDF編集ソフト", subject=("vgn:hlstack" if a.get("stack") else "vgn:hl") if t == "ink" and a.get("hl") else "")
+    pr = a.get("pr") if t == "ink" and a.get("pen") and not a.get("hl") else None
+    if pr and len(pr) != len(a["points"]):
+        pr = None
+    subj = ("vgn:hlstack" if a.get("stack") else "vgn:hl") if t == "ink" and a.get("hl") else ""
+    if pr:
+        subj = "vgn:pen:%s:%s:%s" % (a.get("v", 3), a.get("pw"), a.get("tol"))
+    an.set_info(title="PDF編集ソフト", subject=subj)
     an.update()
     if t == "ink" and a.get("pen") and a.get("outline"):
         ink_pressure_ap(page, an, a, derot)
+    if pr:   # 筆圧は点ごとの値を注釈の辞書に残す（ほかのソフトは知らない鍵として無視する）
+        page.parent.xref_set_key(an.xref, "VGNPr", "[" + " ".join("%.3f" % float(v) for v in pr) + "]")
 
 
 def ink_pressure_ap(page, an, a, derot):

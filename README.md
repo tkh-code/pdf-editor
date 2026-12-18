@@ -133,6 +133,15 @@ btest	30.py`、画像は `確認_261208`）。iPad 実機（Safari の録音は 
 試験：`%TEMP%
 btest	40.py`（引数 chromium／webkit）。模擬のログインと模擬ドライブで、端末 A→B の受け渡し、開いたままの取り込み、新しい端末での復元、削除の反映、期限切れ→再接続を確かめる。
 
+## 回帰試験（`tests/`、2026-12-18 追加）
+
+`python -X utf8 tests/run_all.py` の 1 行で全部流す（ポート 8890 にサーバーを立て、headless の Edge で操作。3 分ほど）。名前を足すとその試験だけ（例 `tests/run_all.py c04`）、`--list` で一覧。
+結果は画面と `tests/out/result.txt`・`result.json`（N/M、NG と原因の見立て、速度）。保存した往復用の PDF も `tests/out/` に残る。
+
+- 見本 PDF は `tests/make_samples.py` が `tests/samples/` に作る（日本語・スキャン風・100/500 ページ・/Rotate 90/270・CropBox ずれ・A3 横・目次）。
+- Goodnotes の PDF は公開しないので `tests/private/goodnotes.pdf` に各自で置く（無ければその試験は飛ばす）。`tests/private/`・`tests/out/` は .gitignore 済み。
+- 試験は `tests/cases/cNN_*.py`（c01 開く・ページ送り、c02 しおり・Goodnotes、c03 書き込みの道具、c04 往復、c05 速さ、c09 開いている間に開く）。NG の原因が分かったら `tests/lib.py` の KNOWN に足す。
+
 ## 注意
 
 - 文字の書き換えはPDFに文字データがある場合のみ。スキャンPDFは白で塗った四角＋「文字」で対応してください。

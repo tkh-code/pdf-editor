@@ -397,7 +397,7 @@ window.exportSpec = async function(pages, opts){
       if (o.type === 'ink' && o.hl){ o.points = inkCenter(o).map(q => [r2(q[0]), r2(q[1])]); if (o.points.length === 1) o.points.push([o.points[0][0] + 0.01, o.points[0][1]]); delete o.pen; if (!o.stack) o.flat = true; continue; }
       if (o.type === 'highlight' && !o.stack){ o.flat = true; continue; }
       if (o.type === 'ink' && inkDashed(o)){ o.points = inkCenter(o).map(q => [r2(q[0]), r2(q[1])]); continue; }
-      if (o.type === 'ink' && (o.v === 2 || o.v === 3)){ const m = outlineOf(o); o.outline = m.outline; o.points = m.points; }
+      if (o.type === 'ink' && (o.v === 2 || o.v === 3)){ const m = outlineOf(o); if (o.pen) o.pr = o.points.map(q => Math.round((q[2] ?? 0.5) * 1000) / 1000); o.outline = m.outline; o.points = m.points; }   // pr：筆圧（注釈として保存したあと開き直しても戻るように。v1.0.95）
     }
     // 重なりの順は画面と同じ（v1.0.96）：レイヤー順。同じレイヤーでは 白塗り・墨消し・文字修正 → 蛍光ペン → 手書き → ほかの書き込み
     const rank = o => (['whiteout', 'redact', 'edittext'].includes(o.type) ? 0 : (o.type === 'ink' && o.hl) || o.type === 'highlight' ? 1 : o.type === 'ink' ? 2 : 3);
@@ -1222,7 +1222,7 @@ function boxOf(list){
   return {x:x0, y:y0, w:x1 - x0, h:y1 - y0};
 }
 const dashIcon = k => { const pat = DASH_PAT[k]; return `<svg viewBox="0 0 44 8" width="44" height="8"><line x1="3" y1="4" x2="41" y2="4" stroke="currentColor" stroke-width="2" stroke-linecap="round"${pat ? ` stroke-dasharray="${pat.map(v => v * 2).join(' ')}"` : ''}/></svg>`; };
-// 選んだものを、ほかのページの同じ位置に貼る（v1.0.88）。位置はページの左上からの寸法のまま
+// 選んだものを、ほかのページの同じ位置に貼る（v1.0.88）。大きさの違うページでは位置を比率で合わせる
 function toPages(p, cur){
   const n = S.pages.length, me = S.pages.indexOf(p);
   if (!cur.length || n < 2) return;
@@ -1235,19 +1235,27 @@ function toPages(p, cur){
   idx = [...new Set(idx)].filter(i => i !== me);
   if (!idx.length){ toast('貼るページがありません', 2000); return; }
   pushUndo();
-  let out = 0;
+  // 大きさ・向きの違うページには、ページの幅・高さの比率で位置を合わせる（問い合わせ 行7）。中身の大きさはそのまま。
+  // 選んだもの全体の中心を比率で移し、はみ出すときはページの中へ寄せる
+  const [W0, H0] = vis(p), bb = boxOf(cur), cx = bb.x + bb.w / 2, cy = bb.y + bb.h / 2;
   for (const i of idx){
     const q = S.pages[i], [W, H] = vis(q);
+    let dx = 0, dy = 0;
+    if (Math.abs(W - W0) > 0.5 || Math.abs(H - H0) > 0.5){
+      dx = cx * W / W0 - cx; dy = cy * H / H0 - cy;
+      const fit = (lo, sz, d, M) => sz >= M ? d : Math.min(Math.max(d, -lo), M - (lo + sz));
+      dx = fit(bb.x, bb.w, dx, W); dy = fit(bb.y, bb.h, dy, H);
+    }
     for (const a of cur){
       const c = JSON.parse(JSON.stringify(a)); c.id = nid();
       if (c.type === 'edittext'){ c.type = 'text'; delete c.ox0; }
+      if (dx || dy) moveAnn(c, dx, dy);
       q.anns.push(c);
     }
-    const [W0, H0] = vis(p); if (Math.abs(W - W0) > 2 || Math.abs(H - H0) > 2) out++;
     if (pageEl(q.id)) renderLayer(q); renderThumbBadge(q);
   }
   S.dirty = true; updateButtons();
-  toast(`${idx.length} ページの同じ位置に貼りました` + (out ? `（うち ${out} ページは大きさが違うので、位置を確かめてください）` : ''), 3500);
+  toast(`${idx.length} ページに貼りました`, 2500);
 }
 function selMenu(p, layer, sel, b, ops){
   if (!sel.length) return;
@@ -1312,10 +1320,35 @@ function selMenu(p, layer, sel, b, ops){
   });
   layer.appendChild(m);
   // 位置：選んだものの上（入らなければ下）、ページの幅に収める
-  const mw = m.offsetWidth, mh = m.offsetHeight || 40, W = layer.clientWidth || pageEl(p.id)?.clientWidth || 0;
-  let top = b.y * z - mh - 8; if (top < 2) top = (b.y + b.h) * z + 8;
-  const left = Math.max(2, Math.min(b.x * z, W - mw - 2));
-  Object.assign(m.style, {left:left + 'px', top:top + 'px'});
+  const W = layer.clientWidth || pageEl(p.id)?.clientWidth || 0;
+  const placeMenu = () => {
+    const mw = m.offsetWidth, mh = m.offsetHeight || 40;
+    let top = b.y * z - mh - 8; if (top < 2) top = (b.y + b.h) * z + 8;
+    const left = Math.max(2, Math.min(b.x * z, W - mw - 2));
+    Object.assign(m.style, {left:left + 'px', top:top + 'px'});
+    return {mw, top};
+  };
+  placeMenu();
+  // 見えている範囲（画面の中・ページの中）で、浮かぶ道具箱に重ならない所へずらす。入りきらないときは折り返して幅を縮める
+  // （描き直しの途中ではまだ画面に付いていないことがあるので、付いてからもう一度）
+  const avoid = () => {
+    if (!m.isConnected || !layer.isConnected) return;
+    const lr = layer.getBoundingClientRect(), vr = viewer.getBoundingClientRect();
+    let lo = Math.max(lr.left, vr.left) + 2, hi = Math.min(lr.right, vr.left + viewer.clientWidth) - 2;
+    m.style.maxWidth = ''; let {mw, top} = placeMenu();
+    const tb = document.getElementById('tbox'), tr = tb && getComputedStyle(tb).display !== 'none' ? tb.getBoundingClientRect() : null;
+    if (tr && tr.width){
+      const y0 = lr.top + top, y1 = y0 + m.offsetHeight;
+      if (y1 > tr.top - 6 && y0 < tr.bottom + 6){   // 道具箱と同じ高さにかかる
+        if (tr.left + tr.width / 2 > (lo + hi) / 2) hi = Math.min(hi, tr.left - 8); else lo = Math.max(lo, tr.right + 8);
+      }
+    }
+    if (hi - lo < 120) return;
+    if (mw > hi - lo){ m.style.maxWidth = Math.floor(hi - lo) + 'px'; ({mw, top} = placeMenu()); }
+    const x = lr.left + parseFloat(m.style.left), nx = Math.max(lo, Math.min(x, hi - mw));
+    if (Math.abs(nx - x) > 0.5) m.style.left = (nx - lr.left) + 'px';
+  };
+  avoid(); requestAnimationFrame(avoid);
 }
 // 右下のつまみをドラッグして大きさを変える（左上を基準に縦横同じ比率）
 // 右辺のつまみは横だけ、下辺のつまみは縦だけ伸ばす（v1.0.90）
@@ -1353,13 +1386,48 @@ function scaleHandle(p, layer, b, getSel, mode = 'xy'){
   });
   layer.appendChild(h);
 }
+// 直線（角度ロック・「直線に」で 2 点になったペンの線）の両端のつまみ（問い合わせ 行18）。
+// 端だけを動かす。線の点を書き換えて描き直すだけで、ペンの描き方は使わない。角度ロック中か Shift で水平・鉛直・45°
+function endHandles(p, layer, a){
+  const z = S.zoom;
+  a.points.forEach((pt, k) => {
+    const h = document.createElement('div'); h.className = 'nb-lh ep'; h.title = 'ドラッグで線の端を動かす（伸ばす・縮める）';
+    Object.assign(h.style, {left:pt[0] * z + 'px', top:pt[1] * z + 'px'});
+    h.addEventListener('pointerdown', e => {
+      e.preventDefault(); e.stopPropagation();
+      const pel = pageEl(p.id); if (!pel) return;
+      let pushed = false, raf = 0;
+      const mv = ev => {
+        if (ev.pointerId !== e.pointerId) return;
+        let [x, y] = ptFromEvent(ev, pel);
+        const o = a.points[1 - k];
+        if (S.angleLock || ev.shiftKey) [x, y] = lockAng(o[0], o[1], x, y);
+        if (!pushed){ if (Math.hypot(x - a.points[k][0], y - a.points[k][1]) * S.zoom < 2) return; pushUndo(); pushed = true; }
+        const pts = a.points.map(q => q.slice()); pts[k] = [Math.round(x * 100) / 100, Math.round(y * 100) / 100, ...a.points[k].slice(2)];
+        a.points = pts;   // 新しい配列にする（大きさの計算の使い回しを外すため）
+        if (!raf) raf = requestAnimationFrame(() => { raf = 0; renderLayer(p); });
+      };
+      const up = ev => {
+        if (ev.pointerId !== e.pointerId) return;
+        removeEventListener('pointermove', mv); removeEventListener('pointerup', up); removeEventListener('pointercancel', up);
+        if (raf){ cancelAnimationFrame(raf); raf = 0; renderLayer(p); }
+        NB.penActive = false;
+        if (pushed){ S.dirty = true; renderThumbBadge(p); updateButtons(); renderProps(); }
+      };
+      NB.penActive = e.pointerType === 'pen';
+      addEventListener('pointermove', mv); addEventListener('pointerup', up); addEventListener('pointercancel', up);
+    });
+    layer.appendChild(h);
+  });
+}
 // 選択ツールで 1 つ選んだときも同じメニュー（手書き・文字・付箋・面積は大きさのつまみも出す）
 function singleOverlay(p, layer){
   if (!S.sel || S.sel.pid !== p.id || S.tool !== 'select' || L.pid) return;
   const a = p.anns.find(x => x.id === S.sel.aid); if (!a) return;
   if (layer.querySelector('[contenteditable=true]')) return;   // 文字を入力中
   const b = annBox(a);
-  if (['ink', 'text', 'note', 'area'].includes(a.type)) scaleHandle(p, layer, b, () => { const x = p.anns.find(q => q.id === S.sel?.aid); return x ? [x] : []; });
+  if (a.type === 'ink' && a.points && a.points.length === 2) endHandles(p, layer, a);   // 2 点の直線は両端をつかんで伸ばす
+  else if (['ink', 'text', 'note', 'area'].includes(a.type)) scaleHandle(p, layer, b, () => { const x = p.anns.find(q => q.id === S.sel?.aid); return x ? [x] : []; });
   selMenu(p, layer, [a], b, {
     get(){ const x = S.sel && p.anns.find(q => q.id === S.sel.aid); return x ? [x] : []; },
     del(){ p.anns = p.anns.filter(x => x.id !== S.sel.aid); S.sel = null; },
@@ -1702,11 +1770,31 @@ addEventListener('margin:home', resetLayers);
 const app = $('#app');
 const setCompact = on => { app.classList.toggle('compact', on); lsSet('compact', on); $('#bPanels')?.classList.toggle('on', !on); setTimeout(placeBar, 0); };
 setCompact(ls('compact', COARSE && innerWidth < 1400));
+// 左の欄・右の欄を 1 つずつ閉じる（問い合わせ 行20）。「パネル」ボタンは今までどおりで、片方だけ閉じているときは両方を出す
+const setOneOff = (side, props) => {
+  app.classList.toggle('no-side', side); app.classList.toggle('no-props', props);
+  lsSet('noSide', side); lsSet('noProps', props); setTimeout(placeBar, 0);
+};
+setOneOff(ls('noSide', false), ls('noProps', false));
+const isFitW = () => S.pages.length && Math.abs(S.zoom - ((viewer.clientWidth - 60) / vis(pageById(S.cur) || S.pages[0])[0])) < 0.02;
 $('#bPanels') && ($('#bPanels').onclick = () => {
-  const keepFit = S.pages.length && Math.abs(S.zoom - ((viewer.clientWidth - 60) / vis(pageById(S.cur) || S.pages[0])[0])) < 0.02;
-  setCompact(!app.classList.contains('compact'));
+  const keepFit = isFitW();
+  if (!app.classList.contains('compact') && (app.classList.contains('no-side') || app.classList.contains('no-props'))) setOneOff(false, false);
+  else { setOneOff(false, false); setCompact(!app.classList.contains('compact')); }
   if (keepFit) fitWidth();
 });
+const panelX = (id, title, off) => {
+  const b = document.createElement('button'); b.type = 'button'; b.id = id; b.className = 'pnl-x'; b.title = title; b.textContent = '×';
+  b.onclick = e => { e.stopPropagation(); const keepFit = isFitW(); off(); if (keepFit) fitWidth(); };
+  return b;
+};
+$('#sideTabs')?.appendChild(panelX('side-x', '左の欄を閉じる（メニューの「パネル」でまた出せます）', () => setOneOff(true, app.classList.contains('no-props'))));
+const propsX = panelX('props-x', '右の欄を閉じる（メニューの「パネル」でまた出せます）', () => setOneOff(app.classList.contains('no-side'), true));
+const _renderPropsX = window.renderProps;
+window.renderProps = function(){ const r = _renderPropsX.apply(this, arguments); const box = $('#props'); if (box && box.firstChild !== propsX) box.prepend(propsX); return r; };
+$('#props')?.prepend(propsX);
+// 色の欄が色見本にならない端末（色の選択に対応していないブラウザ）では、#0033cc の文字が欄からはみ出して切れていた。文字が入る幅にする
+{ const ci = document.createElement('input'); ci.type = 'color'; if (ci.type !== 'color') document.documentElement.classList.add('no-colorpick'); }
 
 // ===== ノートページ =====
 S.paper = ls('paper', 'grid');
