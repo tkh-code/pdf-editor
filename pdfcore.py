@@ -189,10 +189,14 @@ def import_annots(page):
             size, col = _da(page.parent, a.xref)
             fill = fill or stroke   # FreeText は /C が背景色
             text = (a.info or {}).get("content", "")
+            subj = (a.info or {}).get("subject", "")
             if text.strip():
                 o = {"type": "text", "text": text, "font": "gothic", "size": round(size, 1), "color": col,
                      "x": r.x0 + 2, "y": r.y0 + 1}
-                if fill:
+                if subj.startswith("vgn:textbg:"):   # 背景色つきの文字（v1.0.89）
+                    _, _, bg, bga = (subj.split(":") + ["", ""])[:4]
+                    o.update(bg=bg if bg.startswith("#") else fill, bga=float(bga or 1))
+                elif fill:
                     o.update(type="note", fill=fill, w=r.width, h=r.height, x=r.x0, y=r.y0)
         elif t in (pymupdf.PDF_ANNOT_SQUARE, pymupdf.PDF_ANNOT_CIRCLE):
             rr = pymupdf.Rect(r.x0 + bw / 2, r.y0 + bw / 2, r.x1 - bw / 2, r.y1 - bw / 2)
@@ -325,6 +329,24 @@ def draw_text(page, ann, derot):
             continue
         pt = pymupdf.Point(x, y + size * base + i * size * lh) * derot
         page.insert_text(pt, line, fontsize=size, color=color, rotate=page.rotation, **fa)
+
+
+def draw_text_bg(page, a, derot):
+    """文字の背景色（透過率つき、v1.0.89）。範囲は画面の文字の枠と同じ（幅は最も長い行、高さは行数×行間）。"""
+    size = float(a.get("size", 12))
+    lh = float(a.get("lineHeight", 1.25))
+    font = a.get("font", "gothic")
+    lines = str(a.get("text", "")).split("\n")
+    # 画面で測った大きさ（bw・bh）があればそれを使う
+    w = float(a.get("bw") or max((text_width(l, font, size) for l in lines), default=0))
+    h = float(a.get("bh") or len(lines) * size * lh)
+    if w <= 0:
+        return
+    pad = float(a.get("pad", 0))
+    r = pymupdf.Rect(a["x"], a["y"], a["x"] + w + 2 * pad, a["y"] + h + 2 * pad) * derot
+    al = max(0.0, min(1.0, float(a.get("bga", 1))))
+    if al > 0:
+        page.draw_rect(r, color=None, fill=hex2rgb(a["bg"]), fill_opacity=al, width=0)
 
 
 def seal_layout(a):
@@ -493,7 +515,14 @@ def add_native(page, a, derot):
         kw = dict(fontsize=size, fontname="japan", text_color=hex2rgb(a.get("color")), rotate=page.rotation)
         if t == "note":
             kw.update(fill_color=hex2rgb(a.get("fill"), (1, 0.96, 0.6)))
+        elif a.get("bg"):
+            al = max(0.0, min(1.0, float(a.get("bga", 1))))
+            kw.update(fill_color=tuple(c * al + (1 - al) for c in hex2rgb(a["bg"])))
         an = page.add_freetext_annot(r, str(a.get("text", "")), **kw)
+        if t == "text" and a.get("bg"):
+            an.set_info(title="PDF編集ソフト", subject=f"vgn:textbg:{a['bg']}:{float(a.get('bga', 1)):g}")
+            an.update()
+            return an
     elif t in ("rect", "ellipse"):
         r = pymupdf.Rect(a["x"], a["y"], a["x"] + a["w"], a["y"] + a["h"]) * derot
         an = page.add_rect_annot(r) if t == "rect" else page.add_circle_annot(r)
@@ -697,6 +726,8 @@ def apply_annotations(page, anns, native=False):
             draw_flat_group(page, a["items"], derot)
             continue
         if t in ("text", "edittext", "stamp", "note"):
+            if t == "text" and a.get("bg"):
+                draw_text_bg(page, a, derot)
             if t == "stamp":
                 r = vrect(a, derot)
                 page.draw_rect(r, color=hex2rgb(a.get("color"), (0.8, 0, 0)), width=1.5,

@@ -1405,6 +1405,7 @@ bar.addEventListener('click', e => {
   if (b.dataset.tapeall){ const p = pageById(S.cur) || S.pages[0]; if (!p) return; const hide = b.dataset.tapeall === '1'; let n = 0; for (const a of p.anns) if (a.tape){ if (hide) delete a.open; else a.open = true; n++; } if (n){ S.dirty = true; renderLayer(p); } toast(n ? (hide ? 'テープを全部隠しました' : 'テープを全部見せました') : 'このページにテープはありません', 1500); return; }
   if (b.dataset.sc){ shSet(o => { o.color = b.dataset.sc; }); return; }
   if (b.dataset.sw){ shSet(o => { o.width = +b.dataset.sw; }); return; }
+  if ('tbg' in b.dataset){ const v = b.dataset.tbg; shSet(o => { if (v) o.bg = v; else { delete o.bg; delete o.bga; } }); return; }
   if (b.dataset.ts){ const n = +b.dataset.ts; shSet(o => { o.size = n; }); return; }
   if ('sf' in b.dataset){ shSet(o => { o.fill = b.dataset.sf; }); return; }
   const t = S.tool, st = S.styles[t];
@@ -1431,7 +1432,7 @@ bar.addEventListener('pointerdown', e => {
   const off = () => { clearTimeout(tm); removeEventListener('pointerup', off, true); removeEventListener('pointercancel', off, true); };
   addEventListener('pointerup', off, true); addEventListener('pointercancel', off, true);
 });
-bar.addEventListener('pointerdown', e => { if (e.target.closest('[data-ts],[data-sc]') && document.activeElement?.isContentEditable) e.preventDefault(); });
+bar.addEventListener('pointerdown', e => { if (e.target.closest('[data-ts],[data-sc],[data-tbg]') && document.activeElement?.isContentEditable) e.preventDefault(); });
 bar.addEventListener('contextmenu', e => { if (e.target.closest('[data-fav]')) e.preventDefault(); });
 bar.addEventListener('input', e => { if (e.target.classList.contains('nb-cc')){ S.styles[S.tool].color = e.target.value; saveStyles(); renderProps(); } });
 bar.addEventListener('change', e => { if (e.target.classList.contains('nb-lsel')) setLayer(e.target.value); });
@@ -1461,6 +1462,8 @@ function shapeTarget(){
   return SHAPES.has(S.tool) ? {o:S.styles[S.tool], kind:S.tool, p:null} : null;
 }
 const TX_SIZES = [8, 10.5, 14, 20, 28];
+const TX_BGS = ['#ffffff', '#fff59d', '#ffd6d6', '#d6e8ff', '#d9f5d0', '#1a1a1a'];
+const TX_BGA = [1, 0.75, 0.5, 0.25];
 const TX_NAME = {text:'文字', edittext:'書き換えた文字', callout:'引出線付きの文字'};
 function textBarHTML(sh, sep){
   const o = sh.o, z = +o.size || 10.5, c = (o.color || '#000000').toLowerCase();
@@ -1469,6 +1472,13 @@ function textBarHTML(sh, sep){
   h += `<input type="color" class="nb-scc" value="${o.color || '#000000'}" title="文字の色（ほかの色）">` + sep;
   h += TX_SIZES.map((v, i) => `<button class="nb-tx nb-ts${z === v ? ' on' : ''}" data-ts="${v}" title="文字の大きさ ${v}pt" style="font-size:${[10, 12, 14, 16, 18][i]}px;min-width:30px">A</button>`).join('');
   h += `<label class="nb-num" title="文字の大きさ（pt）"><input type="number" class="nb-tsn" min="4" max="300" step="0.5" value="${z}">pt</label>`;
+  if (sh.kind === 'text'){   // 背景色と背景だけの透過（v1.0.89）
+    const bg = (o.bg || '').toLowerCase(), ba = o.bga == null ? 1 : +o.bga;
+    h += sep + '<span class="nb-hint">背景</span>' + `<button class="nb-sw nb-nofill${bg ? '' : ' on'}" data-tbg="" title="背景なし"></button>`;
+    h += TX_BGS.map(v => `<button class="nb-sw sm${bg === v ? ' on' : ''}" data-tbg="${v}" style="background:${v}" title="背景 ${v}"></button>`).join('');
+    h += `<input type="color" class="nb-tbgc" value="${o.bg || '#ffffff'}" title="背景（ほかの色）">`;
+    h += `<select class="nb-tbga" title="背景の濃さ（文字は透けない）"${bg ? '' : ' disabled'}>${TX_BGA.map(v => `<option value="${v}"${Math.abs(ba - v) < 0.01 ? ' selected' : ''}>${Math.round(v * 100)}%</option>`).join('')}${TX_BGA.some(v => Math.abs(ba - v) < 0.01) ? '' : `<option value="${ba}" selected>${Math.round(ba * 100)}%</option>`}</select>`;
+  }
   if (!sh.p) h += sep + '<span class="nb-hint">これから書く文字に使う。書いた文字は選ぶと直せる</span>';
   return h;
 }
@@ -1489,7 +1499,7 @@ function shapeBarHTML(sh, sep){
   }
   return h;
 }
-function saveTexts(){ const o = {}; for (const k of ['text', 'callout']){ const st = S.styles[k]; if (st) o[k] = {color:st.color, size:st.size}; } lsSet('texts', o); }
+function saveTexts(){ const o = {}; for (const k of ['text', 'callout']){ const st = S.styles[k]; if (st) o[k] = {color:st.color, size:st.size, ...(k === 'text' ? {bg:st.bg || '', bga:st.bga == null ? 1 : st.bga} : {})}; } lsSet('texts', o); }
 function saveShapes(){ const o = {}; for (const k of SHAPES){ const st = S.styles[k]; if (st) o[k] = {color:st.color, width:st.width, ...('dash' in st ? {dash:st.dash} : {}), ...('fill' in st ? {fill:st.fill} : {})}; } lsSet('shapes', o); }
 // 図形を直す（選択中の図形なら元に戻せるように、色の連続入力は最初の 1 回だけ記録）
 let shPushed = false;
@@ -1500,7 +1510,7 @@ function shSet(fn, live){
   const ed = document.activeElement?.isContentEditable && sh.p ? document.activeElement : null;
   fn(sh.o);
   if (sh.p && sh.kind === 'callout' && typeof fitStamp === 'function'){ fitStamp(sh.o); sh.o.w = Math.max(sh.o.w, sh.o.size*3); }
-  if (ed && TEXTK.has(sh.kind)){ ed.style.color = sh.o.color; ed.style.fontSize = sh.o.size * S.zoom + 'px'; S.dirty = true; if (!live) renderPenBar(); return; }
+  if (ed && TEXTK.has(sh.kind)){ ed.style.color = sh.o.color; ed.style.fontSize = sh.o.size * S.zoom + 'px'; ed.style.background = txtBg(sh.o); S.dirty = true; if (!live) renderPenBar(); return; }
   if (sh.p){ renderLayer(sh.p); renderThumbBadge(sh.p); } else if (TEXTK.has(sh.kind)) saveTexts(); else saveShapes();
   if (!live) renderPenBar();
   renderProps();
@@ -1508,6 +1518,7 @@ function shSet(fn, live){
 bar.addEventListener('input', e => {
   const c = e.target.classList;
   if (c.contains('nb-scc')) shSet(o => { o.color = e.target.value; }, true);
+  else if (c.contains('nb-tbgc')) shSet(o => { o.bg = e.target.value; }, true);
   else if (c.contains('nb-sfc')) shSet(o => { o.fill = e.target.value; }, true);
 });
 bar.addEventListener('change', e => {
@@ -1515,6 +1526,8 @@ bar.addEventListener('change', e => {
   if (c.contains('nb-scc')) shSet(o => { o.color = v; });
   else if (c.contains('nb-sfc')) shSet(o => { o.fill = v; });
   else if (c.contains('nb-sdsel')) shSet(o => { o.dash = v; });
+  else if (c.contains('nb-tbgc')) shSet(o => { o.bg = v; });
+  else if (c.contains('nb-tbga')) shSet(o => { o.bga = +v; });
   else if (c.contains('nb-tsn')){ const n = Math.min(300, Math.max(4, +v || 10.5)); shSet(o => { o.size = n; }); }
   else if (c.contains('nb-swn')){ const n = Math.min(30, Math.max(0.25, +v || 1)); shSet(o => { o.width = n; }); }
 });
