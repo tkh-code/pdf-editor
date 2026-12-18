@@ -435,6 +435,18 @@ body .cld-bar .ic{background:none;color:#111827;width:auto}
 .toc-empty{padding:14px 12px;font-size:12px;color:var(--muted);line-height:1.6}
 .thumb .bm{color:var(--accent)}
 
+/* 左の欄・右の欄を 1 つずつ閉じる（問い合わせ 行20）。「パネル」ボタンで両方とも戻る */
+#app.no-side{grid-template-columns:0 1fr calc(252px * var(--ui,1))}
+#app.no-props{grid-template-columns:calc(208px * var(--ui,1)) 1fr 0}
+#app.compact,#app.no-side.no-props{grid-template-columns:0 1fr 0}
+#app.no-side #side,#app.no-props #props{display:none}
+#app.no-side #viewer{grid-column:2}
+.pnl-x{border:0;background:none;font:inherit;font-size:16px;line-height:1;color:#4B5563;cursor:pointer;padding:4px 7px;border-radius:6px}
+.pnl-x:hover{background:var(--hover)}
+#side-x{flex:none;align-self:center;margin:0 0 2px 2px}
+#props{position:relative}
+#props-x{position:absolute;right:6px;top:8px;z-index:1}
+
 /* ===== iPad（タッチが主の端末）での使いやすさ（問い合わせ 行15）=====
    見た目は変えず、押せる範囲だけ広げる。ボタンの中に透明な当たり（::before）を置き、ボタン本体より下に敷く
    （z-index:-1。隣のボタンの上には重ならないので、見えているボタンを押せば必ずそのボタンになる） */
@@ -456,9 +468,9 @@ body .cld-bar .ic{background:none;color:#111827;width:auto}
   .bar1,#tools,.tbx-fly,#moreMenu,#sideTabs,#sideHead,#tocHead,#tocList,.toc-act,#props,#status,#tabBar,#tabBar .tab,#findBar,#toolbar>#penBar,#penBar,.nb-lmenu,#lyPop,.menu,#syncPop,.lib-item,.lib-folders,.wel-libbar,.pgvHead,.pgvFoot,.pgvTh,#cmpBar,#empty,dialog{isolation:isolate}
   /* （.pgvBm・#lyPop .ly-close はもとから absolute なので触らない） */
   .tb,#stNav button,#findBar button,.sy-x,.props-layer .ly-b,.props-layer .ly-name,#tabBar .tab button,
-  .nb-lmenu>button,.nb-dashb,.nb-sw,.nb-wd,.nb-fav,.nb-tx,.lib-ops button,.lib-fdops button,.lib-fd,.pgvMore,.pgvClose,#cmpBar button,.menu button,dialog .btns button,dialog .r button{position:relative}
+  .nb-lmenu>button,.nb-dashb,.nb-sw,.nb-wd,.nb-fav,.nb-tx,.lib-ops button,.lib-fdops button,.lib-fd,.pgvMore,.pgvClose,#cmpBar button,.menu button,dialog .btns button,dialog .r button,#side-x{position:relative}
   .tb::before,#stNav button::before,#findBar button::before,.sy-x::before,#lyPop .ly-close::before,.props-layer .ly-b::before,.props-layer .ly-name::before,#tabBar .tab button::before,
-  .nb-lmenu>button::before,.nb-dashb::before,.nb-sw::before,.nb-wd::before,.nb-fav::before,.nb-tx::before,.lib-ops button::before,.lib-fdops button::before,.lib-fd::before,.pgvMore::before,.pgvBm::before,.pgvClose::before,#cmpBar button::before,.menu button::before,dialog .btns button::before,dialog .r button::before{
+  .nb-lmenu>button::before,.nb-dashb::before,.nb-sw::before,.nb-wd::before,.nb-fav::before,.nb-tx::before,.lib-ops button::before,.lib-fdops button::before,.lib-fd::before,.pgvMore::before,.pgvBm::before,.pgvClose::before,#cmpBar button::before,.menu button::before,dialog .btns button::before,dialog .r button::before,.pnl-x::before{
     content:"";position:absolute;z-index:-1;left:50%;top:50%;width:max(100%,44px);height:max(100%,44px);transform:translate(-50%,-50%)}
   /* 線の端・大きさのつまみも指でつかみやすく（見た目はそのまま） */
   .h::before{content:"";position:absolute;left:50%;top:50%;width:34px;height:34px;transform:translate(-50%,-50%)}

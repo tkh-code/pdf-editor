@@ -1648,11 +1648,29 @@ addEventListener('margin:home', resetLayers);
 const app = $('#app');
 const setCompact = on => { app.classList.toggle('compact', on); lsSet('compact', on); $('#bPanels')?.classList.toggle('on', !on); setTimeout(placeBar, 0); };
 setCompact(ls('compact', COARSE && innerWidth < 1400));
+// 左の欄・右の欄を 1 つずつ閉じる（問い合わせ 行20）。「パネル」ボタンは今までどおりで、片方だけ閉じているときは両方を出す
+const setOneOff = (side, props) => {
+  app.classList.toggle('no-side', side); app.classList.toggle('no-props', props);
+  lsSet('noSide', side); lsSet('noProps', props); setTimeout(placeBar, 0);
+};
+setOneOff(ls('noSide', false), ls('noProps', false));
+const isFitW = () => S.pages.length && Math.abs(S.zoom - ((viewer.clientWidth - 60) / vis(pageById(S.cur) || S.pages[0])[0])) < 0.02;
 $('#bPanels') && ($('#bPanels').onclick = () => {
-  const keepFit = S.pages.length && Math.abs(S.zoom - ((viewer.clientWidth - 60) / vis(pageById(S.cur) || S.pages[0])[0])) < 0.02;
-  setCompact(!app.classList.contains('compact'));
+  const keepFit = isFitW();
+  if (!app.classList.contains('compact') && (app.classList.contains('no-side') || app.classList.contains('no-props'))) setOneOff(false, false);
+  else { setOneOff(false, false); setCompact(!app.classList.contains('compact')); }
   if (keepFit) fitWidth();
 });
+const panelX = (id, title, off) => {
+  const b = document.createElement('button'); b.type = 'button'; b.id = id; b.className = 'pnl-x'; b.title = title; b.textContent = '×';
+  b.onclick = e => { e.stopPropagation(); const keepFit = isFitW(); off(); if (keepFit) fitWidth(); };
+  return b;
+};
+$('#sideTabs')?.appendChild(panelX('side-x', '左の欄を閉じる（メニューの「パネル」でまた出せます）', () => setOneOff(true, app.classList.contains('no-props'))));
+const propsX = panelX('props-x', '右の欄を閉じる（メニューの「パネル」でまた出せます）', () => setOneOff(app.classList.contains('no-side'), true));
+const _renderPropsX = window.renderProps;
+window.renderProps = function(){ const r = _renderPropsX.apply(this, arguments); const box = $('#props'); if (box && box.firstChild !== propsX) box.prepend(propsX); return r; };
+$('#props')?.prepend(propsX);
 
 // ===== ノートページ =====
 S.paper = ls('paper', 'grid');
