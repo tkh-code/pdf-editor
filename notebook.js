@@ -14,6 +14,7 @@ const lsSet = (k, v) => { try { localStorage.setItem(NBK + k, JSON.stringify(v))
 const IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const COARSE = matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 1;
 const DRAW = new Set(['ink', 'hlpen', 'tape', 'eraser', 'lasso']);
+const TEXTK = new Set(['text', 'edittext', 'callout']);   // 文字の色・大きさを道具欄で直す（v1.0.89）
 const SHAPES = new Set(['rect', 'ellipse', 'line', 'arrow', 'cloud']), FILLABLE = new Set(['rect', 'ellipse']);
 const r2 = v => Math.round(v * 100) / 100, r3 = v => Math.round(v * 1000) / 1000;
 const NB = {pencilOnly: ls('pencilOnly', false), penSeen: ls('penSeen', false), penActive: false, stroke: null, pinch: null, touches: new Set()};
@@ -26,6 +27,7 @@ S.styles.eraser = {r:12, mode:'stroke', ...ls('eraser', {})};
 S.styles.tape = {color:'#7fb2e5', width:14, ...ls('tape', {})};   // テープ（タップで隠す・見せる。v1.0.68）
 S.styles.lasso = {...ls('lasso', {})};   // rect:true で四角く囲む（v1.0.88）
 { const sv = ls('shapes', {}); for (const k of SHAPES) if (S.styles[k] && sv[k]) Object.assign(S.styles[k], sv[k]); }
+{ const sv = ls('texts', {}); for (const k of ['text', 'callout']) if (S.styles[k] && sv[k]) Object.assign(S.styles[k], sv[k]); }   // 文字の色・大きさ（v1.0.89）
 delete S.styles.ink.scrib;   // ぐしゃ消しは外した（v1.0.72）
 const saveStyles = () => { const k = S.styles.ink; lsSet('ink', {color:k.color, width:k.width, dash:k.dash || 'solid', ...(k.snap ? {snap:true} : {}), ...(k.shape ? {shape:true} : {}), ...(k.dj ? {dj:true} : {}), }); lsSet('hlpen', S.styles.hlpen); lsSet('eraser', S.styles.eraser); lsSet('tape', S.styles.tape); };
 
@@ -1403,6 +1405,7 @@ bar.addEventListener('click', e => {
   if (b.dataset.tapeall){ const p = pageById(S.cur) || S.pages[0]; if (!p) return; const hide = b.dataset.tapeall === '1'; let n = 0; for (const a of p.anns) if (a.tape){ if (hide) delete a.open; else a.open = true; n++; } if (n){ S.dirty = true; renderLayer(p); } toast(n ? (hide ? 'テープを全部隠しました' : 'テープを全部見せました') : 'このページにテープはありません', 1500); return; }
   if (b.dataset.sc){ shSet(o => { o.color = b.dataset.sc; }); return; }
   if (b.dataset.sw){ shSet(o => { o.width = +b.dataset.sw; }); return; }
+  if (b.dataset.ts){ const n = +b.dataset.ts; shSet(o => { o.size = n; }); return; }
   if ('sf' in b.dataset){ shSet(o => { o.fill = b.dataset.sf; }); return; }
   const t = S.tool, st = S.styles[t];
   if (b.dataset.c){ st.color = b.dataset.c; }
@@ -1428,6 +1431,7 @@ bar.addEventListener('pointerdown', e => {
   const off = () => { clearTimeout(tm); removeEventListener('pointerup', off, true); removeEventListener('pointercancel', off, true); };
   addEventListener('pointerup', off, true); addEventListener('pointercancel', off, true);
 });
+bar.addEventListener('pointerdown', e => { if (e.target.closest('[data-ts],[data-sc]') && document.activeElement?.isContentEditable) e.preventDefault(); });
 bar.addEventListener('contextmenu', e => { if (e.target.closest('[data-fav]')) e.preventDefault(); });
 bar.addEventListener('input', e => { if (e.target.classList.contains('nb-cc')){ S.styles[S.tool].color = e.target.value; saveStyles(); renderProps(); } });
 bar.addEventListener('change', e => { if (e.target.classList.contains('nb-lsel')) setLayer(e.target.value); });
@@ -1437,6 +1441,7 @@ addEventListener('resize', placeBar);
 $('#props').addEventListener('input', () => {
   if (DRAW.has(S.tool) && !S.sel) saveStyles();
   else if (SHAPES.has(S.tool) && !S.sel) saveShapes();
+  else if ((S.tool === 'text' || S.tool === 'callout') && !S.sel) saveTexts();
   if (DRAW.has(S.tool) || shapeTarget()){ clearTimeout(bar._t); bar._t = setTimeout(renderPenBar, 150); }
 });
 
@@ -1449,12 +1454,26 @@ const SH_NAME = {rect:'四角', ellipse:'楕円', line:'線', arrow:'矢印', cl
 function shapeTarget(){
   if (S.sel){
     const p = pageById(S.sel.pid), a = p?.anns.find(x => x.id === S.sel.aid);
-    if (a && SHAPES.has(a.type)) return {o:a, kind:a.type, p};
+    if (a && (SHAPES.has(a.type) || TEXTK.has(a.type))) return {o:a, kind:a.type, p};
     if (a) return null;
   }
+  if ((S.tool === 'text' || S.tool === 'callout') && S.styles[S.tool]) return {o:S.styles[S.tool], kind:S.tool, p:null};
   return SHAPES.has(S.tool) ? {o:S.styles[S.tool], kind:S.tool, p:null} : null;
 }
+const TX_SIZES = [8, 10.5, 14, 20, 28];
+const TX_NAME = {text:'文字', edittext:'書き換えた文字', callout:'引出線付きの文字'};
+function textBarHTML(sh, sep){
+  const o = sh.o, z = +o.size || 10.5, c = (o.color || '#000000').toLowerCase();
+  let h = `<span class="nb-hint">${sh.p ? '選択中の' : ''}${TX_NAME[sh.kind]}</span>` + sep;
+  h += SH_COLORS.map(v => `<button class="nb-sw${c === v ? ' on' : ''}" data-sc="${v}" style="background:${v}" title="文字の色 ${v}"></button>`).join('');
+  h += `<input type="color" class="nb-scc" value="${o.color || '#000000'}" title="文字の色（ほかの色）">` + sep;
+  h += TX_SIZES.map((v, i) => `<button class="nb-tx nb-ts${z === v ? ' on' : ''}" data-ts="${v}" title="文字の大きさ ${v}pt" style="font-size:${[10, 12, 14, 16, 18][i]}px;min-width:30px">A</button>`).join('');
+  h += `<label class="nb-num" title="文字の大きさ（pt）"><input type="number" class="nb-tsn" min="4" max="300" step="0.5" value="${z}">pt</label>`;
+  if (!sh.p) h += sep + '<span class="nb-hint">これから書く文字に使う。書いた文字は選ぶと直せる</span>';
+  return h;
+}
 function shapeBarHTML(sh, sep){
+  if (TEXTK.has(sh.kind)) return textBarHTML(sh, sep);
   const o = sh.o, w = +o.width || 1;
   let h = `<span class="nb-hint">${sh.p ? '選択中の' : ''}${SH_NAME[sh.kind]}</span>` + sep;
   h += SH_COLORS.map(c => `<button class="nb-sw${(o.color || '').toLowerCase() === c ? ' on' : ''}" data-sc="${c}" style="background:${c}" title="線の色 ${c}"></button>`).join('');
@@ -1470,14 +1489,19 @@ function shapeBarHTML(sh, sep){
   }
   return h;
 }
+function saveTexts(){ const o = {}; for (const k of ['text', 'callout']){ const st = S.styles[k]; if (st) o[k] = {color:st.color, size:st.size}; } lsSet('texts', o); }
 function saveShapes(){ const o = {}; for (const k of SHAPES){ const st = S.styles[k]; if (st) o[k] = {color:st.color, width:st.width, ...('dash' in st ? {dash:st.dash} : {}), ...('fill' in st ? {fill:st.fill} : {})}; } lsSet('shapes', o); }
 // 図形を直す（選択中の図形なら元に戻せるように、色の連続入力は最初の 1 回だけ記録）
 let shPushed = false;
 function shSet(fn, live){
   const sh = shapeTarget(); if (!sh) return;
   if (sh.p){ if (!shPushed) pushUndo(); shPushed = !!live; }
+  // 文字を入力している途中なら、入力を続けられるようにその場で見た目だけ直す
+  const ed = document.activeElement?.isContentEditable && sh.p ? document.activeElement : null;
   fn(sh.o);
-  if (sh.p){ renderLayer(sh.p); renderThumbBadge(sh.p); } else saveShapes();
+  if (sh.p && sh.kind === 'callout' && typeof fitStamp === 'function'){ fitStamp(sh.o); sh.o.w = Math.max(sh.o.w, sh.o.size*3); }
+  if (ed && TEXTK.has(sh.kind)){ ed.style.color = sh.o.color; ed.style.fontSize = sh.o.size * S.zoom + 'px'; S.dirty = true; if (!live) renderPenBar(); return; }
+  if (sh.p){ renderLayer(sh.p); renderThumbBadge(sh.p); } else if (TEXTK.has(sh.kind)) saveTexts(); else saveShapes();
   if (!live) renderPenBar();
   renderProps();
 }
@@ -1491,6 +1515,7 @@ bar.addEventListener('change', e => {
   if (c.contains('nb-scc')) shSet(o => { o.color = v; });
   else if (c.contains('nb-sfc')) shSet(o => { o.fill = v; });
   else if (c.contains('nb-sdsel')) shSet(o => { o.dash = v; });
+  else if (c.contains('nb-tsn')){ const n = Math.min(300, Math.max(4, +v || 10.5)); shSet(o => { o.size = n; }); }
   else if (c.contains('nb-swn')){ const n = Math.min(30, Math.max(0.25, +v || 1)); shSet(o => { o.width = n; }); }
 });
 // 図形を選んだ・選択を外したときもペンバーを出し直す
