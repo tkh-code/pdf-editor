@@ -4,6 +4,7 @@
 // ・つないだとき、コードを出した側（ホスト）の内容を相手に送る。ホストが空なら相手の内容を受け取る
 // ・以後の変更はページ・注釈ごとの差分で送りあう。書いている途中の線も相手に表示する
 // ・ファイル本体（PDF・画像）は一度だけ送る。元に戻すは自分の操作だけを戻す
+// ・同じアカウントでログインした端末が同じ資料を開くと、コードなしで自動でつながる（v1.0.85。下の「自動でつなぐ」）
 (() => {
 'use strict';
 const X = window.NBX;
@@ -46,7 +47,7 @@ function localShared(){
   return false;
 }
 SY.curShared = localShared;
-SY.sharedLocalId = () => SY.role === 'host' ? SY.hdoc : SY.role === 'guest' && SY.docId ? 'sh_' + strip(SY.docId) : null;
+SY.sharedLocalId = () => SY.auto ? SY.auto.doc : SY.role === 'host' ? SY.hdoc : SY.role === 'guest' && SY.docId ? 'sh_' + strip(SY.docId) : null;
 
 // ===== 状態の差分 =====
 const metaOf = p => { const m = {}; for (const k in p) if (k !== 'anns') m[k] = p[k]; return m; };
@@ -203,8 +204,12 @@ function applyRemote(d, from){
   for (const c of live()) if (c !== from) SY.q = SY.q.then(() => sendDiff(c, d)).catch(err => console.warn(err));   // ホストは他の端末へ中継
 }
 async function applyFull(m){
-  if (X.LIB) await X.LIB.beginShared(m.docId, SY.role === 'guest' ? {code: SY.code, token: SY.token} : null);
+  for (const [src, f] of X.AS.files){ const w = f.key + '|' + (f.k || 0); if (!SY.srcByWire.has(w)) SY.srcByWire.set(w, src); }   // 同じファイルを持っていれば送ってもらわない
+  const auto = !!(SY.auto && SY.role === 'guest' && m.docId === SY.auto.doc && X.AS.docId === SY.auto.doc);
+  if (X.LIB && !auto) await X.LIB.beginShared(m.docId, SY.role === 'guest' ? {code: SY.code, token: SY.token} : null);
   const d = fromWire(m.d);
+  const extra = new Map();   // 自分にだけある書き込み（つながる前にこの端末で書いた分）
+  if (auto) for (const p of S.pages){ const e = d.anns && d.anns[p.id]; if (!e || !e.set) continue; const add = p.anns.filter(a => a.id && !(a.id in e.set)); if (add.length) extra.set(p.id, add); }
   const old = new Set(S.pages.map(p => p.src)); old.delete('blank');
   const keep = new Set(Object.values(d.pages).map(p => p.src));
   old.forEach(src => { if (!keep.has(src)){ X.AS.files.delete(src); call('close', {src}).catch(() => {}); } });
@@ -217,6 +222,7 @@ async function applyFull(m){
   SY.docId = m.docId; SY.log = []; SY.hostAway = false; SY.switching = false;
   if (SY.role === 'host'){ SY.hdoc = X.AS.docId; ss('hdoc', SY.hdoc); addH(SY.hdoc); }
   SY.base = computeDiff(null).nb;
+  if (extra.size){ for (const [pid, as] of extra){ const p = pageById(pid); if (p) p.anns.push(...as); } schedule(); }
   if (empty && S.pages.length) fitWidth(false);
   renderAll();
 }
@@ -275,6 +281,7 @@ function onHello(m, c){
   const ok = m.token === SY.token || SY.allowed.has(m.dev);
   const accept = () => {
     SY.allowed.add(m.dev); c.ok = true; c.who = m.name; c.hasDoc = m.hasDoc;
+    if (SY.auto && Array.isArray(m.keys)) for (const k of m.keys) c.sent.add(k);   // 同じアカウントの端末：持っている PDF は送らない
     const wantPending = !!(m.pending && m.docId && m.docId === SY.docId && localShared());
     c.send({t: 'welcome', name: myName(), wantPending});
     if (!wantPending) startDoc(c);
@@ -375,7 +382,7 @@ function conn(c){
   c.sent = new Set(); c.ok = false; c.up = false;
   c.on('open', () => {
     c.up = true; SY.conns.push(c); ui();
-    if (SY.role === 'guest') c.send({t: 'hello', dev: devId, name: myName(), token: SY.token, docId: SY.docId, hasDoc: S.pages.length > 0, pending: !!(SY.docId && SY.base && computeDiff(SY.base).d)});
+    if (SY.role === 'guest') c.send({t: 'hello', dev: devId, name: myName(), token: SY.token, docId: SY.docId, hasDoc: S.pages.length > 0, keys: [...X.AS.files.values()].map(f => f.key), pending: !!(SY.docId && SY.base && computeDiff(SY.base).d)});
   });
   c.on('data', m => { if (m && c.ok && (m.t === 'live' || m.t === 'laser' || m.t === 'view')){ onData(m, c).catch(err => console.warn(err)); return; }   // 書いている途中の線などは待たせない
     SY.q = SY.q.then(() => onData(m, c)).catch(err => { console.warn(err); toast('受け取りでエラー: ' + err.message, 4000); }); });
@@ -401,9 +408,10 @@ async function newPeer(id){
 }
 function onPeerError(e){
   console.warn('peer', e.type, e);
-  if (SY.role === 'guest' && e.type === 'peer-unavailable'){ SY.status = '相手が見つかりません。コードを確かめてください（再試行中）'; ui(); retry(); }
+  if (SY.role === 'guest' && e.type === 'peer-unavailable'){ SY.status = SY.auto ? '' : '相手が見つかりません。コードを確かめてください（再試行中）'; ui(); retry(); }
 }
 async function host(preset){
+  autoLeave();
   stop(true);
   SY.role = 'host'; SY.want = true; SY.status = '準備中…'; SY.hdoc = (S.pages.length && X.AS.docId) || ss('hdoc') || null;
   SY.hdocs = loadH(); if (S.pages.length && X.AS.docId) addH(X.AS.docId); ui();
@@ -423,6 +431,7 @@ async function host(preset){
 async function join(code, token){
   code = String(code || '').replace(/\D/g, '');
   if (code.length !== 6){ toast('6 桁のコードを入れてください'); return; }
+  autoLeave();
   if (SY.role !== 'guest' || SY.code !== code) stop(true);
   SY.role = 'guest'; SY.want = true; SY.code = code; SY.token = token || ''; ss('join', code); ss('jtoken', SY.token);
   SY.status = 'つないでいます…'; ui();
@@ -434,7 +443,7 @@ async function join(code, token){
 }
 function retry(){
   clearTimeout(SY.retryT);
-  SY.retryT = setTimeout(() => { if (SY.want && SY.role === 'guest' && !live().length && document.visibilityState === 'visible') join(SY.code, SY.token); }, 3000);
+  SY.retryT = setTimeout(() => { if (SY.want && SY.role === 'guest' && !live().length && document.visibilityState === 'visible'){ if (SY.auto) autoAgain(); else join(SY.code, SY.token); } }, 3000);
 }
 function stop(quiet, keepShare){
   SY.want = false; clearTimeout(SY.retryT);
@@ -448,8 +457,57 @@ function stop(quiet, keepShare){
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible' || !SY.want) return;
   if (SY.peer && SY.peer.disconnected && !SY.peer.destroyed){ try { SY.peer.reconnect(); } catch(e){} }
-  if (SY.role === 'guest' && !live().length) join(SY.code, SY.token);
+  if (SY.role === 'guest' && !live().length){ if (SY.auto) autoAgain(); else join(SY.code, SY.token); }
 });
+
+// ===== 自動でつなぐ（同じアカウントの端末どうし。v1.0.85）=====
+// ログインしている端末で資料を開くと、アカウントの合言葉と資料の id から決まる「部屋」に入る。
+// 部屋が空なら自分が待ち受け、先にいる端末があればそこへつなぐ（コード・許可の確認なし）。待ち受けの端末が資料を閉じたら、残った端末が待ち受けに替わる
+const AUTO_ON = () => { try { return localStorage.getItem('inklink.auto') !== '0'; } catch(e){ return true; } };
+const sha = async s => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)))].map(b => b.toString(16).padStart(2, '0')).join('');
+SY.auto = null; let autoBusy = false, autoSkip = null;
+function autoWant(){
+  const cl = window.CLOUD, id = X.AS.docId;
+  return AUTO_ON() && cl && cl.email && id && S.pages.length && !SY.switching && !String(id).startsWith('sh_') ? id : null;
+}
+async function autoTick(){
+  if (autoBusy || (SY.role && !SY.auto)) return;   // 手動で共有・参加しているときはそのまま
+  const doc = autoWant();
+  if (SY.auto && SY.auto.doc === doc) return;
+  if (SY.auto) autoStop();
+  if (!doc || autoSkip === doc) return;
+  autoBusy = true;
+  try { await autoStart(doc); } catch(e){ console.warn('auto', e); if (SY.auto && SY.auto.doc === doc && !SY.peer){ SY.auto = null; SY.want = false; SY.role = null; } }
+  finally { autoBusy = false; }
+}
+function autoStop(){ SY.auto = null; stop(true); SY.docId = null; SY.base = null; SY.hdocs = []; SY.hdoc = null; }
+function autoLeave(){ if (SY.auto){ autoSkip = SY.auto.doc; autoStop(); } }   // 手動の共有に切り替える・切断した：この資料では自動でつながない
+function autoAgain(){ const a = SY.auto; if (!a || autoBusy) return; autoStop(); autoTick(); }   // 相手が見つからない：待ち受けからやり直す
+async function autoStart(doc){
+  const key = await window.CLOUD.linkKey().catch(() => null); if (!key) return;
+  if (autoWant() !== doc || SY.role) return;
+  const room = (await sha(key + '|doc|' + doc)).slice(0, 24), id = PREFIX + 'a' + room;
+  SY.auto = {doc, id}; SY.token = (await sha(key + '|tok')).slice(0, 20); SY.want = true; SY.code = ''; SY.status = ''; SY.docId = doc;
+  try {
+    const p = await newPeer(id);
+    if (!SY.auto || SY.auto.id !== id){ p.destroy(); return; }
+    SY.peer = p; SY.role = 'host'; SY.hdocs = [doc]; SY.hdoc = doc;
+    p.on('connection', c => { if (SY.role === 'host') conn(c); });
+  } catch(e){
+    if (!SY.auto || SY.auto.id !== id) return;
+    if (e.type !== 'unavailable-id'){ SY.auto = null; SY.want = false; return; }
+    SY.role = 'guest';
+    const p = await newPeer();
+    if (!SY.auto || SY.auto.id !== id){ p.destroy(); return; }
+    SY.peer = p;
+    conn(p.connect(id, {reliable: true, serialization: 'binary'}));
+  }
+  ui();
+}
+SY.autoTick = autoTick;
+setInterval(() => autoTick(), 3000);
+addEventListener('margin:docopen', () => setTimeout(autoTick, 200));
+addEventListener('margin:home', () => setTimeout(autoTick, 200));
 
 // ===== 画面 =====
 const btn = $('#bSync');
@@ -488,15 +546,23 @@ function ui(){
   const n = live().length, on = n > 0;
   btn.classList.toggle('sy-on', on); btn.classList.toggle('sy-wait', !!SY.role && !on);
   const lbl = btn.querySelector('.lbl');
-  if (lbl) lbl.textContent = on ? (n > 1 ? n + ' 人と共有中' : (live()[0].who || '接続中')) + (SY.hostAway || !localShared() ? '（待機）' : '') : SY.role === 'host' ? '共有中' : SY.role === 'guest' ? '接続中…' : 'つなぐ';
-  btn.title = on ? `${live().map(c => c.who).join('・')}とつながっています` : 'PC と iPad・ほかの人と同時に編集する（共有リンク）';
+  if (lbl) lbl.textContent = on ? (n > 1 ? n + ' 人と共有中' : (live()[0].who || '接続中')) + (SY.hostAway || !localShared() ? '（待機）' : '') : SY.auto ? '待機中' : SY.role === 'host' ? '共有中' : SY.role === 'guest' ? '接続中…' : 'つなぐ';
+  btn.title = on ? `${live().map(c => c.who).join('・')}とつながっています` : SY.auto ? '同じアカウントでこの資料を開いた端末を待っています' : 'PC と iPad・ほかの人と同時に編集する（共有リンク）';
   if (popOpen) renderPop();
   clearTimeout(ui._t); ui._t = setTimeout(() => { if (!S.pages.length && X.LIB) X.LIB.renderLib(); }, 300);   // 一覧の「共有中」表示
 }
 async function renderPop(){
   const n = live().length;
   let h = `<div class="sy-head"><b>つなぐ</b><button class="sy-x" data-x title="閉じる">×</button></div>`;
-  if (n){
+  const autoBox = `<label class="sy-auto"><input type="checkbox" id="syAuto" ${AUTO_ON() ? 'checked' : ''}> 同じアカウントの端末と自動でつなぐ</label>`;
+  if (SY.auto){
+    h += n ? `<div class="sy-state on"><i></i>${live().map(c => esc(c.who || '相手')).join('・')}とつながっています</div>
+      <p class="sy-note">同じアカウントでこの資料を開いている端末です。どちらで書いても、すぐ両方に表示されます。</p>`
+      : `<div class="sy-state wait"><i></i>同じアカウントでこの資料を開いた端末を待っています</div>
+      <p class="sy-note">PC と iPad で同じアカウントにログインし、同じ資料を開くと自動でつながります。</p>`;
+    if (n && localShared()) h += `<label class="sy-auto"><input type="checkbox" id="syFollow" ${SY.follow ? 'checked' : ''}> 相手がめくったページに付いていく</label>`;
+    h += autoBox + `<div class="sy-btns"><button class="tb" data-stop>この資料では切断する</button><button class="tb" data-manual>ほかの人と共有する</button></div>`;
+  } else if (n){
     h += `<div class="sy-state on"><i></i>${live().map(c => esc(c.who || '相手')).join('・')}とつながっています</div>
       <p class="sy-note">どちらの書き込みもすぐ相手に反映されます。保存はどちらの端末からでもできます。一覧に戻っても接続は切れません。</p>`;
     if (SY.role === 'guest' && SY.hostAway) h += `<div class="sy-state wait"><i></i>共有元は共有中のファイルを開いていません。開くと再開します</div>`;
@@ -526,6 +592,7 @@ async function renderPop(){
     const mj = X.AS.meta && X.AS.meta.join;
     h += `<p class="sy-note">PC と iPad、ほかの人とも同じデータに同時に書き込めます。端末どうしを直接つなぐので、PDF は外部のサーバーに保存されません。</p>
       ${nameBox()}
+      ${window.CLOUD && window.CLOUD.email ? autoBox + (autoSkip && autoSkip === X.AS.docId && AUTO_ON() ? '<div class="sy-btns"><button class="tb" data-autore>この資料も自動でつなぐ</button></div>' : '') : '<p class="sy-d">Google アカウントでログインすると、同じアカウントの端末どうしは自動でつながります。</p>'}
       <div class="sy-card"><div class="sy-t">ファイルを選んで共有する</div><div class="sy-d">共有リンク・コード・QR を出します。${S.pages.length ? 'いま開いているデータが共有されます。' : ''}共有するファイルは、このあと一覧から選べます（選んだデータだけ相手に送ります）。</div><button class="tb primary" data-host>共有を始める</button></div>
       ${mj ? `<div class="sy-card"><div class="sy-t">共有元にもう一度つなぐ</div><div class="sy-d">このデータを受け取った相手（コード ${esc(mj.code)}）に、最新の内容をもらいます。</div><button class="tb" data-rejoin>つなぐ</button></div>` : ''}
       <div class="sy-card"><div class="sy-t">コードを入れてつなぐ</div><div class="sy-d">相手の画面に出ている 6 桁の数字。${S.pages.length ? 'いま開いているデータは一覧に残ります。' : ''}</div>
@@ -554,7 +621,9 @@ pop.addEventListener('click', e => {
   else if ('join' in b.dataset) join(pop.querySelector('#syCode').value);
   else if ('addcur' in b.dataset){ setShared(X.AS.docId, true); }
   else if ('goshared' in b.dataset){ const id = SY.sharedLocalId(); if (id) X.LIB.openDoc(id); closePop(); }
-  else if ('stop' in b.dataset){ stop(); toast('接続をやめました'); }
+  else if ('stop' in b.dataset){ autoLeave(); stop(); toast('接続をやめました'); }
+  else if ('manual' in b.dataset){ autoLeave(); ui(); }
+  else if ('autore' in b.dataset){ autoSkip = null; autoTick(); }
 });
 async function copyLink(){
   const t = joinURL();
@@ -563,6 +632,11 @@ async function copyLink(){
 }
 pop.addEventListener('change', e => {
   if (e.target.dataset && e.target.dataset.fid){ setShared(e.target.dataset.fid, e.target.checked); return; }
+  if (e.target.id === 'syAuto'){
+    try { localStorage.setItem('inklink.auto', e.target.checked ? '1' : '0'); } catch(err){}
+    autoSkip = null; if (e.target.checked) autoTick(); else if (SY.auto){ autoStop(); ui(); }
+    return;
+  }
   if (e.target.id !== 'syFollow') return;
   SY.follow = e.target.checked; ss('follow', SY.follow ? '1' : null);
   if (SY.follow){ const last = [...SY.where.values()].pop(); if (last && pageById(last) && last !== S.cur) scrollToPage(last); }

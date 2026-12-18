@@ -454,5 +454,28 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 if (clientId()) setTimeout(() => loadGIS().catch(() => {}), 5000);   // ログインの部品は起動の邪魔をしないよう後で読む
 setState(!C.email ? 'off' : tokOK() ? 'ok' : 'need');
 
-window.CLOUD = {get email(){ return C.email; }, get state(){ return C.state; }, get scopeBad(){ return C.scopeBad; }, run:() => kick(0, true), _C:C, _raw:raw, _auto:autoRefresh, _setToken(t, ms){ C.token = t; C.exp = Date.now() + (ms || 3600e3); }};
+// ---- 同じアカウントの端末を自動でつなぐための合言葉（v1.0.85）----
+// ドライブの隠し場所（appDataFolder）に 1 つだけ置く。同じアカウントでログインした端末だけが読める。
+// 2 台が同時に作ったときは、先に作った方を使う（作ったあとに読み直して、いちばん古いものを使う）
+const LK = 'vgn-linkkey';
+async function linkKey(){
+  if (!C.email) return null;
+  const ck = 'lk:' + C.email, c = lg(ck); if (c) return c;
+  if (!tokOK()) return null;
+  const find = async () => (await (await api('files?' + qs({q:`name='${LK}' and 'appDataFolder' in parents and trashed=false`, spaces:'appDataFolder', fields:'files(id,createdTime)', orderBy:'createdTime'}))).json()).files || [];
+  let fs = await find();
+  if (!fs.length){
+    const k = [...crypto.getRandomValues(new Uint8Array(24))].map(b => b.toString(16).padStart(2, '0')).join('');
+    const bd = 'vgn' + Math.random().toString(36).slice(2);
+    const mp = new Blob([`--${bd}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify({name:LK, parents:['appDataFolder']})}\r\n--${bd}\r\nContent-Type: text/plain\r\n\r\n${k}\r\n--${bd}--`]);
+    await api(UP + '?uploadType=multipart&fields=id', {method:'POST', headers:{'Content-Type':'multipart/related; boundary=' + bd}, body:mp});
+    await new Promise(r => setTimeout(r, 1500)); fs = await find();
+  }
+  if (!fs.length) return null;
+  const k = (await (await api('files/' + fs[0].id + '?alt=media')).text()).trim();
+  if (!/^[0-9a-f]{32,}$/.test(k)) return null;
+  ls(ck, k); return k;
+}
+
+window.CLOUD = {linkKey, get email(){ return C.email; }, get state(){ return C.state; }, get scopeBad(){ return C.scopeBad; }, run:() => kick(0, true), _C:C, _raw:raw, _auto:autoRefresh, _setToken(t, ms){ C.token = t; C.exp = Date.now() + (ms || 3600e3); }};
 })();
