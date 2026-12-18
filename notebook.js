@@ -1118,7 +1118,9 @@ const hasColor = a => 'color' in a && a.type !== 'image';
 const hasWidth = a => 'width' in a && !['image', 'text', 'edittext', 'stamp', 'note'].includes(a.type);
 const fmtN = v => String(Math.round(v * 100) / 100);
 // 大きさを変える（ox, oy を中心に s 倍）。手書きは線の太さも、文字は文字の大きさも一緒に変える
-function scaleAnn(a, s, ox, oy){
+// sy を渡すと縦だけ別の倍率（横だけ・縦だけ伸ばす。v1.0.90）。そのときは線の太さと文字の大きさは変えず、文字は位置だけ動かす
+function scaleAnn(a, s, ox, oy, sy){
+  if (sy != null && Math.abs(sy - s) > 1e-9) return stretchAnn(a, s, sy, ox, oy);
   const X = v => ox + (v - ox) * s, Y = v => oy + (v - oy) * s;
   if (a.type === 'line' || a.type === 'arrow' || a.type === 'dim'){ a.x1 = X(a.x1); a.y1 = Y(a.y1); a.x2 = X(a.x2); a.y2 = Y(a.y2); }
   else if (a.type === 'callout'){ a.x1 = X(a.x1); a.y1 = Y(a.y1); a.x = X(a.x); a.y = Y(a.y); if (a.size) a.size = Math.max(4, Math.round(a.size * s * 2) / 2); fitStamp(a); a.w = Math.max(a.w, a.size * 3); }
@@ -1130,6 +1132,16 @@ function scaleAnn(a, s, ox, oy){
     if (a.w != null){ a.w *= s; a.h *= s; }
     if (a.size) a.size = Math.max(4, Math.round(a.size * s * 2) / 2);
   }
+}
+function stretchAnn(a, sx, sy, ox, oy){
+  const X = v => ox + (v - ox) * sx, Y = v => oy + (v - oy) * sy;
+  if (a.type === 'line' || a.type === 'arrow' || a.type === 'dim'){ a.x1 = X(a.x1); a.y1 = Y(a.y1); a.x2 = X(a.x2); a.y2 = Y(a.y2); return; }
+  if (a.type === 'ink' || a.type === 'area' || a.type === 'angle'){ a.points = a.points.map(([x, y, ...r]) => [r2(X(x)), r2(Y(y)), ...r]); return; }
+  if (a.type === 'callout'){ a.x1 = X(a.x1); a.y1 = Y(a.y1); a.x = X(a.x); a.y = Y(a.y); return; }
+  if (a.type === 'edittext') return;
+  if (a.w != null && !['text', 'stamp', 'note', 'dateseal'].includes(a.type)){ a.x = X(a.x); a.y = Y(a.y); a.w *= sx; a.h *= sy; return; }
+  const b = annBox(a);   // 文字・スタンプなど：中心の位置だけ動かす
+  moveAnn(a, X(b.x + b.w / 2) - (b.x + b.w / 2), Y(b.y + b.h / 2) - (b.y + b.h / 2));
 }
 // ミラー：左右（fx）または上下に反転する。手書き・線・面積は点ごとに折り返し、文字・画像・スタンプ・四角などは中身はそのままで位置だけ折り返す
 function flipAnn(a, horiz, c){
@@ -1151,6 +1163,7 @@ function rotAnn(a, cw, cx, cy){
   if (['rect', 'ellipse', 'cloud', 'highlight', 'whiteout', 'redact'].includes(a.type) && a.w != null){ const w = a.w; a.w = a.h; a.h = w; a.x = nx - a.w / 2; a.y = ny - a.h / 2; return; }
   moveAnn(a, nx - (b.x + b.w / 2), ny - (b.y + b.h / 2));
 }
+const STRETCHY = new Set(['ink', 'area', 'line', 'arrow', 'rect', 'ellipse', 'cloud', 'highlight', 'image', 'whiteout', 'redact', 'tape']);   // 横だけ・縦だけ伸ばせるもの
 function boxOf(list){
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   for (const a of list){ const b = annBox(a); x0 = Math.min(x0, b.x); y0 = Math.min(y0, b.y); x1 = Math.max(x1, b.x + b.w); y1 = Math.max(y1, b.y + b.h); }
@@ -1253,9 +1266,12 @@ function selMenu(p, layer, sel, b, ops){
   Object.assign(m.style, {left:left + 'px', top:top + 'px'});
 }
 // 右下のつまみをドラッグして大きさを変える（左上を基準に縦横同じ比率）
-function scaleHandle(p, layer, b, getSel){
-  const z = S.zoom, h = document.createElement('div'); h.className = 'nb-lh'; h.title = 'ドラッグで大きさを変える';
-  Object.assign(h.style, {left:(b.x + b.w) * z + 'px', top:(b.y + b.h) * z + 'px'});
+// 右辺のつまみは横だけ、下辺のつまみは縦だけ伸ばす（v1.0.90）
+function scaleHandle(p, layer, b, getSel, mode = 'xy'){
+  if (mode === 'xy' && getSel().some(a => STRETCHY.has(a.type))){ scaleHandle(p, layer, b, getSel, 'x'); scaleHandle(p, layer, b, getSel, 'y'); }
+  const z = S.zoom, h = document.createElement('div'); h.className = 'nb-lh' + (mode === 'xy' ? '' : ' ' + mode);
+  h.title = mode === 'x' ? 'ドラッグで横だけ伸ばす' : mode === 'y' ? 'ドラッグで縦だけ伸ばす' : 'ドラッグで大きさを変える';
+  Object.assign(h.style, {left:(b.x + (mode === 'y' ? b.w / 2 : b.w)) * z + 'px', top:(b.y + (mode === 'x' ? b.h / 2 : b.h)) * z + 'px'});
   h.addEventListener('pointerdown', e => {
     e.preventDefault(); e.stopPropagation();
     const pel = pageEl(p.id), sel = getSel(); if (!sel.length) return;
@@ -1263,12 +1279,13 @@ function scaleHandle(p, layer, b, getSel){
     let pushed = false, k = 1, raf = 0;
     const apply = () => {   // 大きさの反映と描き直しは 1 フレームに 1 回
       raf = 0;
-      orig.forEach(js => { const c = JSON.parse(js); scaleAnn(c, k, ox, oy); const i = p.anns.findIndex(a => a.id === c.id); if (i >= 0) p.anns[i] = c; });
+      orig.forEach(js => { const c = JSON.parse(js); if (mode === 'xy') scaleAnn(c, k, ox, oy); else scaleAnn(c, mode === 'x' ? k : 1, ox, oy, mode === 'y' ? k : 1); const i = p.anns.findIndex(a => a.id === c.id); if (i >= 0) p.anns[i] = c; });
       renderLayer(p);
     };
     const mv = ev => {
       if (ev.pointerId !== e.pointerId) return;
-      const [x, y] = ptFromEvent(ev, pel); k = Math.max(0.1, Math.max((x - ox) / w0, (y - oy) / h0));
+      const [x, y] = ptFromEvent(ev, pel);
+      k = Math.max(0.1, mode === 'x' ? (x - ox) / w0 : mode === 'y' ? (y - oy) / h0 : Math.max((x - ox) / w0, (y - oy) / h0));
       if (!pushed){ if (Math.abs(k - 1) < 0.01) return; pushUndo(); pushed = true; }
       if (!raf) raf = requestAnimationFrame(apply);
     };
