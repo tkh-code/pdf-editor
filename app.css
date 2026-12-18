@@ -434,3 +434,42 @@ body .cld-bar .ic{background:none;color:#111827;width:auto}
 .toc-act .tb[disabled]{opacity:.4}
 .toc-empty{padding:14px 12px;font-size:12px;color:var(--muted);line-height:1.6}
 .thumb .bm{color:var(--accent)}
+
+/* ===== iPad（タッチが主の端末）での使いやすさ（問い合わせ 行15）=====
+   見た目は変えず、押せる範囲だけ広げる。ボタンの中に透明な当たり（::before）を置き、ボタン本体より下に敷く
+   （z-index:-1。隣のボタンの上には重ならないので、見えているボタンを押せば必ずそのボタンになる） */
+@supports (height:100dvh){ #app{height:100dvh} }   /* Safari の下の帯の分だけ画面がはみ出してずれないように */
+#toolbar{padding-top:calc(env(safe-area-inset-top,0px) / var(--ui,1))}         /* ホーム画面から開いたとき、時計の帯の下に潜らない */
+#status{padding-bottom:calc(4px + env(safe-area-inset-bottom,0px) / var(--ui,1))}
+#toast{bottom:calc(40px + env(safe-area-inset-bottom,0px))}
+.sy-ask{top:calc(14px + env(safe-area-inset-top,0px))}
+#nbRestore{top:calc(12px + env(safe-area-inset-top,0px))}
+#cmp{padding:env(safe-area-inset-top,0px) 0 env(safe-area-inset-bottom,0px)}
+@media (pointer:coarse){
+  /* 長押しで文字の選択・コピーの吹き出し・虫眼鏡を出さない（入力欄と書き換え中の文字は除く）、ダブルタップで拡大しない、画面全体を引っぱらない */
+  html,body{overscroll-behavior:none;overflow:hidden;touch-action:manipulation}
+  body{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
+  input,textarea,[contenteditable=true],.ann .txt[contenteditable=true]{-webkit-user-select:text;user-select:text;-webkit-touch-callout:default}
+  input[type=checkbox],input[type=radio],input[type=range],input[type=color],select{-webkit-user-select:none;user-select:none}
+  #viewer,#thumbs,#tocList,#props,#empty,.pgvBody,#cmpBody{overscroll-behavior:contain}
+  /* 押せる範囲を 44px に */
+  .bar1,#tools,.tbx-fly,#moreMenu,#sideTabs,#sideHead,#tocHead,#tocList,.toc-act,#props,#status,#tabBar,#tabBar .tab,#findBar,#toolbar>#penBar,#penBar,.nb-lmenu,#lyPop,.menu,#syncPop,.lib-item,.lib-folders,.wel-libbar,.pgvHead,.pgvFoot,.pgvTh,#cmpBar,#empty,dialog{isolation:isolate}
+  /* （.pgvBm・#lyPop .ly-close はもとから absolute なので触らない） */
+  .tb,#stNav button,#findBar button,.sy-x,.props-layer .ly-b,.props-layer .ly-name,#tabBar .tab button,
+  .nb-lmenu>button,.nb-dashb,.nb-sw,.nb-wd,.nb-fav,.nb-tx,.lib-ops button,.lib-fdops button,.lib-fd,.pgvMore,.pgvClose,#cmpBar button,.menu button,dialog .btns button,dialog .r button{position:relative}
+  .tb::before,#stNav button::before,#findBar button::before,.sy-x::before,#lyPop .ly-close::before,.props-layer .ly-b::before,.props-layer .ly-name::before,#tabBar .tab button::before,
+  .nb-lmenu>button::before,.nb-dashb::before,.nb-sw::before,.nb-wd::before,.nb-fav::before,.nb-tx::before,.lib-ops button::before,.lib-fdops button::before,.lib-fd::before,.pgvMore::before,.pgvBm::before,.pgvClose::before,#cmpBar button::before,.menu button::before,dialog .btns button::before,dialog .r button::before{
+    content:"";position:absolute;z-index:-1;left:50%;top:50%;width:max(100%,44px);height:max(100%,44px);transform:translate(-50%,-50%)}
+  /* 線の端・大きさのつまみも指でつかみやすく（見た目はそのまま） */
+  .h::before{content:"";position:absolute;left:50%;top:50%;width:34px;height:34px;transform:translate(-50%,-50%)}
+  #props input[type=checkbox],#lyPop input[type=checkbox]{width:18px;height:18px}
+  /* メニューの行は 44px（並んだ行どうしは当たりを重ねられないので、行の高さで取る） */
+  #moreMenu .tb,#tbox .tbx-fly .tb,.menu button,.pgvMenu button{min-height:44px}
+  /* 行が詰まっていて当たりを広げきれない所だけ、ボタンを少し大きく */
+  #sideHead{gap:6px}
+  #sideHead .tb{min-height:34px;min-width:36px;justify-content:center}
+  #stNav{gap:6px}
+  #stNav button{min-width:30px;min-height:26px}
+  /* 縦向きなどで色・太さの帯が入りきらないときは、並びはそのままで 2 段に折り返す（隠れた右側に気づけないため） */
+  #toolbar>#penBar{flex-wrap:wrap;height:auto;min-height:50px;row-gap:4px;padding-top:4px;padding-bottom:4px}
+}
