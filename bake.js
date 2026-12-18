@@ -86,7 +86,7 @@ IK.slot = (pel, key, kind) => {
   if (!s){
     const div = document.createElement('div'); div.className = 'nb-ink' + (kind === 'hl' ? ' hl' : ''); div.dataset.k = key;
     s = {key, kind, div, pel, d: null, j: null, v: null, list: [], tok: 0, vtok: 0, W: 0, H: 0, byc: false};
-    m.set(key, s); act.add(pel);
+    m.set(key, s); act.add(pel); unstash(s);
   }
   return s;
 };
@@ -94,7 +94,27 @@ function freeSlot(s){
   s.tok++; s.vtok++; clearTimeout(s.vT);
   if (s.d){ zcv(s.d.cv); s.d = null; } if (s.j){ zcv(s.j.cv); s.j = null; } dropView(s);
 }
-function freePage(pel){ if (!pel._ik) return; for (const s of pel._ik.values()){ freeSlot(s); s.div.remove(); } pel._ik = null; act.delete(pel); }
+// 手放したページの書き込みの絵は、置き場に残しておき、戻ったらそのまま使う（v1.0.97：前は描き直していて、戻ったページの書き込みが一瞬消えていた）。
+// 置き場はページ id × slot の鍵。線の並び（ents）も残すので、離れている間に変わった線だけ描き直せる
+const STASH = new Map(); let stashPx = 0;
+const STASH_CAP = matchMedia('(pointer:coarse)').matches ? 24e6 : 120e6;
+IK.stash = STASH;
+function stashSlot(s){
+  const D = s.d; if (!D || !D.done || !D.cv.width || !s.pel.dataset.pid) return false;
+  const k = s.pel.dataset.pid + '' + s.key, o = STASH.get(k);
+  if (o){ stashPx -= o.px; zcv(o.T.cv); STASH.delete(k); }
+  D.cv.remove(); const px = D.cv.width * D.cv.height;
+  STASH.set(k, {T: D, byc: s.byc, px}); stashPx += px; s.d = null;
+  while (stashPx > STASH_CAP && STASH.size){ const [k0, o0] = STASH.entries().next().value; STASH.delete(k0); stashPx -= o0.px; zcv(o0.T.cv); }
+  return true;
+}
+function unstash(s){
+  const k = s.pel.dataset.pid + '' + s.key, o = STASH.get(k); if (!o) return;
+  STASH.delete(k); stashPx -= o.px;
+  if (!o.T.cv.width) return;
+  s.d = o.T; s.byc = o.byc; s.div.insertBefore(o.T.cv, s.div.firstChild);
+}
+function freePage(pel){ if (!pel._ik) return; for (const s of pel._ik.values()){ stashSlot(s); freeSlot(s); s.div.remove(); } pel._ik = null; act.delete(pel); pel._ldirty = true; }
 // 大きさ：画面と同じ細かさ（上限を超えるときは小さく作って引き伸ばし、上に view を重ねる）
 function sizeFor(W, H){
   const z = S.zoom, k = Math.min(z * dpr(), Math.sqrt(MAXPX / (W * H)));
@@ -252,6 +272,7 @@ async function makeView(s){
     if (i < E.length) await sleep(0);
   }
   if (tok !== s.vtok || s.d !== D || S.zoom !== z){ cancel(); return; }
+  s.vr = tok;   // 描き上がって出番待ち（detail.js が PDF の細かい絵を待たせるのをやめる合図）
   const put = () => {   // PDF の細かい絵（detail.js）と同じコマで出す
     if (tok !== s.vtok || s.d !== D || S.zoom !== z){ zcv(cv); return; }
     if (s.v) zcv(s.v.cv);
@@ -261,6 +282,18 @@ async function makeView(s){
 }
 function viewSoon(s, ms){ clearTimeout(s.vT); s.vT = setTimeout(() => { s.vT = 0; makeView(s); }, ms ?? 200); }
 IK.view = pel => { for (const s of slotsOf(pel)) makeView(s); };
+// このページで、書き込みの細かい絵がまだ出ていない（これから出る）か（v1.0.97）。detail.js は PDF の細かい絵を出す前にこれを待つ
+// （前は PDF の細かい絵が先に出て、書き込みの細かい絵が 0.1〜0.5 秒遅れて出ることがあった）
+IK.ivPending = pel => {
+  for (const s of slotsOf(pel)){
+    if (!s.list.length || !s.d || !s.div.parentNode) continue;
+    if (sizeFor(s.W, s.H).fit) continue;
+    if (s.v && s.v.done) continue;
+    if (s.vr === s.vtok) continue;
+    return true;
+  }
+  return false;
+};
 
 // ---- 書き足した 1 本（renderLayer の近道）：いちばん上に来る線なら、その slot に描き足すだけ ----
 IK.addOne = (p, pel, a, key) => {

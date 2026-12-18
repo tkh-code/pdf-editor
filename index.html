@@ -2,13 +2,13 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<script>if (/[?&]debug=1(&|$)/.test(location.search)) document.write('<script src="debug.js?v=20261212b"><\/script>');</script>
+<script>if (/[?&]debug=1(&|$)/.test(location.search)) document.write('<script src="debug.js?v=20261212c"><\/script>');</script>
 <title>very goodnote — PDF 書き込み・PC と iPad で同時編集</title>
 <link rel="icon" href="favicon.ico?v=pp2"><link rel="apple-touch-icon" href="icon_192.png?v=pp2">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="very goodnote"><meta name="apple-mobile-web-app-status-bar-style" content="default"><meta name="theme-color" content="#ffffff">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="notebook.css?v=20261212b">
+<link rel="stylesheet" href="notebook.css?v=20261212c">
 <style>
 @font-face{font-family:"PE Gothic";src:url(fonts/BIZUDPGothic-Regular.ttf) format("truetype");font-weight:400;font-display:swap}
 @font-face{font-family:"PE Gothic";src:url(fonts/BIZUDPGothic-Bold.ttf) format("truetype");font-weight:700;font-display:swap}
@@ -191,7 +191,7 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
 #dwSetup summary{cursor:pointer;color:var(--sel)}
 #dwSetup ol{margin:6px 0 0;padding-left:20px;line-height:1.7}
 </style>
-<link rel="stylesheet" href="app.css?v=20261212b">
+<link rel="stylesheet" href="app.css?v=20261212c">
 </head>
 <body>
 <div id="app">
@@ -434,8 +434,8 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
 
 <script>
 'use strict';
-const APP_VER = '20261212b';
-const APP_INFO = {ver:'v1.0.96', date:'2026-12-19 01:19'};   // 公開のたびにバージョンと更新日時を上げる
+const APP_VER = '20261212c';
+const APP_INFO = {ver:'v1.0.97', date:'2026-12-19 02:12'};   // 公開のたびにバージョンと更新日時を上げる
 // ボタン・パネルの大きさ（端末ごと）。PC は既定で少し小さく
 (function(){ const def = matchMedia('(pointer:coarse)').matches ? '1' : '0.85';
   const set = v => { document.documentElement.style.setProperty('--ui', v); try{ localStorage.setItem('margin.ui', v); }catch(e){} };
@@ -661,9 +661,162 @@ function pageCanvas(p, scale, want){
   pr.job = job; cvWait.set(key, pr); rq.push(job); rqPump();
   return pr;
 }
+// ページの絵の置き場（v1.0.97）：描いた canvas は画面から外れても捨てずに置いておき、戻ったらそのまま出す（遠くから戻ったページの描き直し・ぼやけをなくす）。
+// 置き場の画素数が上限を超えたら、使っていない古いものから canvas を手放し、PNG に縮めた控え（picw.js で画面とは別に作る）だけ残す。
+// 控えはページが画面に近づいたら先に戻しておく（見えたときにはもう出せる）。
+// v1.0.96 では同じ絵を 2 回はめ込むと、出している絵を自分で消して PDF が見えなくなっていた（picShow で同じ絵なら何もしない）
+const PIC_COARSE = matchMedia('(pointer:coarse)').matches;
+const PIC = {m: new Map(), px: 0, cap: PIC_COARSE ? 64e6 : 200e6, z: new Map(), zb: 0, zcap: PIC_COARSE ? 160e6 : 600e6,
+  encQ: [], encRun: 0, dec: new Map(), w: null, id: 0, cb: new Map(),
+  ok: typeof OffscreenCanvas === 'function' && typeof createImageBitmap === 'function' && 'convertToBlob' in OffscreenCanvas.prototype,
+  st: {hit: 0, near: 0, dec: 0, render: 0, evict: 0, enc: 0, encMs: 0, encMain: 0, decMs: 0}};
+window.PIC = PIC;
+const picBase = key => key.split('|').filter((s, i) => i !== 3).join('|');   // 細かさ以外が同じ＝同じページ
+const picScale = key => +key.split('|')[3];
+const picBusy = () => { const N = (window.NBX && NBX.NB) || {}; return !!(N.pinch || N.pan || N.stroke || window.ZP || (N.touches && N.touches.size)); };
+function picW(op, data, tr){
+  if (PIC.w === null){ try { PIC.w = new Worker('picw.js?v=' + APP_VER); PIC.w.onmessage = e => { const f = PIC.cb.get(e.data.id); PIC.cb.delete(e.data.id); f && f(e.data); }; } catch (e){ PIC.w = false; } }
+  if (!PIC.w) return Promise.reject(new Error('no worker'));
+  const id = ++PIC.id;
+  return new Promise((res, rej) => { PIC.cb.set(id, d => d.err ? rej(new Error(d.err)) : res(d)); PIC.w.postMessage(Object.assign({id, op}, data), tr || []); });
+}
+function picPut(key, cv){
+  const e = PIC.m.get(key);
+  if (e && e.cv === cv){ e.t = performance.now(); return; }
+  if (e){ PIC.px -= e.px; if (!e.cv.isConnected) zeroCv(e.cv); }
+  cv.dataset.key = key;
+  PIC.m.set(key, {cv, t: performance.now(), px: cv.width * cv.height, pin: performance.now()});
+  PIC.px += cv.width * cv.height;
+  if (!PIC.z.has(key)) picEncSoon(key);
+  picPvSoon(key);
+  picTrim();
+}
+// 下絵（v1.0.97）：どのページにも小さい絵（25 万画素まで）を残しておき、置き場にも控えにもないページへ一気に飛んだときに、
+// 描き上がるまで真っ白にせずに見せる。描いた絵を縮めて作る（GPU で数 ms）
+const PV_PX = 25e4, PV_CAP = PIC_COARSE ? 2.5e7 : 6e7;
+PIC.pv = new Map(); PIC.pvPx = 0;
+// 下絵づくりは手が止まっているときに（WebKit では 1 枚 20〜30ms かかることがある）
+PIC.pvQ = [];
+function picPvSoon(key){ if (!PIC.pvQ.includes(key)) PIC.pvQ.push(key); clearTimeout(PIC.pvT); PIC.pvT = setTimeout(picPvPump, 300); }
+function picPvPump(){
+  if (!picIdle()){ clearTimeout(PIC.pvT); PIC.pvT = setTimeout(picPvPump, 300); return; }
+  const key = PIC.pvQ.pop(); if (!key) return;
+  const e = PIC.m.get(key); if (e && e.cv.width && !(PIC.pvSlow && e.cv.width * e.cv.height > 2e6)) picPreview(key, e.cv);
+  if (PIC.pvQ.length) PIC.pvT = setTimeout(picPvPump, 16);
+}
+function picPreview(key, cv){
+  const b = picBase(key), o = PIC.pv.get(b), k = Math.min(1, Math.sqrt(PV_PX / (cv.width * cv.height || 1)));
+  const w = Math.max(1, Math.round(cv.width * k)), h = Math.max(1, Math.round(cv.height * k));
+  if (o && o.width >= w) return;
+  const t0 = performance.now();
+  const c = document.createElement('canvas'); c.width = w; c.height = h; c._pv = b;
+  const g = c.getContext('2d', {alpha: false}); g.imageSmoothingQuality = 'medium'; g.drawImage(cv, 0, 0, w, h);
+  const dt = performance.now() - t0; PIC.st.pvMs = (PIC.st.pvMs || 0) + dt;
+  if (dt > 40 && cv.width * cv.height > 2e6) PIC.pvSlow = 1;   // この端末では縮めるのが遅い：大きな絵からは作らない
+  if (o){ PIC.pvPx -= o.width * o.height; PIC.pv.delete(b); if (!o.isConnected) o.width = o.height = 0; }
+  PIC.pv.set(b, c); PIC.pvPx += w * h;
+  while (PIC.pvPx > PV_CAP && PIC.pv.size){ const [k0, c0] = PIC.pv.entries().next().value; PIC.pv.delete(k0); PIC.pvPx -= c0.width * c0.height; if (!c0.isConnected) c0.width = c0.height = 0; }
+}
+// 置き場から出す（画面に出ているもの・出す直前のものは手放さない）
+function picTrim(){
+  const now = performance.now(), live = s => s === 'blank' || (typeof PJ === 'object' && PJ.src.has(s));
+  for (const [k, e] of PIC.m) if (!live(k.split('|')[0]) && !e.cv.isConnected){ PIC.m.delete(k); PIC.px -= e.px; zeroCv(e.cv); }
+  for (const [k, z] of PIC.z) if (!live(k.split('|')[0])){ PIC.zb -= z.blob.size; PIC.z.delete(k); }
+  if (PIC.px > PIC.cap){
+    const ls = [...PIC.m].filter(([k, e]) => !e.cv.isConnected && now - e.pin > 3000).sort((a, b) => a[1].t - b[1].t);
+    for (const [k, e] of ls){
+      if (PIC.px <= PIC.cap) break;
+      if (!PIC.z.has(k) && PIC.ok && PIC.px <= PIC.cap * 1.3) continue;   // 控えができるまで少し待つ（上限を 3 割超えたら控えなしでも手放す）
+      PIC.m.delete(k); PIC.px -= e.px; zeroCv(e.cv); PIC.st.evict++;
+    }
+  }
+  if (PIC.zb > PIC.zcap){
+    const ls = [...PIC.z].sort((a, b) => a[1].t - b[1].t);
+    for (const [k, z] of ls){ if (PIC.zb <= PIC.zcap) break; PIC.zb -= z.blob.size; PIC.z.delete(k); }
+  }
+}
+// 手が止まって 1 秒たち、描いているものもないとき（控え・下絵づくりは、拡大やスクロールの直後の描き直しとぶつけない。
+// 裏の流れでも CPU を取り合い、拡大のあとのくっきりが 0.25→0.8 秒に遅れた）
+PIC.act = 0;
+for (const ev of ['scroll', 'wheel', 'pointerdown', 'pointermove', 'touchmove']) viewer.addEventListener(ev, () => { PIC.act = performance.now(); }, {passive: true, capture: true});
+const picIdle = () => !picBusy() && !rqRun && !rq.length && performance.now() - PIC.act > 1000 && !(window.DETAIL && DETAIL.tasks && DETAIL.tasks.size) && !(window.NBAKE && NBAKE.busy && NBAKE.busy());
+// PNG の控えを作る：手が止まっているときに 1 枚ずつ
+function picEncSoon(key){ if (!PIC.ok) return; if (!PIC.encQ.includes(key)) PIC.encQ.push(key); picEncPump(); }
+function picEncPump(){
+  if (!PIC.ok){ PIC.encQ.length = 0; return; }
+  if (PIC.encRun || !PIC.encQ.length) return;
+  if (!picIdle()){ clearTimeout(PIC.encT); PIC.encT = setTimeout(picEncPump, 400); return; }
+  const key = PIC.encQ.pop(), e = PIC.m.get(key);   // 新しいものから
+  if (!e || PIC.z.has(key) || !e.cv.width){ picEncPump(); return; }
+  if (PIC.rate === undefined){ picProbe().then(() => picEncPump()); return; }
+  if (PIC.rate * e.cv.width * e.cv.height / 1e6 > 25){ PIC.encQ.length = 0; return; }   // この端末では写すのに時間がかかり画面が止まる：控えは作らない
+  PIC.encRun = 1; const t0 = performance.now();
+  createImageBitmap(e.cv).then(bm => { const dt = performance.now() - t0; PIC.st.encMain += dt; if (PIC.rate) PIC.rate = Math.max(PIC.rate, dt / (e.cv.width * e.cv.height / 1e6 || 1)); return picW('enc', {bm}, [bm]); }).then(d => {
+    PIC.z.set(key, {blob: d.blob, t: performance.now()}); PIC.zb += d.blob.size; PIC.st.enc++; PIC.st.encMs += performance.now() - t0; picTrim();
+  }).catch(err => { if (/no worker|OffscreenCanvas|convertToBlob|not supported/i.test(String(err))) PIC.ok = false; })
+    .finally(() => { PIC.encRun = 0; setTimeout(picEncPump, 30); });
+}
+// 写す速さを小さな絵で測る（WebKit では canvas → ImageBitmap の写しが画面の流れで行われ、1,200 万画素で約 1 秒止まった。Chromium は数 ms）
+function picProbe(){
+  if (PIC.probe) return PIC.probe;
+  return PIC.probe = (async () => {
+    PIC.encRun = 1;
+    if (/Chrome\//.test(navigator.userAgent) && !/CriOS|EdgiOS/.test(navigator.userAgent)){   // Chromium は写しを画面の流れの外で行う（待ち時間は止まりではない）
+      await picW('enc', {bm: await createImageBitmap(new ImageData(4, 4))}).catch(e => { PIC.ok = false; });
+      PIC.rate = 0; PIC.encRun = 0; PIC.st.rate = 0; return;
+    }
+    try {
+      const c = document.createElement('canvas'); c.width = c.height = 1000; const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, 1000, 1000); g.strokeRect(10, 10, 900, 900);
+      const t0 = performance.now(), bm = await createImageBitmap(c); PIC.rate = performance.now() - t0; bm.close(); c.width = c.height = 0;   // 100 万画素あたりの ms
+      await picW('enc', {bm: await createImageBitmap(new ImageData(4, 4))}).catch(e => { PIC.ok = false; });   // 別の流れで PNG にできるか
+    } catch (e){ PIC.ok = false; PIC.rate = 1e9; }
+    PIC.encRun = 0; PIC.st.rate = PIC.rate;
+  })();
+}
+// 控えから戻す（画面とは別の流れで PNG を開き、ImageBitmap をそのまま canvas に渡す）
+function picDec(key){
+  const w = PIC.dec.get(key); if (w) return w;
+  const z = PIC.z.get(key); if (!z) return Promise.reject(new Error('none'));
+  z.t = performance.now(); const t0 = performance.now();
+  const pr = picW('dec', {blob: z.blob}).then(d => {
+    const bm = d.bm, e = PIC.m.get(key); if (e){ bm.close(); return e.cv; }
+    const cv = document.createElement('canvas'); cv.width = bm.width; cv.height = bm.height;
+    const br = cv.getContext('bitmaprenderer');
+    if (br) br.transferFromImageBitmap(bm); else { cv.getContext('2d').drawImage(bm, 0, 0); bm.close(); }
+    PIC.st.dec++; PIC.st.decMs += performance.now() - t0;
+    picPut(key, cv); return cv;
+  });
+  pr.finally(() => PIC.dec.delete(key)).catch(() => {});
+  PIC.dec.set(key, pr); return pr;
+}
+// すぐ出せる絵：同じ細かさ、または少し細かい（2.5 倍まで。縮小して出してもくっきり）もの
+function picNear(key, exactOnly){
+  const e = PIC.m.get(key); if (e) return e;
+  if (exactOnly) return null;
+  const b = picBase(key), s = picScale(key); let best = null, bs = 0;
+  for (const [k, x] of PIC.m){ if (!x.cv.width || picBase(k) !== b) continue; const sk = picScale(k); if (sk >= s * 0.999 && sk <= s * 2.5 && (!best || sk < bs)){ best = x; bs = sk; } }
+  return best;
+}
+// とりあえず出す絵（細かさは問わず、いちばん細かいもの）
+function picAny(key){
+  const b = picBase(key); let best = null;
+  for (const [k, x] of PIC.m){ if (x.cv.width && picBase(k) === b && (!best || x.px > best.px)) best = x; }
+  return best;
+}
 const zeroCv = c => { if (c){ c.remove(); c.width = c.height = 0; } };
 function pageCv(el){ return el.querySelector(':scope > canvas.pgc'); }
-function dropPage(el){ const img = el.querySelector(':scope > img'); zeroCv(pageCv(el)); if (img){ img.removeAttribute('src'); img.dataset.key = ''; } }
+// 外した絵は、置き場にあれば残し、なければ手放す
+function picRelease(c){ if (!c) return; c.remove(); if (c._pv){ if (PIC.pv.get(c._pv) !== c) c.width = c.height = 0; return; } const e = PIC.m.get(c.dataset.key); if (!e || e.cv !== c) c.width = c.height = 0; }
+function picShow(el, img, cv){
+  const old = pageCv(el); if (old === cv || !cv.width) return;
+  if (cv.parentElement) cv.remove();
+  cv.className = 'pgc';
+  if (old) old.replaceWith(cv); else img.after(cv);
+  picRelease(old);
+  const e = !cv._pv && PIC.m.get(cv.dataset.key); if (e && e.cv === cv) e.t = performance.now();
+  el.dispatchEvent(new Event('pgc'));
+}
+function dropPage(el){ const img = el.querySelector(':scope > img'); picRelease(pageCv(el)); if (img){ img.removeAttribute('src'); img.dataset.key = ''; } }
 // PDF と書き込みの絵を同じコマで入れ替える（v1.0.96）：拡大のあと、PDF だけ・書き込みだけ先にくっきりして、ずれて見えていた。
 // 組は「ページの絵(pdf)と書き込みの絵(ink)」「細かい絵：PDF(dt)と書き込み(iv)」。描き始めに PAGEEXP、描き終わりに PAGESWAP（入れ替えの関数を渡す）、
 // やめたら PAGECANCEL。組の相手が描き終わるまで待ち、そろったら同じコマで入れ替える。待つのは最長 GATE_MS まで
@@ -686,18 +839,35 @@ window.PAGESWAP = (el, kind, put) => {
 function loadPage(el, p, scale){
   const img = el.querySelector(':scope > img'); if (!img) return;
   if (!(p.src === 'blank' || (typeof PJ === 'object' && PJ.src.has(p.src)))) return loadImg(img, p, scale);   // PDF.js で開けないもの（Python で開いたもの）は今までどおり
-  const key = renderKey(p, scale); if (img.dataset.key === key) return;
-  img.dataset.key = key; PAGEEXP(el, 'pdf');
-  pageCanvas(p, scale, () => img.dataset.key === key && img.isConnected).then(cv => {
-    if (img.dataset.key !== key || !img.isConnected){ zeroCv(cv); PAGECANCEL(el, 'pdf'); return; }
-    cv.className = 'pgc'; cv.dataset.key = key;
-    const put = () => {
-      if (img.dataset.key !== key || !img.isConnected){ zeroCv(cv); return; }
-      const old = pageCv(el); if (old) old.replaceWith(cv); else img.after(cv); zeroCv(old);
-      el.dispatchEvent(new Event('pgc'));
-    };
-    PAGESWAP(el, 'pdf', put);
-  }).catch(() => PAGECANCEL(el, 'pdf'));
+  const key = renderKey(p, scale), cur = pageCv(el);
+  if (img.dataset.key === key && (el._pgcWait || (cur && cur.width && !cur._pv))) return;
+  img.dataset.key = key;
+  const ok = () => img.dataset.key === key && img.isConnected;
+  // 置き場にある：何も出ていなければすぐ出す。出ている絵と細かさが違う（拡大縮小のあと）なら書き込みと同じコマで入れ替える
+  const hit = picNear(key);
+  if (hit){
+    hit.pin = performance.now(); PIC.st.hit++; el._pgcWait = null;
+    if (!cur || !cur.width || cur._pv || cur === hit.cv){ picShow(el, img, hit.cv); return; }
+    PAGEEXP(el, 'pdf'); PAGESWAP(el, 'pdf', () => { if (ok()) picShow(el, img, hit.cv); });
+    return;
+  }
+  // 何も出ていなければ、細かさが違っても置き場の絵をまず出す（真っ白にしない）
+  if (!cur || !cur.width || cur._pv){
+    const a = picAny(key);
+    if (a){ a.pin = performance.now(); picShow(el, img, a.cv); PIC.st.near++; }
+    else { const pv = PIC.pv.get(picBase(key)); if (pv && pv.width){ picShow(el, img, pv); PIC.st.pv = (PIC.st.pv || 0) + 1; } }
+  }
+  const tok = el._pgcWait = {};
+  PAGEEXP(el, 'pdf');
+  const fin = () => { if (el._pgcWait === tok) el._pgcWait = null; };
+  const done = cv => {
+    fin();
+    if (!ok()){ PAGECANCEL(el, 'pdf'); return; }
+    const e = PIC.m.get(key); if (e) e.pin = performance.now();
+    PAGESWAP(el, 'pdf', () => { if (ok()) picShow(el, img, cv); });
+  };
+  const render = () => { PIC.st.render++; return pageCanvas(p, scale, ok).then(cv => { picPut(key, cv); return cv; }); };
+  (PIC.z.has(key) ? picDec(key).catch(render) : render()).then(done, () => { fin(); PAGECANCEL(el, 'pdf'); if (img.dataset.key === key && (!pageCv(el) || pageCv(el)._pv)) img.dataset.key = ''; });
 }
 function loadImg(img, p, scale){
   const key = renderKey(p, scale); if (img.dataset.key === key) return;
@@ -997,14 +1167,14 @@ function renderPages(){
       loadPage(el, p, Math.min(4, S.zoom * (window.devicePixelRatio||1)));
       if (SPAN_T(S.tool)) loadSpans(p, el);
     } else { const img = el.querySelector('img'); if (img && !img.getAttribute('src') && !pageCv(el)) img.dataset.key = ''; }   // 描く前に通り過ぎたページは描かない
-  }), {root: viewer, rootMargin: '800px'});
+  }), {root: viewer, rootMargin: '800px'});   // 描くのはこの範囲（広げると iPad で描く量が増えて止まった）。置き場・控えの先出しは nearNow で広めに
   // 画面から遠く離れたページの画像は手放す（多いページを拡大して見ていくと、画像がたまって iPad が重くなり止まる。v1.0.66）
   farObs?.disconnect();
   farObs = new IntersectionObserver(es => es.forEach(e => {
     if (e.isIntersecting) return;
     dropPage(e.target);
-    const ly = e.target.querySelector('.layer'); e.target._near = false; if (ly && ly.firstChild){ ly.replaceChildren(); e.target._ldirty = true; }   // 遠いページの書き込みの要素も手放す
-  }), {root: viewer, rootMargin: '2400px'});
+    const ly = e.target.querySelector('.layer'); e.target._near = false; if (ly){ if (ly.firstChild) ly.replaceChildren(); e.target._ldirty = true; }   // 遠いページの書き込みの要素も手放す。描き直しの印は必ず付ける（bake.js が先に canvas を外すと空に見えて印が付かず、戻っても書き込みが出なかった。v1.0.97）
+  }), {root: viewer, rootMargin: Math.max(2400, Math.round(viewer.clientHeight * 3)) + 'px'});   // 外した絵は置き場に残る（v1.0.97）
   S.pages.forEach((p, i) => {
     const [w,h] = vis(p);
     const el = document.createElement('div');
@@ -1018,9 +1188,48 @@ function renderPages(){
   viewer.scrollTop = keepTop;
   $('#zoomLabel').textContent = Math.round(S.zoom*100) + '%';
 }
+// スクロールしたその場で、画面に入るページの絵・書き込みを出す（v1.0.97）。IntersectionObserver は描いたあとのコマで知らせてくるので、
+// 一気に飛んだときに 1 コマ白いページが見えていた。置き場にある絵ならこのコマで出せる
+function nearNow(){
+  const els = pagesEl.children, n = els.length; if (!n) return;
+  const top = viewer.scrollTop - 200, bot = viewer.scrollTop + viewer.clientHeight + 200;
+  picAhead();
+  let lo = 0, hi = n - 1;
+  while (lo < hi){ const m = (lo + hi) >> 1, e = els[m]; if (e.offsetTop + e.offsetHeight < top) lo = m + 1; else hi = m; }
+  for (let i = lo; i < n; i++){
+    const el = els[i]; if (el.offsetTop > bot) break;
+    if (!el.classList.contains('page')) continue;
+    const p = pageById(el.dataset.pid); if (!p) continue;
+    if (!el._near) el._near = true;
+    if (el._ldirty){ el._ldirty = false; renderLayer(p, el); }
+    if (!pageCv(el) && !el.querySelector(':scope > img[src]')) loadPage(el, p, Math.min(4, S.zoom * (window.devicePixelRatio||1)));
+  }
+}
+viewer.addEventListener('scroll', nearNow, {passive: true});
+// 置き場の絵・控えを先に出しておく（画面 1.5 枚分先まで）。描き直しはしない（それは 800px の範囲の pageObs）
+let aheadT = 0;
+function picAhead(){
+  if (aheadT) return;
+  aheadT = setTimeout(() => {
+    aheadT = 0;
+    const els = pagesEl.children, n = els.length; if (!n) return;
+    const m = Math.max(1200, viewer.clientHeight * 1.5), top = viewer.scrollTop - m, bot = viewer.scrollTop + viewer.clientHeight + m;
+    const sc = Math.min(4, S.zoom * (window.devicePixelRatio||1));
+    let lo = 0, hi = n - 1;
+    while (lo < hi){ const k = (lo + hi) >> 1, e = els[k]; if (e.offsetTop + e.offsetHeight < top) lo = k + 1; else hi = k; }
+    for (let i = lo; i < n; i++){
+      const el = els[i]; if (el.offsetTop > bot) break;
+      if (!el.classList.contains('page') || pageCv(el)) continue;
+      const p = pageById(el.dataset.pid); if (!p || !(p.src === 'blank' || (typeof PJ === 'object' && PJ.src.has(p.src)))) continue;
+      const key = renderKey(p, sc);
+      if (picNear(key) || PIC.z.has(key)) loadPage(el, p, sc);   // 置き場にある・控えがある（別の流れで戻す）ときだけ
+    }
+  }, 50);
+}
 // 拡大縮小：ページを作り直さず大きさだけ変える（古い画像を引き伸ばして見せ、止まってから細かく描き直す）
 let zoomT = 0;
 function zoomPages(){
+  PIC.act = performance.now();
   const els = pagesEl.querySelectorAll('.page');
   if (SPAN_T(S.tool) || els.length !== S.pages.length || S.pages.some((p, i) => els[i].dataset.pid !== p.id)){ renderPages(); return; }
   const z = S.zoom;
@@ -3227,16 +3436,16 @@ setTool('select'); updateButtons();
 
 setTimeout(() => fontReady('gothic'), 3000);   // 4.5MB あるので、起動の邪魔をしないよう後で読む（使う直前にも読む）
 </script>
-<script src="notebook.js?v=20261212b"></script>
-<script src="sync.js?v=20261212b"></script>
-<script src="support.js?v=20261212b"></script>
-<script src="extras.js?v=20261212b"></script>
-<script src="cloud.js?v=20261212b"></script>
-<script src="bake.js?v=20261212b"></script>
-<script src="detail.js?v=20261212b"></script>
-<script src="pgview.js?v=20261212b"></script>
-<script src="toolbox.js?v=20261212b"></script>
-<script>if (window.VGN_HOST >= 2 && window.chrome && chrome.webview) document.write('<script src="winapp.js?v=20261212b"><\/script>');   // Windows アプリ（exe 2 版以降）とのつなぎ
+<script src="notebook.js?v=20261212c"></script>
+<script src="sync.js?v=20261212c"></script>
+<script src="support.js?v=20261212c"></script>
+<script src="extras.js?v=20261212c"></script>
+<script src="cloud.js?v=20261212c"></script>
+<script src="bake.js?v=20261212c"></script>
+<script src="detail.js?v=20261212c"></script>
+<script src="pgview.js?v=20261212c"></script>
+<script src="toolbox.js?v=20261212c"></script>
+<script>if (window.VGN_HOST >= 2 && window.chrome && chrome.webview) document.write('<script src="winapp.js?v=20261212c"><\/script>');   // Windows アプリ（exe 2 版以降）とのつなぎ
 // 古い Windows アプリ（exe 1 版：自分では新しくならない）には、1 日 1 回だけ入れ直しの案内を出す
 else if (window.chrome && chrome.webview && !window.VGN_HOST && window === top) setTimeout(() => { try {
   const k = 'vgn.oldexe.' + new Date().toISOString().slice(0, 10); if (localStorage.getItem(k)) return; localStorage.setItem(k, '1');

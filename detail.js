@@ -48,6 +48,12 @@ async function paint(el, p, job){
     el.insertBefore(cv, el.querySelector(':scope > .layer'));
     drop(el); el._dt = cv; D.n++;
   };
+  // 書き込みの細かい絵がこれから出るなら、描き上がるまで待ってから入れ替えに出す（同じコマで出すため。待つのは最長 1.2 秒）
+  const t0 = performance.now();
+  while (window.NBAKE && NBAKE.ivPending && NBAKE.ivPending(el) && performance.now() - t0 < 1200){
+    await new Promise(r => requestAnimationFrame(r));
+    if (job !== D.job || !el.isConnected || S.zoom !== z){ cv.width = cv.height = 0; cancel(); return; }
+  }
   window.PAGESWAP ? PAGESWAP(el, 'dt', put) : put();
 }
 
