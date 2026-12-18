@@ -1310,13 +1310,48 @@ function scaleHandle(p, layer, b, getSel, mode = 'xy'){
   });
   layer.appendChild(h);
 }
+// 直線（角度ロック・「直線に」で 2 点になったペンの線）の両端のつまみ（問い合わせ 行18）。
+// 端だけを動かす。線の点を書き換えて描き直すだけで、ペンの描き方は使わない。角度ロック中か Shift で水平・鉛直・45°
+function endHandles(p, layer, a){
+  const z = S.zoom;
+  a.points.forEach((pt, k) => {
+    const h = document.createElement('div'); h.className = 'nb-lh ep'; h.title = 'ドラッグで線の端を動かす（伸ばす・縮める）';
+    Object.assign(h.style, {left:pt[0] * z + 'px', top:pt[1] * z + 'px'});
+    h.addEventListener('pointerdown', e => {
+      e.preventDefault(); e.stopPropagation();
+      const pel = pageEl(p.id); if (!pel) return;
+      let pushed = false, raf = 0;
+      const mv = ev => {
+        if (ev.pointerId !== e.pointerId) return;
+        let [x, y] = ptFromEvent(ev, pel);
+        const o = a.points[1 - k];
+        if (S.angleLock || ev.shiftKey) [x, y] = lockAng(o[0], o[1], x, y);
+        if (!pushed){ if (Math.hypot(x - a.points[k][0], y - a.points[k][1]) * S.zoom < 2) return; pushUndo(); pushed = true; }
+        const pts = a.points.map(q => q.slice()); pts[k] = [Math.round(x * 100) / 100, Math.round(y * 100) / 100, ...a.points[k].slice(2)];
+        a.points = pts;   // 新しい配列にする（大きさの計算の使い回しを外すため）
+        if (!raf) raf = requestAnimationFrame(() => { raf = 0; renderLayer(p); });
+      };
+      const up = ev => {
+        if (ev.pointerId !== e.pointerId) return;
+        removeEventListener('pointermove', mv); removeEventListener('pointerup', up); removeEventListener('pointercancel', up);
+        if (raf){ cancelAnimationFrame(raf); raf = 0; renderLayer(p); }
+        NB.penActive = false;
+        if (pushed){ S.dirty = true; renderThumbBadge(p); updateButtons(); renderProps(); }
+      };
+      NB.penActive = e.pointerType === 'pen';
+      addEventListener('pointermove', mv); addEventListener('pointerup', up); addEventListener('pointercancel', up);
+    });
+    layer.appendChild(h);
+  });
+}
 // 選択ツールで 1 つ選んだときも同じメニュー（手書き・文字・付箋・面積は大きさのつまみも出す）
 function singleOverlay(p, layer){
   if (!S.sel || S.sel.pid !== p.id || S.tool !== 'select' || L.pid) return;
   const a = p.anns.find(x => x.id === S.sel.aid); if (!a) return;
   if (layer.querySelector('[contenteditable=true]')) return;   // 文字を入力中
   const b = annBox(a);
-  if (['ink', 'text', 'note', 'area'].includes(a.type)) scaleHandle(p, layer, b, () => { const x = p.anns.find(q => q.id === S.sel?.aid); return x ? [x] : []; });
+  if (a.type === 'ink' && a.points && a.points.length === 2) endHandles(p, layer, a);   // 2 点の直線は両端をつかんで伸ばす
+  else if (['ink', 'text', 'note', 'area'].includes(a.type)) scaleHandle(p, layer, b, () => { const x = p.anns.find(q => q.id === S.sel?.aid); return x ? [x] : []; });
   selMenu(p, layer, [a], b, {
     get(){ const x = S.sel && p.anns.find(q => q.id === S.sel.aid); return x ? [x] : []; },
     del(){ p.anns = p.anns.filter(x => x.id !== S.sel.aid); S.sel = null; },
