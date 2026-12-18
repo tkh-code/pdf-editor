@@ -43,6 +43,7 @@ function addH(id){ if (id && !SY.hdocs.includes(id)){ SY.hdocs.push(id); saveH()
 function localShared(){
   const id = X.AS.docId; if (!id) return false;
   if (SY.role === 'host') return SY.hdocs.includes(id);
+  if (SY.role === 'guest' && SY.auto) return id === SY.auto.doc;
   if (SY.role === 'guest') return !!SY.docId && (id === SY.docId || id === 'sh_' + strip(SY.docId));
   return false;
 }
@@ -173,7 +174,7 @@ async function sendFull(c){
   if (SY.role === 'host'){ SY.hdoc = X.AS.docId || SY.docId; ss('hdoc', SY.hdoc); addH(SY.hdoc); }
   const d = fullOf();
   await sendAssets(c, d);
-  c.send({t: 'full', docId: SY.docId, d: toWire(d)});
+  c.send({t: 'full', docId: SY.docId, d: toWire(d), fh: SY.auto ? await keyHashes() : null});
   SY.base = computeDiff(null).nb;
   ui();
 }
@@ -205,11 +206,21 @@ function applyRemote(d, from){
 }
 async function applyFull(m){
   for (const [src, f] of X.AS.files){ const w = f.key + '|' + (f.k || 0); if (!SY.srcByWire.has(w)) SY.srcByWire.set(w, src); }   // 同じファイルを持っていれば送ってもらわない
-  const auto = !!(SY.auto && SY.role === 'guest' && m.docId === SY.auto.doc && X.AS.docId === SY.auto.doc);
+  const a0 = SY.auto;
+  const auto = !!(SY.auto && SY.role === 'guest' && X.AS.docId === SY.auto.doc);
+  if (auto && m.fh){   // 別々に開いた同じ PDF：相手のファイルの呼び名を自分のファイルに付け替える（PDF は送ってもらわない）
+    const mine = await keyHashes(true);
+    if (SY.auto !== a0 || X.AS.docId !== a0.doc) return;   // 待つ間に資料を替えた
+    for (const [hk, h] of Object.entries(m.fh)){
+      const lk = Object.keys(mine).find(k => mine[k] === h); if (!lk || lk === hk) continue;
+      for (const [src, f] of [...X.AS.files]) if (f.key === lk){ X.AS.files.set(src, {...f, key: hk}); SY.srcByWire.set(hk + '|' + (f.k || 0), src); }
+      fileHashKey.set(hk, h);
+    }
+  }
   if (X.LIB && !auto) await X.LIB.beginShared(m.docId, SY.role === 'guest' ? {code: SY.code, token: SY.token} : null);
   const d = fromWire(m.d);
   const extra = new Map();   // 自分にだけある書き込み（つながる前にこの端末で書いた分）
-  if (auto) for (const p of S.pages){ const e = d.anns && d.anns[p.id]; if (!e || !e.set) continue; const add = p.anns.filter(a => a.id && !(a.id in e.set)); if (add.length) extra.set(p.id, add); }
+  const oldPages = auto ? S.pages.slice() : [];
   const old = new Set(S.pages.map(p => p.src)); old.delete('blank');
   const keep = new Set(Object.values(d.pages).map(p => p.src));
   old.forEach(src => { if (!keep.has(src)){ X.AS.files.delete(src); call('close', {src}).catch(() => {}); } });
@@ -222,12 +233,17 @@ async function applyFull(m){
   SY.docId = m.docId; SY.log = []; SY.hostAway = false; SY.switching = false;
   if (SY.role === 'host'){ SY.hdoc = X.AS.docId; ss('hdoc', SY.hdoc); addH(SY.hdoc); }
   SY.base = computeDiff(null).nb;
+  if (auto){   // 同じページ id、無ければ同じ順番のページへ、自分にだけある線を戻す
+    const sameIds = oldPages.some(p => pageById(p.id));
+    oldPages.forEach((op, i) => { const p = sameIds ? pageById(op.id) : S.pages[i]; if (!p) return; const has = new Set(p.anns.map(a => a.id)); const add = op.anns.filter(a => a.id && !has.has(a.id)); if (add.length) extra.set(p.id, add); });
+  }
   if (extra.size){ for (const [pid, as] of extra){ const p = pageById(pid); if (p) p.anns.push(...as); } schedule(); }
   if (empty && S.pages.length) fitWidth(false);
   renderAll();
 }
 async function onData(m, c){
   if (!m || typeof m !== 'object') return;
+  if (!SY.conns.includes(c)) return;   // 切ったあとに届いた古いつなぎの知らせは使わない
   if (!c.ok && m.t !== 'hello' && m.t !== 'welcome' && m.t !== 'deny') return;
   switch (m.t){
     case 'hello': return onHello(m, c);
@@ -282,6 +298,7 @@ function onHello(m, c){
   const accept = () => {
     SY.allowed.add(m.dev); c.ok = true; c.who = m.name; c.hasDoc = m.hasDoc;
     if (SY.auto && Array.isArray(m.keys)) for (const k of m.keys) c.sent.add(k);   // 同じアカウントの端末：持っている PDF は送らない
+    if (SY.auto && Array.isArray(m.hs)) for (const [k, h] of fileHashKey) if (m.hs.includes(h)) c.sent.add(k);   // 別々に開いた同じ PDF も送らない
     const wantPending = !!(m.pending && m.docId && m.docId === SY.docId && localShared());
     c.send({t: 'welcome', name: myName(), wantPending});
     if (!wantPending) startDoc(c);
@@ -382,7 +399,7 @@ function conn(c){
   c.sent = new Set(); c.ok = false; c.up = false;
   c.on('open', () => {
     c.up = true; SY.conns.push(c); ui();
-    if (SY.role === 'guest') c.send({t: 'hello', dev: devId, name: myName(), token: SY.token, docId: SY.docId, hasDoc: S.pages.length > 0, keys: [...X.AS.files.values()].map(f => f.key), pending: !!(SY.docId && SY.base && computeDiff(SY.base).d)});
+    if (SY.role === 'guest') c.send({t: 'hello', dev: devId, name: myName(), token: SY.token, docId: SY.docId, hasDoc: S.pages.length > 0, keys: [...X.AS.files.values()].map(f => f.key), hs: SY.auto ? Object.values(SY.auto.hs || {}) : [], pending: !!(SY.docId && SY.base && computeDiff(SY.base).d)});
   });
   c.on('data', m => { if (m && c.ok && (m.t === 'live' || m.t === 'laser' || m.t === 'view')){ onData(m, c).catch(err => console.warn(err)); return; }   // 書いている途中の線などは待たせない
     SY.q = SY.q.then(() => onData(m, c)).catch(err => { console.warn(err); toast('受け取りでエラー: ' + err.message, 4000); }); });
@@ -460,12 +477,29 @@ document.addEventListener('visibilitychange', () => {
   if (SY.role === 'guest' && !live().length){ if (SY.auto) autoAgain(); else join(SY.code, SY.token); }
 });
 
-// ===== 自動でつなぐ（同じアカウントの端末どうし。v1.0.85）=====
+// ===== 自動でつなぐ（同じアカウントの端末どうし。v1.0.85、v1.0.86 から同じ PDF なら資料 id が違ってもつながる）=====
 // ログインしている端末で資料を開くと、アカウントの合言葉と資料の id から決まる「部屋」に入る。
 // 部屋が空なら自分が待ち受け、先にいる端末があればそこへつなぐ（コード・許可の確認なし）。待ち受けの端末が資料を閉じたら、残った端末が待ち受けに替わる
 const AUTO_ON = () => { try { return localStorage.getItem('inklink.auto') !== '0'; } catch(e){ return true; } };
 const sha = async s => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)))].map(b => b.toString(16).padStart(2, '0')).join('');
 SY.auto = null; let autoBusy = false, autoSkip = null;
+const blobHash = new WeakMap(), fileHashKey = new Map();
+async function hashBlob(b){
+  if (!blobHash.has(b)) blobHash.set(b, (async () => {
+    const M = 2 << 20, parts = b.size > 2 * M ? [b.slice(0, M), b.slice(b.size - M)] : [b];
+    const bufs = await Promise.all(parts.map(x => x.arrayBuffer()));
+    const all = new Uint8Array(bufs.reduce((n, x) => n + x.byteLength, 0) + 16); let o = 0; for (const x of bufs){ all.set(new Uint8Array(x), o); o += x.byteLength; }
+    new DataView(all.buffer).setFloat64(o, b.size);
+    return [...new Uint8Array(await crypto.subtle.digest('SHA-256', all))].map(x => x.toString(16).padStart(2, '0')).join('').slice(0, 32);
+  })());
+  return blobHash.get(b);
+}
+async function keyHashes(){   // 開いている資料の PDF（ページ順）：ファイルの呼び名 → 中身の印
+  const o = {};
+  for (const p of S.pages){ if (!p.src || p.src === 'blank') continue; const f = X.AS.files.get(p.src); if (!f || !f.blob || f.key in o) continue;
+    try { o[f.key] = await hashBlob(f.blob); fileHashKey.set(f.key, o[f.key]); } catch(e){} }
+  return o;
+}
 function autoWant(){
   const cl = window.CLOUD, id = X.AS.docId;
   return AUTO_ON() && cl && cl.email && id && S.pages.length && !SY.switching && !String(id).startsWith('sh_') ? id : null;
@@ -486,8 +520,10 @@ function autoAgain(){ const a = SY.auto; if (!a || autoBusy) return; autoStop();
 async function autoStart(doc){
   const key = await window.CLOUD.linkKey().catch(() => null); if (!key) return;
   if (autoWant() !== doc || SY.role) return;
-  const room = (await sha(key + '|doc|' + doc)).slice(0, 24), id = PREFIX + 'a' + room;
-  SY.auto = {doc, id}; SY.token = (await sha(key + '|tok')).slice(0, 20); SY.want = true; SY.code = ''; SY.status = ''; SY.docId = doc;
+  const hs = await keyHashes(true); if (autoWant() !== doc || SY.role) return;
+  const v = Object.values(hs), fp = v.length ? 'pdf:' + v.join(',') : 'id:' + doc;   // PDF の資料は中身で、PDF の無いノートは資料 id で
+  const room = (await sha(key + '|doc|' + fp)).slice(0, 24), id = PREFIX + 'a' + room;
+  SY.auto = {doc, id, hs}; SY.token = (await sha(key + '|tok')).slice(0, 20); SY.want = true; SY.code = ''; SY.status = ''; SY.docId = doc;
   try {
     const p = await newPeer(id);
     if (!SY.auto || SY.auto.id !== id){ p.destroy(); return; }
