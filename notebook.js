@@ -274,6 +274,52 @@ window.inkSVG = a => {
   if (c && c.p === pts && c.k === k) return c.s;
   const s = a.tape ? tapeSVG(a) : inkSVG0(a); svgMemo.set(a, {p:pts, k, s}); return s;
 };
+// ===== 手書きを canvas に描く命令（v1.0.96）=====
+// 1 本ずつの SVG 要素をやめ、ページ・レイヤーごとの canvas に描く（bake.js）。SVG の文字列を経ずに Path2D を直接作る。
+// 形と丸めは inkSVG と同じ（polyD と同じ点・同じ 2 次曲線）
+function polyPath(g, O){
+  const n = O.length; if (n < 3) return;
+  let p = O[1 % n], q = O[0];
+  g.moveTo(f2((q[0] + p[0]) / 2), f2((q[1] + p[1]) / 2));
+  for (let i = 1; i <= n; i++){ p = O[i % n]; q = O[(i + 1) % n]; g.quadraticCurveTo(f2(p[0]), f2(p[1]), f2((p[0] + q[0]) / 2), f2((p[1] + q[1]) / 2)); }
+  g.closePath();
+}
+function centerPath(a, dot){ const c = inkCenter(a), g = new Path2D(); if (!c.length) return g;
+  g.moveTo(f2(c[0][0]), f2(c[0][1])); for (let i = 1; i < c.length; i++) g.lineTo(f2(c[i][0]), f2(c[i][1]));
+  if (c.length === 1 && dot) g.lineTo(f2(c[0][0]) + 0.01, f2(c[0][1])); return g; }
+function inkCmd(a, polys){
+  const op = a.opacity != null ? +a.opacity : 1;
+  if (a.tape){ const w = a.width || 14, g = centerPath(a, true);
+    return a.open ? {g, stroke:a.color, sa:0.16, sw:w} : {g, stroke:a.color, sa:1, sw:w, x:{stroke:'#fff', sa:0.35, sw:Math.max(1, w * 0.12), dash:[w * 0.5, w * 0.5]}}; }
+  if (a.hl) return a.stack ? {g:centerPath(a, true), stroke:a.color, sa:a.opacity ?? .4, sw:a.width || 10}
+    : {g:centerPath(a, true), stroke:flatColor(a.color, a.opacity), sa:1, sw:a.width || 10, blend:'darken'};
+  if (inkDashed(a)){ const u = Math.max(+a.width || 1, 0.75); return {g:centerPath(a, false), stroke:a.color, sa:op, sw:a.width || 2, dash:DASH_PAT[a.dash].map(v => +(v * u).toFixed(2))}; }
+  if (a.v === 3 || a.v === 2){ const g = new Path2D(); for (const O of (polys || (a.v === 3 ? polys3(a) : [inkOutline(a)]))) polyPath(g, O); return {g, fill:a.color, fa:op}; }
+  const g = new Path2D(), P = a.points || []; if (P.length){ g.moveTo(P[0][0], P[0][1]); for (let i = 1; i < P.length; i++) g.lineTo(P[i][0], P[i][1]); }
+  return {g, stroke:a.color, sa:op, sw:+a.width || 1};
+}
+const cmdMemo = new WeakMap();
+window.INK = {
+  cmd(a){
+    const pts = a.points; if (!Array.isArray(pts)) return inkCmd(a);
+    const k = svgKey(a), c = cmdMemo.get(a);
+    if (c && c.p === pts && c.k === k) return c.c;
+    const r = inkCmd(a); cmdMemo.set(a, {p:pts, k, c:r}); return r;
+  },
+  // 書き終わった線：書いている間に作った輪郭をそのまま使う（輪郭を計算し直さない）
+  prime(a, polys){ if (Array.isArray(a.points)) cmdMemo.set(a, {p:a.points, k:svgKey(a), c:inkCmd(a, polys)}); },
+  // 1 本描く（ctx の変換はページの単位）。dash の状態は ctx に覚えて、要らないときは触らない
+  draw(ctx, a){
+    const c = INK.cmd(a);
+    const blend = c.blend || 'source-over'; if (ctx.globalCompositeOperation !== blend) ctx.globalCompositeOperation = blend;
+    if (c.fill){ ctx.globalAlpha = c.fa; ctx.fillStyle = c.fill; ctx.fill(c.g, 'nonzero'); return; }
+    const st = (s, sa, sw, dash) => { ctx.globalAlpha = sa; ctx.strokeStyle = s; ctx.lineWidth = sw;
+      if (dash || ctx._dash){ ctx.setLineDash(dash || []); ctx._dash = !!dash; } ctx.stroke(c.g); };
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    st(c.stroke, c.sa, c.sw, c.dash);
+    if (c.x) st(c.x.stroke, c.x.sa, c.x.sw, c.x.dash);
+  },
+};
 
 // ===== ノートの紙（方眼・罫線・ドット）：pdfcore.py の draw_paper と同じ寸法 =====
 const MMPT = 72 / 25.4;
@@ -353,9 +399,10 @@ window.exportSpec = async function(pages, opts){
       if (o.type === 'ink' && inkDashed(o)){ o.points = inkCenter(o).map(q => [r2(q[0]), r2(q[1])]); continue; }
       if (o.type === 'ink' && (o.v === 2 || o.v === 3)){ const m = outlineOf(o); o.outline = m.outline; o.points = m.points; }
     }
-    // 蛍光ペンはペンの下に
-    const rank = o => (['whiteout', 'redact', 'edittext'].includes(o.type) ? 0 : (o.type === 'ink' && o.hl) || o.type === 'highlight' ? 1 : 2);
-    sp.annotations = sp.annotations.map((o, i) => [o, i]).sort((x, y) => rank(x[0]) - rank(y[0]) || x[1] - y[1]).map(x => x[0]);
+    // 重なりの順は画面と同じ（v1.0.96）：レイヤー順。同じレイヤーでは 白塗り・墨消し・文字修正 → 蛍光ペン → 手書き → ほかの書き込み
+    const rank = o => (['whiteout', 'redact', 'edittext'].includes(o.type) ? 0 : (o.type === 'ink' && o.hl) || o.type === 'highlight' ? 1 : o.type === 'ink' ? 2 : 3);
+    const lyi = o => o.type === 'edittext' ? -1 : window.layerIndex ? layerIndex(o.layer) : 0;   // 文字修正は画面でも元の文字を隠す白がいちばん下
+    sp.annotations = sp.annotations.map((o, i) => [o, i, lyi(o), rank(o)]).sort((x, y) => x[2] - y[2] || x[3] - y[3] || x[1] - y[1]).map(x => x[0]);
   }
   return spec;
 };
@@ -436,7 +483,7 @@ pagesEl.addEventListener('pointerdown', e => {
     if (NB.pinch || NB.touches.size > 1){ NB.stroke?.cancel(); e.stopImmediatePropagation(); return; }
     // 指はスクロール専用。選択の道具でも、指でつかめるのは選んである注釈（とそのつまみ）だけ。
     // 選んでいない線の上から指を動かすとスクロールになる（手書きの多いノートで、指で線をつかんでしまいスクロールできなかった）。指で軽くたたくと選べる
-    const annEl = e.target.closest('.ann'), selHit = !!(annEl && S.sel && annEl.dataset.aid === S.sel.aid) || !!e.target.dataset.h;
+    const annEl = pickAnn(e), selHit = !!(annEl && S.sel && annEl.dataset.aid === S.sel.aid) || !!e.target.dataset.h;   // 手書きは canvas なので、線の近く（指 10px）かを調べる
     if (S.tool === 'select' && annEl && !selHit){ e.stopImmediatePropagation(); fingerTap(e, annEl); return; }
     if (NB.pencilOnly){
       if (!(S.tool === 'select' && selHit)) e.stopImmediatePropagation();
@@ -503,7 +550,7 @@ viewer.addEventListener('touchmove', e => {
     viewer.scrollLeft = P.sl - (t.clientX - P.x); viewer.scrollTop = P.st - (t.clientY - P.y);
   }
   else if (NB.penActive) e.preventDefault();
-  else if (S.tool === 'select' && e.target.closest('#pages .ann') && [...e.touches].some(t => t.touchType === 'stylus')) e.preventDefault();
+  else if (S.tool === 'select' && (e.target.closest('#pages .ann') || window.ANNDRAG) && [...e.touches].some(t => t.touchType === 'stylus')) e.preventDefault();
 }, {passive:false});
 const touchEnd = e => {
   if (NB.tri){ if (!e.touches.length){ const T = NB.tri; NB.tri = null; lockScroll(false);
@@ -911,13 +958,12 @@ function startStroke(e, pel, p, tool){
     if (a.v === 3 && !hl && !dashed){   // 書いている間の絵と同じ輪郭（固めた区切り＋先端）をそのまま SVG にする
       paint3(a);
       const S3 = [...fr3.map(c => c.O), ...tip3];
-      const prep3 = () => svgMemo.set(a, {p: a.points, k: svgKey(a), s: `<path d="${S3.map(polyD).join('')}" fill="${a.color}"${a.opacity != null ? ` fill-opacity="${a.opacity}"` : ''}/>`});
+      const prep3 = () => INK.prime(a, S3);   // canvas に描く命令（v1.0.96。SVG の文字列は要るときに作る）
       flushInk(); const d = {p, sv, s: 0, prep: prep3, a}; d.r = requestAnimationFrame(() => { if (NB.pend === d) d.s = setTimeout(flushInk, 0); }); NB.pend = d; return;
     }
     if (a.v === 3) paintLive(a);   // 蛍光ペン・点線：離すまでに届いた点まで描いてから残す
     // 長い線は、書いている間に固めた部分の輪郭をそのまま使う（1 画全体の輪郭を計算し直さない。見えていた形のまま残る）
-    const prep = F && chunks.length ? () => { const T = inkOutline({...a, points: a.points.slice(Math.max(0, F - CH_OV))});
-      svgMemo.set(a, {p: a.points, k: svgKey(a), s: `<path d="${chunks.map(c => polyD(c.O)).join('') + polyD(T)}" fill="${a.color}"${a.opacity != null ? ` fill-opacity="${a.opacity}"` : ''}/>`}); } : null;
+    const prep = F && chunks.length && a.v === 2 ? () => { const T = inkOutline({...a, points: a.points.slice(Math.max(0, F - CH_OV))}); INK.prime(a, [...chunks.map(c => c.O), T]); } : null;
     flushInk(); const d = {p, sv, s: 0, prep, a}; d.r = requestAnimationFrame(() => { if (NB.pend === d) d.s = setTimeout(flushInk, 0); }); NB.pend = d;
   };
   const up = ev => { if (ev.pointerId === e.pointerId) finish(false); };
@@ -976,16 +1022,12 @@ function startErase(e, pel, p){
   const st = S.styles.eraser, r = st.r / S.zoom, byTool = S.tool === 'eraser';
   // 消しゴムの丸は canvas に描く（要素を動かすとページ全体の合成し直しが毎回走る）
   const LC = liveCanvas(pel, p), cur = LC.cv, cctx = LC.ctx;
-  if (st.mode === 'part') window.NBAKE?.off(pel, true);   // 部分消しは線が分かれるので、消している間は線を要素で見せる（線ごとは消えた線だけ絵から消す）
   let rb = null;
   const ring = (x, y) => { const m = r + 3 / S.zoom; if (rb) LC.clearBox(...rb); rb = [x - m, y - m, m * 2, m * 2]; cctx.beginPath(); cctx.arc(x, y, r, 0, Math.PI * 2); cctx.fillStyle = 'rgba(255,255,255,.45)'; cctx.fill(); cctx.lineWidth = 1.5 / S.zoom; cctx.strokeStyle = '#555'; cctx.stroke(); };
   let pushed = false, last = null, rq = 0;
   const before = () => { if (!pushed){ pushUndo(); pushed = true; } };
-  // 描き直しは 1 フレームに 1 回。線ごと消すときは消えた線の要素を外すだけにし（ページ全体を描き直さない）、離したときに 1 回描き直す
-  const layerEl = pel.querySelector('.layer');
-  const paint = () => { rq = 0;
-    if (st.mode !== 'part' && layerEl){ const alive = new Set(p.anns), gone = []; for (const c of [...layerEl.children]) if (c._ink && !alive.has(c._ink.a)){ gone.push(c._ink.a); c.remove(); } gone.length && window.NBAKE?.cut(pel); return; }
-    renderLayer(p); };
+  // 描き直しは 1 フレームに 1 回。要素は作り直さず、canvas の消えた・分かれた線の範囲だけ描き直す（v1.0.96）。離したときに 1 回描き直す
+  const paint = () => { rq = 0; if (window.INKC) INKC.cut(pel); else renderLayer(p); };
   const at = ev => {
     const [x, y] = ptFromEvent(ev, pel);
     ring(x, y);
@@ -1003,7 +1045,6 @@ function startErase(e, pel, p){
     removeEventListener('pointermove', mv); removeEventListener('pointerup', up); removeEventListener('pointercancel', up);
     cur.remove(); NB.penActive = false; NB.stroke = null;
     if (rq) cancelAnimationFrame(rq);
-    window.NBAKE?.release(pel);
     if (pushed){ renderLayer(p); renderThumbBadge(p); updateButtons(); }
     if (byTool && st.back && NB.prevTool && S.tool === 'eraser') setTool(NB.prevTool);   // 消し終わったら前のペンに戻る
   };
@@ -1780,16 +1821,21 @@ async function makeThumb(){
   if (el){
     if (el._ldirty || !el.querySelector('.layer')?.firstChild){ const nr = el._near; el._near = true; renderLayer(p, el); el._near = nr; }   // 離れていて描いていないページも、サムネイル用に描く
     const r0 = el.getBoundingClientRect(), k = r0.width ? cv.width / r0.width : 0;
-    // 線ごとに画像にすると数百本で数秒かかるので、1 枚の SVG にまとめて 1 回で描く（v1.0.67）
-    let body = '';
-    if (k) for (const sv of el.querySelectorAll('svg')){
-      if (sv.classList.contains('sy-rlive') || sv.closest('button')) continue;
-      const r = sv.getBoundingClientRect(); if (!r.width || !r.height) continue;
-      const c = sv.cloneNode(true); c.removeAttribute('style'); c.setAttribute('x', r.left - r0.left); c.setAttribute('y', r.top - r0.top); c.setAttribute('width', r.width); c.setAttribute('height', r.height);
-      body += new XMLSerializer().serializeToString(c);
-    }
-    if (body) try { g.drawImage(await load('data:image/svg+xml;charset=utf-8,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${r0.width}" height="${r0.height}" viewBox="0 0 ${r0.width} ${r0.height}">${body}</svg>`)), 0, 0, cv.width, cv.height); } catch(e){}
-  }
+    // 線ごとに画像にすると数百本で数秒かかるので、1 枚の SVG にまとめて 1 回で描く（v1.0.67）。紙 → 手書き → ほかの書き込みの順
+    const svgs = paper => { let body = '';
+      if (k) for (const sv of el.querySelectorAll('svg')){
+        if (sv.classList.contains('sy-rlive') || sv.closest('button') || sv.closest('.ann.ink') || sv.classList.contains('nb-paper') !== paper) continue;
+        const r = sv.getBoundingClientRect(); if (!r.width || !r.height) continue;
+        const c = sv.cloneNode(true); c.removeAttribute('style'); c.setAttribute('x', r.left - r0.left); c.setAttribute('y', r.top - r0.top); c.setAttribute('width', r.width); c.setAttribute('height', r.height);
+        body += new XMLSerializer().serializeToString(c);
+      }
+      return body; };
+    const put = async body => { if (body) try { g.drawImage(await load('data:image/svg+xml;charset=utf-8,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${r0.width}" height="${r0.height}" viewBox="0 0 ${r0.width} ${r0.height}">${body}</svg>`)), 0, 0, cv.width, cv.height); } catch(e){} };
+    await put(svgs(true));
+    // 手書きはデータから描く（canvas は写せない。前は絵に焼いた線がサムネイルに出なかった。v1.0.96）。蛍光ペンは比較（暗）で紙の絵に重なる
+    if (window.INKC) for (const o of INKC.pageLists(p)) INKC.paintList(g, o.list, sc);
+    await put(svgs(false));
+  } else if (window.INKC) for (const o of INKC.pageLists(p)) INKC.paintList(g, o.list, sc);
   return cv.toDataURL('image/jpeg', 0.8);
 }
 async function listDocs(){
@@ -1823,7 +1869,7 @@ function queueOut(id, snap){
   }, 8000);
 }
 // 前回保存したときと同じかを、ページごとの文字列で比べる（ノート全体の文字列を作って比べると、書き込みが多いと毎回数百 ms かかる。v1.0.67）
-function saveSig(){ const SY = window.SYNC, u = undoSnap(); return {u, head: S.fileName + '|' + S.dirty + '|' + (u.tail || '') + (SY ? (SY.role || '') + SY.code + (SY.hdoc || '') + (SY.hdocs || []).join() : '')}; }
+function saveSig(){ const SY = window.SYNC, u = undoPeek(); return {u, head: S.fileName + '|' + S.dirty + '|' + (u.tail || '') + (SY ? (SY.role || '') + SY.code + (SY.hdoc || '') + (SY.hdocs || []).join() : '')}; }
 function sameSig(a, b){ return !!(a && b && a.u && b.u && a.head === b.head && a.u.parts && b.u.parts && a.u.parts.length === b.u.parts.length && a.u.parts.every((x, i) => x === b.u.parts[i])); }
 // 保存（force：変わっていなくてもサムネイルまで作り直す）。同時に走らないよう 1 本にまとめる
 function autosave(force){
@@ -2169,7 +2215,7 @@ const LIB_READY = (async () => {
 })();
 
 // sync.js から使う
-window.NBX = {AS, IDB, NB, _call, polyD, inkOutline, polys3, center3, LIB:{ready:LIB_READY, autosave, resetDoc, renderLib,
+window.NBX = {AS, IDB, NB, _call, polyD, inkOutline, polys3, center3, lassoIds: p => (L.pid === p.id ? L.ids : null), LIB:{ready:LIB_READY, autosave, resetDoc, renderLib,
   // 共有で受け取ったデータに切り替える（前のデータは保存してから）
   async beginShared(remoteId, join){
     const id = 'sh_' + String(remoteId).replace(/^sh_/, '');

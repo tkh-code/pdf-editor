@@ -660,12 +660,15 @@ const imageURLs = {};   // 配置した画像 id → 表示用URL
 const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 // 元に戻す・自動保存用の状態の文字列。手書きのように点の多い書き込みは、変わっていなければ前の文字列を使う（結果は JSON.stringify と同じ）
 const jsonMemo = new WeakMap();
+// 点列以外の項目が文字・数・真偽だけなら、項目ごとに値を比べて確かめる（毎回 JSON にすると、5000 本のページで 1 本書くたびに 20ms ほどかかっていた）
+function annRest(a){ const r = {}; let n = 0; for (const k in a){ if (k === 'points') continue; const v = a[k]; if (v !== null && typeof v === 'object') return null; r[k] = v; n++; } r['\u0001n'] = n; return r; }
+function sameRest(a, r){ let n = 0; for (const k in a){ if (k === 'points') continue; if (a[k] !== r[k]) return false; n++; } return n === r['\u0001n']; }
 function annJSON(a){
   if (a === undefined) return 'null';
   if (!a || !Array.isArray(a.points) || a.points.length < 8) return JSON.stringify(a);
-  const {points, ...rest} = a, k = JSON.stringify(rest), c = jsonMemo.get(a);
-  if (c && c.p === points && c.n === points.length && c.k === k) return c.s;
-  const s = JSON.stringify(a); jsonMemo.set(a, {p:points, n:points.length, k, s}); return s;
+  const points = a.points, c = jsonMemo.get(a);
+  if (c && c.p === points && c.n === points.length && (c.r ? sameRest(a, c.r) : c.k === JSON.stringify({...a, points:0}))) return c.s;
+  const r = annRest(a), s = JSON.stringify(a); jsonMemo.set(a, {p:points, n:points.length, r, k: r ? '' : JSON.stringify({...a, points:0}), s}); return s;
 }
 function pageJSON(p){
   if (!p || !Array.isArray(p.anns) || typeof p.toJSON === 'function') return JSON.stringify(p) ?? 'null';
@@ -676,7 +679,10 @@ function pageJSON(p){
 const pjMemo = new WeakMap();
 function pageJSONm(p){
   if (!p || !Array.isArray(p.anns) || typeof p.toJSON === 'function') return pageJSON(p);
-  const a = p.anns.map(annJSON), {anns, ...rest} = p, k = JSON.stringify(rest), c = pjMemo.get(p);
+  return pageJSONa(p, p.anns.map(annJSON));
+}
+function pageJSONa(p, a){
+  const {anns, ...rest} = p, k = JSON.stringify(rest), c = pjMemo.get(p);
   if (c && c.k === k && c.a.length === a.length && c.a.every((x, i) => x === a[i])) return c.s;
   const tok = '\u0001ANNS\u0001', s = JSON.stringify({...p, anns:tok}).replace(JSON.stringify(tok), () => '[' + a.join(',') + ']');
   pjMemo.set(p, {k, a, s}); return s;
@@ -700,9 +706,39 @@ function trimUndo(){
   let n = sz.reduce((a, b) => a + b, 0);
   while (S.undo.length > 100 || (S.undo.length > 1 && n > 24e6)){ S.undo.shift(); n -= sz.shift(); }
 }
-function pushUndo(){ const e = undoSnap(), prev = S.undo[S.undo.length - 1]; if (typeof e === 'object') e.n = undoSize(e, prev); S.undo.push(e); trimUndo(); S.redo = []; S.dirty = true; updateButtons(); }
+// 元に戻す記録の先取り（v1.0.96）：書き込みの多いノートでは記録を作るのに 1 回 10ms 以上かかり、1 本書き終わるたびに止まっていた。
+// 手が止まっている間に作っておき、そのあと何も変わっていなければ（描き直し・キー入力・クリックなどがなければ）それを使う
+const UPRE = {e:null, g:-1, t:0}; let undoGen = 0;
+function undoBump(){ undoGen++; UPRE.e = null; clearTimeout(UPRE.t); UPRE.t = setTimeout(undoPre, 500); }
+function undoPre(){
+  const N = (window.NBX && NBX.NB) || {};
+  if (!Array.isArray(S.pages) || !S.pages.length || N.stroke || N.pinch || window.ZP){ clearTimeout(UPRE.t); UPRE.t = setTimeout(undoPre, 500); return; }
+  // 少しずつ作る（1 回 4ms まで）。途中で何か変わったらやめる
+  const g = undoGen, gap = () => new Promise(r => window.requestIdleCallback ? requestIdleCallback(r, {timeout: 1000}) : setTimeout(r, 0));
+  (async () => {
+    await gap(); if (g !== undoGen || UPRE.e) return;
+    const parts = [], anns = [];
+    for (const p of S.pages){
+      if (!p || !Array.isArray(p.anns) || typeof p.toJSON === 'function'){ parts.push(pageJSONm(p)); anns.push(null); continue; }
+      const src = p.anns, arr = new Array(src.length); let i = 0;
+      while (i < arr.length){
+        const t0 = performance.now();
+        while (i < arr.length){ arr[i] = annJSON(src[i]); i++; if (!(i & 63) && performance.now() - t0 > 4) break; }
+        if (i < arr.length){ await gap(); if (g !== undoGen || p.anns !== src) return; }
+      }
+      parts.push(pageJSONa(p, arr)); anns.push(pjMemo.get(p)?.a || null);
+    }
+    if (g !== undoGen) return;
+    UPRE.e = {parts, anns, ids: S.pages.map(p => p.id), tail: snapTail(), toString(){ return '{"pages":[' + this.parts.join(',') + ']' + this.tail + '}'; }}; UPRE.g = g;
+  })();
+}
+for (const ev of ['keydown', 'input', 'change', 'click', 'paste', 'drop', 'cut']) addEventListener(ev, undoBump, true);
+const undoPeek = () => UPRE.e && UPRE.g === undoGen ? UPRE.e : undoSnap();   // 自動保存の見比べ用（使っても残す）
+const undoNow = () => { const e = UPRE.e && UPRE.g === undoGen ? UPRE.e : undoSnap(); UPRE.e = null; return e; };
+function pushUndo(){ const e = undoNow(), prev = S.undo[S.undo.length - 1]; undoBump(); if (typeof e === 'object') e.n = undoSize(e, prev); S.undo.push(e); trimUndo(); S.redo = []; S.dirty = true; updateButtons(); }
 // 戻すときも、変わっていないページはそのまま使い、変わったページだけ描き直す（v1.0.67）
 function restore(json){
+  undoBump();
   if (json && json.parts){
     const cur = new Map(S.pages.map(p => [p.id, p])), oldIds = S.pages.map(p => p.id).join('\u0001');
     const changed = [];
@@ -725,8 +761,8 @@ function restore(json){
   }
   const o = JSON.parse(json); S.pages = o.pages; S.marks = o.marks || []; S.sel = null; S.selPages = new Set([...S.selPages].filter(id => pageById(id))); renderAll();
 }
-function undo(){ if (!S.undo.length) return; S.redo.push(undoSnap()); restore(S.undo.pop()); updateButtons(); }
-function redo(){ if (!S.redo.length) return; S.undo.push(undoSnap()); restore(S.redo.pop()); updateButtons(); }
+function undo(){ if (!S.undo.length) return; S.redo.push(undoNow()); restore(S.undo.pop()); updateButtons(); }
+function redo(){ if (!S.redo.length) return; S.undo.push(undoNow()); restore(S.redo.pop()); updateButtons(); }
 function updateButtons(){
   $('#bSaveLbl') && ($('#bSaveLbl').textContent = S.handle ? '上書き保存' : '保存');
   $('#bSave') && ($('#bSave').title = S.handle ? `「${S.handle.name}」に上書き保存 (Ctrl+S)` : '名前を付けて保存 (Ctrl+S)');
@@ -830,7 +866,7 @@ function insertIndexAfterSelection(){
 }
 
 // ===== 描画 =====
-function renderAll(){ renderThumbs(); renderPages(); renderProps(); updateButtons(); }
+function renderAll(){ undoBump(); renderThumbs(); renderPages(); renderProps(); updateButtons(); }
 // ===== しおり（目次） v1.0.92 =====
 // ページごとに p.toc = [{t, lv}]（lv は 1 から）。前の版の p.bookmark（1 ページ 1 つ）も読む
 const tocOf = p => Array.isArray(p.toc) ? p.toc : (p.bookmark ? [{t:p.bookmark, lv:1}] : []);
@@ -1117,39 +1153,67 @@ function annEl(p, a, z, ik){
   if (ik) d._ink = {a, p:a.points, k:ik, z};
   return d;
 }
-// 書き終わった手書き 1 本だけを足す（v1.0.92）。数千本あるページで、1 本書くたびに全部を並べ直して 0.2〜0.5 秒止まっていた。
-// 足せないとき（選択中・レイヤーの順・検索の表示など）は false を返し、いつもの描き直しにする
+// 手書きは canvas に描く（bake.js、v1.0.96）。要素で見せるのは、選んでいる線・投げ縄で選んだ線・再生中の線と、IK.off のページだけ
+// （要素はつまみ・移動・大きさ変え・再生の薄表示に使う）。canvas はレイヤーごとに 蛍光ペン（比較（暗））と ペン（重ね塗りの蛍光ペン・テープ・ペンの順）
+const inkOnCanvas = (el, sel, lset, play) => a => !el._inkDom && !(sel && sel === a.id) && !(lset && lset.has(a.id)) && !(play && play(a));
+const inkSlotKey = a => (a.layer || '') + '\u0001' + (a.hl && !a.stack ? 'hl' : 'pen');
+function inkCtx(p, el){
+  const IK = window.INKC; if (!IK || !IK.on || !window.INK) return null;
+  const ids = window.NBX && NBX.lassoIds && NBX.lassoIds(p);
+  return {IK, onCv: inkOnCanvas(el, S.sel && S.sel.pid === p.id ? S.sel.aid : null, ids && ids.length ? new Set(ids) : null, window.NXPLAY || null)};
+}
+const annHidden = a => (a.by && S.hideBy.has(a.by)) || S.hideLayers.has(a.layer || '');
+// レイヤーごとの canvas の線（描く順）
+function inkLists(p, onCv){
+  const m = new Map();
+  for (const a of p.anns){
+    if (a.type !== 'ink' || annHidden(a) || !onCv(a)) continue;
+    const k = inkSlotKey(a); let o = m.get(k); if (!o) m.set(k, o = {u: [], p: [], hl: !!(a.hl && !a.stack), ly: a.layer || ''});
+    (a.hl ? o.u : o.p).push(a);   // ペンの canvas では、重ね塗りの蛍光ペン・テープを先（下）に描く
+  }
+  return m;
+}
+// 書き終わった手書き 1 本だけを足す（v1.0.92、v1.0.96 で canvas に描き足すだけに）。足せないときは false でいつもの描き直し
 const RL = {add: null, done: false, el: null};
 function addInkEl(p, el, a){
   const layer = el.querySelector('.layer'); if (!layer || +layer.dataset.z !== S.zoom || layer.style.cssText) return false;
-  if (S.sel || layer.querySelector('.nb-lbox') || F.byPage.get(p.id)?.length || SPAN_T(S.tool) || p.anns[p.anns.length - 1] !== a || a.type !== 'ink' || a.hl) return false;
+  if (p.anns[p.anns.length - 1] !== a || a.type !== 'ink' || (a.hl && a.stack)) return false;
   if (a.layer === undefined) a.layer = S.layer || '';
   if (a.by === undefined) a.by = myAuthor();
-  if (S.byColor || (a.by && S.hideBy.has(a.by)) || S.hideLayers.has(a.layer || '')) return false;
-  const lyi = window.layerIndex || (() => 0), li = lyi(a.layer);
-  if (p.anns.some(b => b !== a && (lyi(b.layer) > li || (lyi(b.layer) === li && (b.type === 'whiteout' || b.type === 'redact'))))) return false;   // 後ろのレイヤー・白塗りより前に入る
-  let last = null;   // いちばん後ろの書き込みの要素のすぐあとに入れる（ページ番号・検索・枠などはその後ろ）
-  for (let c = layer.lastElementChild; c; c = c.previousElementSibling) if (c.classList.contains('ann')){ last = c; break; }
-  if (!last) return false;
-  const z = S.zoom, ik = [a.id, a.points.length, a.color, a.width, a.opacity, a.dash, a.hl, a.stack, a.v, a.pen, a.tape, a.open, a.by, '', false, p.id].join('|');
-  RL.el = annEl(p, a, z, ik); layer.insertBefore(RL.el, last.nextSibling);
-  return true;
+  const c = inkCtx(p, el); if (!c || annHidden(a) || !c.onCv(a)) return false;
+  return c.IK.addOne(p, el, a, inkSlotKey(a));
+}
+// 要素は作り直さず、canvas だけ今の書き込みに合わせる（消しゴムで消している間など）。canvas の置き場が足りないときは false
+function inkResync(p, el){
+  const layer = el.querySelector('.layer'), c = inkCtx(p, el); if (!layer || !c) return false;
+  const m = inkLists(p, c.onCv), used = [];
+  for (const [k, o] of m){ const s = el._ik && el._ik.get(k); if (!s || s.div.parentNode !== layer) return false; s.list = o.u.concat(o.p); used.push(s); }
+  c.IK.update(el, p, used); return true;
 }
 function renderLayer(p, el){
-  RL.done = false;
+  RL.done = false; undoBump();
   el = el || pageEl(p.id); if (!el || layerLazy(el)) return;
   if (RL.add){ const a = RL.add; RL.add = null; if (addInkEl(p, el, a)){ RL.done = true; return; } }
   const layer = el.querySelector('.layer');
-  // 作り直さずに済むもの（手書き）は前の要素をそのまま使い、最後に並びだけ合わせる（数百本の線でも速い）
+  // 作り直さずに済むもの（要素で見せている手書き）は前の要素をそのまま使い、最後に並びだけ合わせる
   const out = [], put = n => { out.push(n); return n; }, reuse = new Map();
   for (const c of layer.children) if (c._ink) reuse.set(c._ink.a, c);
   const z = S.zoom;
   layer.dataset.z = z; layer.style.cssText = '';
-  // 白塗り・マーカーは下、その他は上
-  const order = a => ((a.type === 'whiteout' || a.type === 'redact') ? 0 : (a.type === 'highlight' || a.hl) ? 1 : 2);
-  for (const a of p.anns) if (a.layer === undefined) a.layer = S.layer || '';   // レイヤー（新しく書いたものは今のレイヤーへ）
-  const lyi = window.layerIndex || (() => 0);
-  const list = [...p.anns].sort((a,b) => order(a) - order(b) || lyi(a.layer) - lyi(b.layer));
+  for (const a of p.anns){
+    if (a.layer === undefined) a.layer = S.layer || '';   // レイヤー（新しく書いたものは今のレイヤーへ）
+    if (a.by === undefined) a.by = myAuthor();            // 書いた人（共有中の色分け・表示の切り替えに使う）
+  }
+  const lyi = window.layerIndex || (() => 0), ic = inkCtx(p, el);
+  // 重なりの順：レイヤー順。同じレイヤーでは 白塗り・墨消し → 蛍光ペン・マーカー → 手書き（canvas、要素の手書き）→ ほかの書き込み
+  const order = a => ((a.type === 'whiteout' || a.type === 'redact') ? 0 : (a.type === 'highlight' || a.hl) ? 1 : a.type === 'ink' ? 2 : 3);
+  const byLy = new Map(), grp = li => { let g = byLy.get(li); if (!g) byLy.set(li, g = [[], [], [], []]); return g; };
+  const lists = ic ? inkLists(p, ic.onCv) : new Map();
+  for (const a of p.anns){
+    if (a.type === 'ink' && ic && !annHidden(a) && ic.onCv(a)) continue;   // canvas に描く
+    grp(lyi(a.layer))[order(a)].push(a);
+  }
+  for (const o of lists.values()) grp(lyi(o.ly));
   // 文字修正の元文字を隠すマスク
   for (const a of p.anns) if (a.type === 'edittext'){
     const m = document.createElement('div'); m.className = 'mask';
@@ -1157,10 +1221,12 @@ function renderLayer(p, el){
     put(m);
   }
   if (SPAN_T(S.tool)) drawSpans(p, {appendChild: put});
-  for (const a of list){
+  const used = [];
+  const slot = (ly, kind) => { const k = ly + '\u0001' + kind, o = lists.get(k); if (!o) return; const s = ic.IK.slot(el, k, kind); s.list = o.u.concat(o.p); used.push(s); put(s.div); };
+  const one = a => {
     if (a.by === undefined) a.by = myAuthor();   // 書いた人（共有中の色分け・表示の切り替えに使う）
-    if (a.by && S.hideBy.has(a.by) && !(S.sel && S.sel.aid === a.id)) continue;
-    if (S.hideLayers.has(a.layer || '') && !(S.sel && S.sel.aid === a.id)) continue;
+    if (a.by && S.hideBy.has(a.by) && !(S.sel && S.sel.aid === a.id)) return;
+    if (S.hideLayers.has(a.layer || '') && !(S.sel && S.sel.aid === a.id)) return;
     let ik = '';
     if (a.type === 'ink'){
       const isSel = !!(S.sel && S.sel.aid === a.id);
@@ -1168,15 +1234,24 @@ function renderLayer(p, el){
       const o = reuse.get(a);
       if (o && o._ink.p === a.points && o._ink.k === ik){
         if (o._ink.z !== z){ const b = annBox(a); Object.assign(o.style, {left:b.x*z+'px', top:b.y*z+'px', width:b.w*z+'px', height:b.h*z+'px'}); o._ink.z = z; }
-        // 絵に焼いた印（bk）は残す。付け直すと数千本の線の見た目を 2 回計算し直し、1 本書くたびに止まっていた（v1.0.92）
-        const cn = 'ann ink' + (isSel ? ' sel' : '') + (a.hl && !a.stack ? ' hlflat' : '') + (o._bkm ? ' bk' : '');
+        const cn = 'ann ink' + (isSel ? ' sel' : '') + (a.hl && !a.stack ? ' hlflat' : '');
         if (o.className !== cn) o.className = cn;
         if (o.style.transform) o.style.transform = '';
-        put(o); continue;
+        put(o); return;
       }
     }
     put(annEl(p, a, z, ik));
+  };
+  for (const li of [...byLy.keys()].sort((x, y) => x - y)){
+    const g = byLy.get(li);
+    for (const a of g[0]) one(a);
+    for (const a of g[1]) one(a);
+    if (ic) for (const o of lists.values()) if (lyi(o.ly) === li){ if (o.hl) slot(o.ly, 'hl'); }
+    if (ic) for (const o of lists.values()) if (lyi(o.ly) === li){ if (!o.hl) slot(o.ly, 'pen'); }
+    for (const a of g[2]) one(a);
+    for (const a of g[3]) one(a);
   }
+  if (ic) ic.IK.update(el, p, used); else window.INKC?.dirty?.(p);
   // 検索で見つかった箇所
   for (const hit of (F.byPage.get(p.id) || [])){
     const [x0,y0,x1,y1] = hit.r, m = document.createElement('div');
@@ -1707,6 +1782,16 @@ function beginEdit(p, a){
 
 // ===== マウス操作 =====
 function ptFromEvent(e, el){ const r = el.getBoundingClientRect(); return [(e.clientX - r.left)/S.zoom, (e.clientY - r.top)/S.zoom]; }
+// 押した所の書き込み。canvas に描いた手書きは要素がないので、線の中心からの距離で調べる（マウス・ペン 4px、指 10px）。
+// 要素の書き込みと重なるときは、上に見えている方（レイヤー → 種類の順）
+function pickAnn(e){
+  const dom = e.target.closest('.ann'), pel = e.target.closest('.page'), p = pel && pageById(pel.dataset.pid);
+  if (!p || !window.INKC || !INKC.hit) return dom;
+  const [x, y] = ptFromEvent(e, pel), a = INKC.hit(p, x, y, (e.pointerType === 'touch' ? 10 : 4) / S.zoom);
+  if (!a) return dom;
+  if (dom){ const d = p.anns.find(b => b.id === dom.dataset.aid); if (!d || INKC.zkey(a) <= INKC.zkey(d)) return dom; }
+  return {dataset:{aid:a.id, pid:p.id}, isConnected:true, closest: s => s === '.page' ? pel : null, _a:a};
+}
 pagesEl.addEventListener('pointerdown', e => {
   if (e.button !== 0) return;
   const pel = e.target.closest('.page'); if (!pel) return;
@@ -1714,7 +1799,7 @@ pagesEl.addEventListener('pointerdown', e => {
   setCurrent(p.id);
   if (e.target.isContentEditable) return;
   if (document.activeElement?.isContentEditable) document.activeElement.blur();  // 入力中の文字を確定
-  const annEl = e.target.closest('.ann');
+  const annEl = ['ink','highlight','laser'].includes(S.tool) ? null : pickAnn(e);
   const [x0, y0] = ptFromEvent(e, pel);
 
   // 既存の注釈：選択・移動・変形
@@ -1731,6 +1816,7 @@ pagesEl.addEventListener('pointerdown', e => {
     e.preventDefault();
     const handle = e.target.dataset.h;
     if (S.sel?.aid !== a.id){ S.sel = {pid:p.id, aid:a.id}; renderLayer(p); renderProps(); }
+    window.ANNDRAG = true;   // ペンでつかんで動かしている間はスクロールさせない（notebook.js）
     let moved = false, lx = x0, ly = y0, raf = 0;
     // そのまま動かすときは、離すまで要素を transform でずらすだけにする（動かすたびに描き直すと指・ペンから遅れる）
     const plain = !handle && !(a.type === 'callout' && e.target.closest('.cbox'));
@@ -1750,7 +1836,7 @@ pagesEl.addEventListener('pointerdown', e => {
       lx = x; ly = y;
       if (!raf) raf = requestAnimationFrame(() => { raf = 0; renderLayer(p); });
     };
-    const up = () => { removeEventListener('pointermove', mv); removeEventListener('pointerup', up);
+    const up = () => { removeEventListener('pointermove', mv); removeEventListener('pointerup', up); window.ANNDRAG = false;
       if (raf){ cancelAnimationFrame(raf); raf = 0; renderLayer(p); }
       if (els){ for (const el of els) el.style.transform = ''; if (dx || dy){ moveAnn(a, dx, dy); renderLayer(p); } }
       if (moved){ renderProps(); renderThumbBadge(p); } };

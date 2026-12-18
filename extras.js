@@ -408,6 +408,9 @@ window.renderLayer = function(p, el){
 
 // 再生
 const PL = {id:null, audio:null, url:'', raf:0, follow:true, last:-1};
+// 再生中（書いた順に表示）は、その録音の線を要素で見せる（線ごとに薄くする・光らせる）。ほかの線は canvas のまま（v1.0.96）
+window.NXPLAY = a => !!(PL.id && PL.follow && a.rec === PL.id);
+const replay = () => S.pages.forEach(p => { if (p.anns.some(a => a.rec != null)) renderLayer(p); });
 const player = document.createElement('div'); player.id = 'nxPlayer';
 player.innerHTML = `<button class="pp" data-pp title="再生・一時停止（スペース）">${IC.play}</button>
   <span class="tm" data-tm>0:00 / 0:00</span><input type="range" min="0" max="1000" value="0" data-sk>
@@ -430,7 +433,7 @@ async function openPlayer(id, play){
   PL.audio.onended = () => { q('[data-pp]').innerHTML = IC.play; PL.last = -1; S.pages.forEach(dimPage); };
   q('[data-rc]').innerHTML = m.recs.map(r => `<option value="${esc(r.id)}"${r.id === id ? ' selected' : ''}>${esc(r.name || '録音')}（${fmtT(r.dur)}）</option>`).join('');
   player.classList.add('show'); document.body.classList.add('nx-playing');
-  pagesTap(true); upd(); S.pages.forEach(dimPage);
+  pagesTap(true); upd(); replay(); S.pages.forEach(dimPage);
   if (play) PL.audio.play().catch(() => {});
 }
 function closePlayer(keepUI){
@@ -439,7 +442,7 @@ function closePlayer(keepUI){
   if (PL.url) URL.revokeObjectURL(PL.url);
   const had = PL.id; PL.id = null; PL.audio = null; PL.url = ''; PL.last = -1;
   if (!keepUI){ player.classList.remove('show'); document.body.classList.remove('nx-playing'); pagesTap(false); }
-  if (had) document.querySelectorAll('.ann.nx-fut,.ann.nx-now').forEach(e => e.classList.remove('nx-fut', 'nx-now'));
+  if (had){ document.querySelectorAll('.ann.nx-fut,.ann.nx-now').forEach(e => e.classList.remove('nx-fut', 'nx-now')); if (!keepUI) replay(); }
 }
 function curMs(){ return PL.audio ? PL.audio.currentTime * 1000 : 0; }
 function totalSec(){ const d = PL.audio && PL.audio.duration; return isFinite(d) && d > 0 ? d : (PL.dur || 0); }
@@ -450,7 +453,6 @@ function dimPage(p){
   const el = pageEl(p.id); if (!el) return;
   const on = PL.id && PL.follow && PL.audio && (PL.audio.currentTime > 0 || !PL.audio.paused), ms = curMs();
   const map = new Map(p.anns.filter(a => a.rec === PL.id).map(a => [a.id, a.t]));
-  if (on) window.NBAKE?.off(el);   // 再生中は線ごとに薄くするので、まとめた絵をやめる
   for (const d of el.querySelectorAll('.ann[data-aid]')){
     const t = map.get(d.dataset.aid);
     const fut = !!on && t != null && t > ms, now = !!on && !PL.audio.paused && t != null && t <= ms && ms - t < 1500;
@@ -469,7 +471,7 @@ q('[data-sk]').addEventListener('input', e => { PL.seeking = true; const T = tot
 q('[data-sk]').addEventListener('change', () => { PL.seeking = false; });
 q('[data-sp]').addEventListener('change', e => { if (PL.audio) PL.audio.playbackRate = +e.target.value; });
 q('[data-rc]').addEventListener('change', e => openPlayer(e.target.value, false));
-q('[data-fl]').addEventListener('change', e => { PL.follow = e.target.checked; S.pages.forEach(dimPage); });
+q('[data-fl]').addEventListener('change', e => { PL.follow = e.target.checked; replay(); S.pages.forEach(dimPage); });
 // 再生中：線をタップ（選択の道具・指・マウス）で、その線を書いた時刻から再生
 function pagesTap(on){ document.querySelectorAll('#pages .page').forEach(el => el.classList.toggle('nx-tap', !!on)); }
 function hitRec(p, x, y){

@@ -35,14 +35,23 @@
     d.innerHTML = `<div class="pgvTh" style="width:${W}px;height:${H}px"><img alt="" data-sc="${Math.min(3, sc * (devicePixelRatio || 1))}" style="width:${W}px;height:${H}px"><div class="pgvLy"></div>
         <button type="button" class="pgvBm" title="${p.bookmark ? 'しおりを外す' : 'しおりを付ける'}">${BM_ICO(!!p.bookmark)}</button></div>
       <div class="pgvFoot" style="width:${W}px"><span class="pgvNo">${i + 1}</span><span class="pgvName">${p.bookmark ? esc(p.bookmark) : ''}</span><button type="button" class="pgvMore" title="このページの操作">•••</button></div>`;
-    // 書き込みも見えるように、表示中のページの書き込みを縮小して重ねる
+    // 書き込みも見えるように、表示中のページの書き込みを縮小して重ねる。手書きは canvas なので写せない：データから描く（v1.0.96）
     const src = typeof pageEl === 'function' ? pageEl(p.id)?.querySelector('.layer') : null;
-    if (src){
+    const dp = devicePixelRatio || 1, cw = Math.max(1, Math.round(W * dp)), ch = Math.max(1, Math.round(H * dp)), ink = window.INKC && INKC.thumbCanvases ? INKC.thumbCanvases(p, cw, ch, W / w * dp) : [];
+    for (const cv of ink) cv.style.cssText = `position:absolute;left:0;top:0;width:${W}px;height:${H}px;pointer-events:none${cv.classList.contains('hl') ? ';mix-blend-mode:darken' : ''}`;
+    if (src && src.firstChild){
       const c = src.cloneNode(true), lz = +src.dataset.z || S.zoom;
       c.removeAttribute('style'); c.className = 'layer';
       c.style.cssText = `position:absolute;left:0;top:0;width:${w * lz}px;height:${h * lz}px;transform:scale(${W / (w * lz)});transform-origin:0 0;pointer-events:none`;
+      if (ink.length) c.querySelectorAll('.ann.ink').forEach(e => e.remove());   // 要素で見せている手書きも、データから描いた絵に入っている
+      // 手書きの canvas の入れ物（.nb-ink）は、同じ所にデータから描いた絵を入れる（重なりの順を保つ）
+      for (const sl of c.querySelectorAll('.nb-ink')){
+        sl.replaceChildren(); const cv = ink.find(x => x.dataset.k === sl.dataset.k && !x.isConnected);
+        if (cv){ cv.style.cssText = `position:absolute;left:0;top:0;width:100%;height:100%`; sl.appendChild(cv); }
+      }
       d.querySelector('.pgvLy').appendChild(c);
-    }
+      for (const cv of ink) if (!cv.isConnected) d.querySelector('.pgvLy').appendChild(cv);   // canvas の入れ物がないレイヤー（全部選んでいるなど）は上に重ねる
+    } else for (const cv of ink) d.querySelector('.pgvLy').appendChild(cv);
     return d;
   }
   function render(first){
