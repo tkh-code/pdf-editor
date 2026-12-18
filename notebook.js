@@ -1819,7 +1819,11 @@ async function gcFiles(){
 }
 // どのノートも、書き込みごと PDF にして out:<id> に置く（ドライブのフォルダに「ノート名.pdf」で出すため。v1.0.58 から元の PDF のノートも）
 // 書くたびには作らず、手が止まって 8 秒たったら作る。書いている途中なら待つ。作れなくても保存は止めない
+// iPad でドライブにログインしていないときは使い道がないので作らない（作ると Python を読み込んでノート全体を書き出し、重くなる）。ログイン後に開いたとき作り直す
+const OUT_OLD = 'outOld';
+const outOld = () => ls(OUT_OLD, []);
 function queueOut(id, snap){
+  if (IOS && !(window.CLOUD && CLOUD.email)){ const o = outOld(); if (!o.includes(id)) lsSet(OUT_OLD, [...o, id].slice(-500)); return; }
   if (AS.outSnap && AS.outSnap[id] === snap) return;
   clearTimeout(AS.outT);
   AS.outT = setTimeout(async () => {
@@ -1831,6 +1835,7 @@ function queueOut(id, snap){
       const blob = await Promise.race([exportPDF(S.pages, {}), new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 90000))]);
       if (AS.docId !== id || !(await IDB.get('meta:' + id))) return;
       await IDB.put('out:' + id, blob); (AS.outSnap = AS.outSnap || {})[id] = cur;
+      if (outOld().includes(id)) lsSet(OUT_OLD, outOld().filter(x => x !== id));
     } catch(e){ console.warn('見る用 PDF を作れませんでした', e); }
   }, 8000);
 }
@@ -1941,7 +1946,7 @@ async function restoreSession(rec, id){
     lss(LS_OPEN, id);
     renderAll();
     if (AS.meta.thumb){ AS.last = saveSig(); warmed = true; }   // 開いた直後は保存データと同じ。離れるときに保存し直さないよう覚えておく（v1.0.79）
-    if (S.pages.length) IDB.get('out:' + id).then(b => { if (!b) queueOut(id, ''); }).catch(() => {});   // 前の版で作ったノートにも見る用 PDF を
+    if (S.pages.length) IDB.get('out:' + id).then(b => { if (!b || outOld().includes(id)) queueOut(id, ''); }).catch(() => {});   // 前の版で作ったノートにも見る用 PDF を
     if (S.cur) setTimeout(() => scrollToPage(S.cur), 50);
     dispatchEvent(new CustomEvent('margin:docopen', {detail:AS.meta}));
     return true;
