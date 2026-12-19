@@ -38,8 +38,225 @@ const hit = (e, r) => !(e.x0 > r.x1 || e.y0 > r.y1 || e.x1 < r.x0 || e.y1 < r.y0
 
 // ---- canvas ----
 const zcv = c => { if (c){ c.remove(); c.width = c.height = 0; } };
+// 蛍光ペンの絵（v1.0.98）：前は線だけの canvas を CSS の mix-blend-mode:darken で PDF に重ねていた。iPad の Safari では
+// この重ね方の層が PDF と別に描き直され、拡大・入れ替えのたびに蛍光ペンだけ遅れて出ていた。今は線だけの絵（T.cv、画面に出さない）と、
+// 下の PDF・白塗り・下のレイヤーの手書きと canvas の中で「比較（暗）」で重ねた絵（T.out、普通の絵）を持ち、T.out を見せる
+// 描いたばかりの canvas を写すのが遅い端末（Windows の WebKit は 1 回 25ms）では、今までどおり CSS で重ねる。
+// 起動後はじめて蛍光ペンを描くときに 1 度だけ測る（?hlcss：いつも CSS、?hlcv：いつも canvas）
+let HLCV = /[?&]hlcss/.test(location.search) ? false : /[?&]hlcv/.test(location.search) ? true : null;
+function hlcv(){
+  if (HLCV !== null) return HLCV;
+  const a = document.createElement('canvas'), b = document.createElement('canvas'); a.width = a.height = 2000; b.width = b.height = 256;
+  const ca = a.getContext('2d'), cb = b.getContext('2d'), r = [];
+  for (let i = 0; i < 5; i++){ ca.fillStyle = i % 2 ? '#f00' : '#0f0'; ca.fillRect(i * 30, i * 30, 400, 400); const t0 = performance.now(); cb.globalCompositeOperation = 'darken'; cb.drawImage(a, i * 30, i * 30, 256, 256, 0, 0, 256, 256); r.push(performance.now() - t0); }
+  a.width = a.height = b.width = b.height = 0;
+  r.sort((x, y) => x - y); IK.st.probe = Math.round(r[2] * 100) / 100;
+  return HLCV = r[2] < 6;
+}
+IK.hlcv = () => hlcv();
+const dom = T => T.out || T.cv;
+const zt = T => { if (T){ zcv(T.cv); if (T.out) zcv(T.out); } };
 // 変換（ページの単位 → 画素）。view は見えている範囲だけなので原点をずらす
 const tf = T => T.r ? [T.k, 0, 0, T.k, -T.r.x0 * T.k, -T.r.y0 * T.k] : [T.cv.width / T.W, 0, 0, T.cv.height / T.H, 0, 0];
+// ---- 蛍光ペンの重ね（下の絵と比較（暗）で合成） ----
+const lyiOf = s => (window.layerIndex ? layerIndex(s.ly || '') : 0);
+const annHid = a => S.hideLayers.has(a.layer || '') || (a.by && S.hideBy.has(a.by));
+// 絵 src（大きさ sw×sh）がページの単位の四角 A に置かれているとき、範囲 r の分だけを写す。
+// 元の絵を切り出して渡す（WebKit は切り抜き（clip）だけだと元の絵を丸ごと写すので、小さな範囲でも 13〜33ms かかった）
+function part(ctx, src, sw, sh, A, r){
+  const i = isect(A, r); if (!i || !sw || !sh) return;
+  const kx = sw / (A.x1 - A.x0), ky = sh / (A.y1 - A.y0);
+  const sx = Math.max(0, (i.x0 - A.x0) * kx), sy = Math.max(0, (i.y0 - A.y0) * ky), sx1 = Math.min(sw, (i.x1 - A.x0) * kx), sy1 = Math.min(sh, (i.y1 - A.y0) * ky);
+  if (sx1 <= sx || sy1 <= sy) return;
+  ctx.drawImage(src, sx, sy, sx1 - sx, sy1 - sy, A.x0 + sx / kx, A.y0 + sy / ky, (sx1 - sx) / kx, (sy1 - sy) / ky);
+}
+// ページの白塗り・墨消し（見えているもの）。重ねる範囲ごとに全部の書き込みから探さない（3000 本のページで重ねる時間の 4 割だった）。
+// 同じ流れの間だけ使い回す（WOC は bqRun・brRun の始めに空にする）
+const WOC = new Map();
+function whiteouts(p){ let L = WOC.get(p); if (!L){ L = p.anns.filter(a => (a.type === 'whiteout' || a.type === 'redact') && !annHid(a)); WOC.set(p, L); } return L; }
+// 下の絵をページの単位で描く（範囲 r だけ）：紙の白 → PDF のページの絵 → 細かい絵 → 白塗り・墨消し → 下のレイヤーの手書き（live：同じレイヤーの蛍光ペンも）
+function backdrop(ctx, pel, p, li, live, r){
+  const [W, H] = vis(p), A = {x0: 0, y0: 0, x1: W, y1: H};
+  ctx.fillStyle = '#fff'; ctx.fillRect(r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0);
+  const pc = pel.querySelector(':scope > canvas.pgc');
+  if (pc && pc.width) part(ctx, pc, pc.width, pc.height, A, r);
+  else { const im = pel.querySelector(':scope > img'); if (im && im.complete && im.naturalWidth && im.getAttribute('src')) try { part(ctx, im, im.naturalWidth, im.naturalHeight, A, r); } catch (e){} }
+  const dt = pel._dt; if (dt && dt.isConnected && dt.width && dt._z) part(ctx, dt, dt.width, dt.height, {x0: dt._x0 / dt._z, y0: dt._y0 / dt._z, x1: dt._x1 / dt._z, y1: dt._y1 / dt._z}, r);
+  // レイヤー順に：そのレイヤーの白塗り・墨消し → そのレイヤーの手書き（蛍光ペン → ペン）。自分のレイヤーは白塗りまで（live は同じレイヤーの蛍光ペンも）
+  const lyi = window.layerIndex || (() => 0), wo = new Map(), sl = new Map();
+  for (const a of whiteouts(p)){ const l = lyi(a.layer); if (l > li) continue; (wo.get(l) || wo.set(l, []).get(l)).push(a); }
+  for (const s of slotsOf(pel)){
+    const l = lyiOf(s); if (!(l < li || (live && l === li && s.kind === 'hl'))) continue;
+    const D = s.d; if (!D || !dom(D).width || dom(D).parentNode !== s.div || !s.div.isConnected) continue;
+    (sl.get(l) || sl.set(l, []).get(l)).push(s);
+  }
+  for (const l of [...new Set([...wo.keys(), ...sl.keys()])].sort((x, y) => x - y)){
+    for (const a of wo.get(l) || []){ const b = annBox(a); ctx.fillStyle = a.fill || (a.type === 'redact' ? '#000' : '#fff'); ctx.fillRect(b.x, b.y, b.w, b.h); }
+    for (const s of (sl.get(l) || []).sort((x, y) => (y.kind === 'hl') - (x.kind === 'hl'))){ const e = dom(s.d); part(ctx, e, e.width, e.height, A, r); }
+  }
+}
+// 線だけの絵 mk を、下の絵と比較（暗）で重ねて ctx に描く。m：ページの単位 → 画素、r：範囲（ページの単位、null は全体）
+function blendInto(ctx, mk, m, r, pel, p, li, live){
+  const cw = ctx.canvas.width, ch = ctx.canvas.height;
+  let x0 = 0, y0 = 0, x1 = cw, y1 = ch;
+  if (r){ x0 = Math.max(0, Math.floor(r.x0 * m[0] + m[4]) - 1); y0 = Math.max(0, Math.floor(r.y0 * m[3] + m[5]) - 1); x1 = Math.min(cw, Math.ceil(r.x1 * m[0] + m[4]) + 1); y1 = Math.min(ch, Math.ceil(r.y1 * m[3] + m[5]) + 1); }
+  if (x1 <= x0 || y1 <= y0) return;
+  const t0 = performance.now(), w = x1 - x0, h = y1 - y0;
+  const pr = {x0: (x0 - m[4]) / m[0], y0: (y0 - m[5]) / m[3], x1: (x1 - m[4]) / m[0], y1: (y1 - m[5]) / m[3]};
+  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(x0, y0, w, h);
+  ctx.beginPath(); ctx.rect(x0, y0, w, h); ctx.clip();
+  ctx.setTransform(...m); backdrop(ctx, pel, p, li, live, pr);
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.globalCompositeOperation = 'darken'; ctx.drawImage(mk, x0, y0, w, h, x0, y0, w, h);
+  ctx.globalCompositeOperation = 'destination-in'; ctx.drawImage(mk, x0, y0, w, h, x0, y0, w, h);
+  ctx.restore();
+  IK.st.blend = (IK.st.blend || 0) + 1;
+  const dt = performance.now() - t0; if (dt > 30){ const L = IK.st.slow || (IK.st.slow = []); if (L.length < 20) L.push([Math.round(dt), live ? 'live' : 'pg', w + 'x' + h, cw + 'x' + ch]); }
+}
+const isect = (a, b) => { const r = {x0: Math.max(a.x0, b.x0), y0: Math.max(a.y0, b.y0), x1: Math.min(a.x1, b.x1), y1: Math.min(a.y1, b.y1)}; return r.x1 > r.x0 && r.y1 > r.y0 ? r : null; };
+// 描き直した範囲を覚え、同じ流れの最後（コマを出す前）にまとめて重ね直す
+const BQ = new Map(), FORCE = new Set(); let bqOn = false;
+IK.st.slowNow = 0;
+// 重ねるのが遅い端末：CSS で重ねる今までのやり方に切り替える（このページの蛍光ペンを作り直す）
+function hlOff(){
+  if (HLCV === false) return; HLCV = false; BQ.clear(); BR.clear(); IK.st.hlOff = 1;
+  for (const [k, o] of [...STASH]) if (o.T.out){ STASH.delete(k); stashPx -= o.px; zt(o.T); }
+  for (const pel of [...act]){
+    const m = pel._ik; if (!m) continue; let n = 0;
+    for (const sl of [...m.values()]) if (sl.kind === 'hl'){ freeSlot(sl); sl.div.remove(); m.delete(sl.key); n++; }
+    const p = n && pageById(pel.dataset.pid); if (p) renderLayer(p, pel);
+  }
+}
+IK.hlOff = () => hlOff();
+const shown = T => !!T && !!T.s && (T.s.d === T || T.s.v === T) && dom(T).parentNode === T.s.div;
+// r：描き直した範囲（必ず重ね直す）、null：下の絵が変わったかもしれない（変わっていれば全体を重ね直す）
+function bqPut(T, r){
+  if (!T || !T.out) return;
+  let o = BQ.get(T); if (!o) BQ.set(T, o = {r: null, full: false});
+  if (!r) o.full = true;
+  else o.r = o.r ? {x0: Math.min(o.r.x0, r.x0), y0: Math.min(o.r.y0, r.y0), x1: Math.max(o.r.x1, r.x1), y1: Math.max(o.r.y1, r.y1)} : r;
+  if (!bqOn){ bqOn = true; queueMicrotask(bqRun); }
+}
+function blend1(T, r){
+  const s = T.s, t0 = performance.now(); blendInto(T.out.getContext('2d'), T.cv, tf(T), r, s.pel, s.p, lyiOf(s), false);
+  const dt = performance.now() - t0; if (dt > (IK.st.blendMax || 0)) IK.st.blendMax = dt;
+}
+// 全体を重ね直すときは、そのコマでは画面に見えている範囲（＋まわり）だけを重ね、残りはあとから少しずつ（1 回 6ms まで）
+function visPart(T){
+  const s = T.s, pr = s.pel.getBoundingClientRect(), vr = viewer.getBoundingClientRect(); if (!pr.width) return null;
+  const z = pr.width / s.W, M = 150;
+  const l = Math.max(pr.left, vr.left - M), t = Math.max(pr.top, vr.top - M), r = Math.min(pr.right, vr.right + M), b = Math.min(pr.bottom, vr.bottom + M);
+  const A = T.r || {x0: 0, y0: 0, x1: s.W, y1: s.H};
+  const v = r > l && b > t ? {x0: Math.max(A.x0, (l - pr.left) / z), y0: Math.max(A.y0, (t - pr.top) / z), x1: Math.min(A.x1, (r - pr.left) / z), y1: Math.min(A.y1, (b - pr.top) / z)} : null;
+  return {A, v: v && v.x1 > v.x0 && v.y1 > v.y0 ? v : null};
+}
+const BR = new Map(); let brT = 0;   // 残りの帯：T → [範囲]
+function brRun(){
+  brT = 0; WOC.clear();
+  if (moving() || scrolling()){ brT = setTimeout(brRun, 120); return; }   // 動かしている間は後回し
+  const t0 = performance.now();
+  for (const [T, L] of BR){
+    if (!shown(T) || !T.s.p){ BR.delete(T); continue; }
+    while (L.length && performance.now() - t0 < 6) blend1(T, L.shift());
+    if (!L.length) BR.delete(T);
+    if (performance.now() - t0 >= 6) break;
+  }
+  if (BR.size) brT = setTimeout(brRun, 16);   // 1 コマに 1 回（拡大直後の描き直しと取り合わない）
+}
+// 蛍光ペンの線がある所（格子のます目、画面で約 256 画素角）を、横につながったます目ごとの四角で
+function inkCells(T){
+  const s = T.s, D = T === s.d ? T : s.d, E = D ? D.ents : []; if (!E.length) return [];
+  const m = tf(T), k = Math.abs(m[0]) || 1, G = 256 / k, A = T.r || {x0: 0, y0: 0, x1: s.W, y1: s.H};
+  const nx = Math.max(1, Math.ceil((A.x1 - A.x0) / G)), ny = Math.max(1, Math.ceil((A.y1 - A.y0) / G));
+  if (nx * ny > 4e5) return [A];
+  const on = new Uint8Array(nx * ny); let any = false;
+  for (const e of E){
+    if (e.x1 < A.x0 || e.y1 < A.y0 || e.x0 > A.x1 || e.y0 > A.y1) continue;
+    const cx0 = Math.max(0, Math.floor((e.x0 - A.x0) / G)), cy0 = Math.max(0, Math.floor((e.y0 - A.y0) / G));
+    const cx1 = Math.min(nx - 1, Math.floor((e.x1 - A.x0) / G)), cy1 = Math.min(ny - 1, Math.floor((e.y1 - A.y0) / G));
+    for (let y = cy0; y <= cy1; y++) for (let x = cx0; x <= cx1; x++) on[y * nx + x] = 1;
+    any = true;
+  }
+  if (!any) return [];
+  const out = [];
+  for (let y = 0; y < ny; y++) for (let x = 0; x < nx; x++){
+    if (!on[y * nx + x]) continue; let x2 = x; while (x2 + 1 < nx && on[y * nx + x2 + 1]) x2++;
+    out.push({x0: A.x0 + x * G, y0: A.y0 + y * G, x1: Math.min(A.x1, A.x0 + (x2 + 1) * G), y1: Math.min(A.y1, A.y0 + (y + 1) * G)}); x = x2;
+  }
+  return out;
+}
+function bqRun(){
+  bqOn = false; const q = [...BQ]; BQ.clear(); WOC.clear();
+  for (const [T, {r, full}] of q){
+    const s = T.s; if (!shown(T) || !s.p) continue;
+    if (!full){ blend1(T, r); continue; }
+    // 前に重ねたときと同じ PDF の絵（戻ってきたページ・同じ絵のはめ直し）なら、今の絵のままでよい
+    const pel = s.pel, pc = pel.querySelector(':scope > canvas.pgc'), dtc = pel._dt && pel._dt.isConnected ? pel._dt : null;
+    // （同じ描き方の絵：同じ canvas・同じ鍵で戻した絵。いま下絵（_pv）や細かい絵がないだけなら、前のくっきりした絵で重ねたものを残す）
+    const o = T.src, key = pc && !pc._pv ? pc.dataset.key || '' : '';
+    const pcOk = o && (o.pc === pc || (key && key === o.key) || (pc && pc._pv && o.key));
+    const dtOk = o && (!dtc || (o.dz && dtc._z === o.dz[0] && dtc._k === o.dz[1] && dtc._x0 >= o.dz[2] - 1 && dtc._y0 >= o.dz[3] - 1 && dtc._x1 <= o.dz[4] + 1 && dtc._y1 <= o.dz[5] + 1));
+    const sig = backSig(pel, s.p);   // 白塗り・墨消し・レイヤーの並び（置き場から戻した絵は、隠す前のレイヤーで重ねていることがある）
+    if (!FORCE.has(T) && pcOk && dtOk && o.sig === sig){ IK.st.blendSkip = (IK.st.blendSkip || 0) + 1; if (r) blend1(T, r); continue; }
+    FORCE.delete(T); T.src = {pc, key, sig, dz: dtc ? [dtc._z, dtc._k, dtc._x0, dtc._y0, dtc._x1, dtc._y1] : null};
+    BR.delete(T);
+    // 線のない所は見せる絵も空のまま（重ね直さない）。見えている所はこのコマで、残りはあとから少しずつ
+    const C = inkCells(T), P = visPart(T), v = P && P.v, now = [], later = [];
+    for (const c of C){
+      const i = v && isect(c, v);
+      if (!i){ later.push(c); continue; }
+      now.push(i);
+      if (c.y0 < i.y0) later.push({x0: c.x0, y0: c.y0, x1: c.x1, y1: i.y0});
+      if (c.y1 > i.y1) later.push({x0: c.x0, y0: i.y1, x1: c.x1, y1: c.y1});
+      if (c.x0 < i.x0) later.push({x0: c.x0, y0: i.y0, x1: i.x0, y1: i.y1});
+      if (c.x1 > i.x1) later.push({x0: i.x1, y0: i.y0, x1: c.x1, y1: i.y1});
+    }
+    const tn = performance.now();
+    for (const c of now) blend1(T, c);
+    if (performance.now() - tn > 120 && ++IK.st.slowNow >= 3){ setTimeout(hlOff, 0); return; }
+    if (later.length){   // あとから重ねる分は 256 画素角ほどに分ける（1 回 6ms を守る）
+      const G = 256 / (Math.abs(tf(T)[0]) || 1), L2 = [];
+      for (const c of later) for (let x = c.x0; x < c.x1; x += G) L2.push({x0: x, y0: c.y0, x1: Math.min(c.x1, x + G), y1: c.y1});
+      later.length = 0; later.push(...L2);
+      if (v){ const cy = (v.y0 + v.y1) / 2; later.sort((a, b) => Math.abs((a.y0 + a.y1) / 2 - cy) - Math.abs((b.y0 + b.y1) / 2 - cy)); }
+      BR.set(T, later); if (!brT) brT = setTimeout(brRun, 16);
+    }
+  }
+}
+// T に描いた（r：範囲、null は全体）。蛍光ペンなら重ね直し、上のレイヤーの蛍光ペンも重ね直す
+function dirty(T, r){
+  if (!T || !T.s) return; const s = T.s;
+  if (T.out) bqPut(T, r);
+  if (!shown(T) || !s.pel._ik) return;
+  const li = lyiOf(s);
+  for (const s2 of s.pel._ik.values()) if (s2.kind === 'hl' && s2 !== s && lyiOf(s2) > li){ if (s2.d) bqPut(s2.d, r); if (s2.v) bqPut(s2.v, r); }
+}
+const entsBox = E => { let r = null; for (const e of E) r = r ? {x0: Math.min(r.x0, e.x0), y0: Math.min(r.y0, e.y0), x1: Math.max(r.x1, e.x1), y1: Math.max(r.y1, e.y1)} : {x0: e.x0, y0: e.y0, x1: e.x1, y1: e.y1}; return r; };
+// ページの絵（PDF・細かい絵）が入れ替わった：このページの蛍光ペンを全部重ね直す
+function pageBack(pel, force){ if (!pel || !pel._ik) return; for (const s of pel._ik.values()) if (s.kind === 'hl') for (const T of [s.d, s.v]) if (T){ if (force) FORCE.add(T); bqPut(T, null); } }
+// 白塗り・墨消し・レイヤーの並び（下の絵）が変わったら、蛍光ペンを全部重ね直す
+function backSig(pel, p){
+  let k = ''; for (const s of slotsOf(pel)) k += s.key + '|';
+  for (const a of whiteouts(p)){ const b = annBox(a); k += a.layer + ':' + a.fill + ':' + b.x + ',' + b.y + ',' + b.w + ',' + b.h + ';'; }
+  return k;
+}
+pagesEl.addEventListener('pgc', e => pageBack(e.target && e.target.closest ? e.target.closest('.page') : null), true);
+IK.blendNow = () => { bqRun(); while (BR.size) brRun(); };
+IK.blendPend = () => BR.size;
+// 書いている途中の蛍光ペン（notebook.js liveCanvas）：線は画面に出さない canvas に描き、見せる canvas には下の絵と重ねた絵を描く
+IK.liveMask = (LC, pel, p, layer) => {
+  if (!hlcv()) return LC;
+  const cv = LC.cv, vctx = LC.ctx, mk = document.createElement('canvas'); mk.width = cv.width; mk.height = cv.height;
+  const mctx = mk.getContext('2d'), T0 = vctx.getTransform(), m = [T0.a, T0.b, T0.c, T0.d, T0.e, T0.f];
+  mctx.setTransform(T0);
+  const li = window.layerIndex ? layerIndex(layer || '') : 0, clear0 = LC.clear;
+  LC.ctx = mctx; LC.mask = mk;
+  LC.clear = () => { mctx.save(); mctx.setTransform(1, 0, 0, 1, 0, 0); mctx.clearRect(0, 0, mk.width, mk.height); mctx.restore(); clear0(); };
+  LC.flush = r => blendInto(vctx, mk, m, r, pel, p, li, true);
+  const rm = cv.remove; cv.remove = () => { rm(); mk.width = mk.height = 0; };
+  return LC;
+};
+
 function drawOne(ctx, a, T){
   if (S.byColor && a.by){ ctx.shadowColor = authorColor(a.by); ctx.shadowBlur = 2 * T.k / S.zoom; }   // 書いた人の色の縁取り（前は要素の drop-shadow）
   INK.draw(ctx, a);
@@ -59,6 +276,7 @@ function redrawRects(T, ents, rects){
     const pr = {x0: (x0 - m[4]) / m[0], y0: (y0 - m[5]) / m[3], x1: (x1 - m[4]) / m[0], y1: (y1 - m[5]) / m[3]};
     for (const e of ents) if (hit(e, pr)) drawOne(ctx, e.a, T);
     reset(ctx); ctx.restore(); ctx._dash = false;
+    dirty(T, pr);
   }
 }
 function drawAdd(T, list){
@@ -66,6 +284,7 @@ function drawAdd(T, list){
   const ctx = T.cv.getContext('2d'); ctx.setTransform(...tf(T));
   for (const a of list) drawOne(ctx, a, T);
   reset(ctx);
+  dirty(T, entsBox(list.map(ent)));
 }
 // 重なる四角をまとめる（少ない回数で描き直す）
 function merge(rs){
@@ -84,7 +303,7 @@ IK.slot = (pel, key, kind) => {
   const m = pel._ik || (pel._ik = new Map());
   let s = m.get(key);
   if (!s){
-    const div = document.createElement('div'); div.className = 'nb-ink' + (kind === 'hl' ? ' hl' : ''); div.dataset.k = key;
+    const div = document.createElement('div'); div.className = 'nb-ink' + (kind === 'hl' ? ' hl' + (hlcv() ? '' : ' hlcss') : ''); div.dataset.k = key;
     s = {key, kind, div, pel, d: null, j: null, v: null, list: [], tok: 0, vtok: 0, W: 0, H: 0, byc: false};
     m.set(key, s); act.add(pel); unstash(s);
   }
@@ -92,7 +311,7 @@ IK.slot = (pel, key, kind) => {
 };
 function freeSlot(s){
   s.tok++; s.vtok++; clearTimeout(s.vT);
-  if (s.d){ zcv(s.d.cv); s.d = null; } if (s.j){ zcv(s.j.cv); s.j = null; } dropView(s);
+  if (s.d){ zt(s.d); s.d = null; } if (s.j){ zt(s.j); s.j = null; } dropView(s);
 }
 // 手放したページの書き込みの絵は、置き場に残しておき、戻ったらそのまま使う（v1.0.97：前は描き直していて、戻ったページの書き込みが一瞬消えていた）。
 // 置き場はページ id × slot の鍵。線の並び（ents）も残すので、離れている間に変わった線だけ描き直せる
@@ -102,17 +321,17 @@ IK.stash = STASH;
 function stashSlot(s){
   const D = s.d; if (!D || !D.done || !D.cv.width || !s.pel.dataset.pid) return false;
   const k = s.pel.dataset.pid + '' + s.key, o = STASH.get(k);
-  if (o){ stashPx -= o.px; zcv(o.T.cv); STASH.delete(k); }
-  D.cv.remove(); const px = D.cv.width * D.cv.height;
+  if (o){ stashPx -= o.px; zt(o.T); STASH.delete(k); }
+  dom(D).remove(); const px = D.cv.width * D.cv.height * (D.out ? 2 : 1);
   STASH.set(k, {T: D, byc: s.byc, px}); stashPx += px; s.d = null;
-  while (stashPx > STASH_CAP && STASH.size){ const [k0, o0] = STASH.entries().next().value; STASH.delete(k0); stashPx -= o0.px; zcv(o0.T.cv); }
+  while (stashPx > STASH_CAP && STASH.size){ const [k0, o0] = STASH.entries().next().value; STASH.delete(k0); stashPx -= o0.px; zt(o0.T); }
   return true;
 }
 function unstash(s){
   const k = s.pel.dataset.pid + '' + s.key, o = STASH.get(k); if (!o) return;
   STASH.delete(k); stashPx -= o.px;
   if (!o.T.cv.width) return;
-  s.d = o.T; s.byc = o.byc; s.div.insertBefore(o.T.cv, s.div.firstChild);
+  s.d = o.T; o.T.s = s; s.byc = o.byc; s.div.insertBefore(dom(o.T), s.div.firstChild); dirty(o.T, null);
 }
 function freePage(pel){ if (!pel._ik) return; for (const s of pel._ik.values()){ stashSlot(s); freeSlot(s); s.div.remove(); } pel._ik = null; act.delete(pel); pel._ldirty = true; }
 // 大きさ：画面と同じ細かさ（上限を超えるときは小さく作って引き伸ばし、上に view を重ねる）
@@ -125,13 +344,16 @@ function sizeFor(W, H){
 function newTarget(s, sz){
   const cv = document.createElement('canvas'); cv.width = sz.cw; cv.height = sz.ch;
   // 絵は画素ぴったりの大きさで見せる（1 画素未満でも引き伸ばすと線が細くにじむ）。上限で小さく作ったときだけ引き伸ばす
-  if (sz.fit){ cv.style.width = sz.cw / dpr() + 'px'; cv.style.height = sz.ch / dpr() + 'px'; }
-  return {cv, W: s.W, H: s.H, k: sz.k, fit: sz.fit, size: sz.size, z: sz.z, ents: [], done: false};
+  let out = null;
+  if (s.kind === 'hl' && hlcv()){ out = document.createElement('canvas'); out.width = sz.cw; out.height = sz.ch; }
+  const e = out || cv;
+  if (sz.fit){ e.style.width = sz.cw / dpr() + 'px'; e.style.height = sz.ch / dpr() + 'px'; }
+  return {cv, out, s, W: s.W, H: s.H, k: sz.k, fit: sz.fit, size: sz.size, z: sz.z, ents: [], done: false};
 }
 function show(s, T){
-  if (s.d && s.d !== T) zcv(s.d.cv);
-  s.d = T; if (T.cv.parentNode !== s.div) s.div.insertBefore(T.cv, s.div.firstChild);
-  hole(s);
+  if (s.d && s.d !== T) zt(s.d);
+  s.d = T; if (dom(T).parentNode !== s.div) s.div.insertBefore(dom(T), s.div.firstChild);
+  hole(s); dirty(T, null);
 }
 
 // renderLayer から：この slot に描く線（描く順）を渡す
@@ -141,14 +363,15 @@ IK.update = (pel, p, used) => {
   if (!used.length){ act.delete(pel); return; }
   act.add(pel);
   for (const s of used) syncSlot(s, p);
+  if (used.some(s => s.kind === 'hl')) pageBack(pel);   // 白塗り・レイヤーが変わっていれば重ね直す（同じなら bqRun で何もしない）
   HIT.dirty(p);
 };
 function syncSlot(s, p){
-  const [W, H] = vis(p); s.W = W; s.H = H; s.p = p;
+  const [W, H] = vis(p); s.W = W; s.H = H; s.p = p; if (s.list.length) s.ly = s.list[0].layer || '';
   const sz = sizeFor(W, H), L = s.list;
-  if (s.byc !== S.byColor){ s.byc = S.byColor; if (s.d){ zcv(s.d.cv); s.d = null; } }
+  if (s.byc !== S.byColor){ s.byc = S.byColor; if (s.d){ zt(s.d); s.d = null; } }
   if (!s.d || !s.d.cv.width || s.d.W !== W || s.d.H !== H){   // まだ絵がない：見えている canvas にそのまま少しずつ描く
-    if (s.j){ zcv(s.j.cv); s.j = null; }
+    if (s.j){ zt(s.j); s.j = null; }
     const T = newTarget(s, sz); show(s, T); dropView(s); start(s, T); return;
   }
   // 今の絵（と view）を今の線に合わせる
@@ -160,7 +383,7 @@ function syncSlot(s, p){
   }
   const r = diff(D.ents, L);
   if (r.full){   // 変わった線がとても多い・並びが変わった：今の canvas を消して頭から少しずつ描く
-    if (s.j){ zcv(s.j.cv); s.j = null; }
+    if (s.j){ zt(s.j); s.j = null; }
     const T = newTarget(s, sz); show(s, T); dropView(s); start(s, T); return;
   }
   if (r.add.length){ drawAdd(D, r.add); s.v && s.v.done && drawAdd(s.v, r.add); IK.st.add += r.add.length; }
@@ -168,10 +391,10 @@ function syncSlot(s, p){
   D.ents = r.ents;
   if (s.v && !s.v.done){ s.vtok++; viewSoon(s, 0); }
   if (D.size !== sz.size){   // 拡大縮小した：今の絵は引き伸ばして見せたまま、新しい大きさで描き直す
-    D.cv.style.width = D.cv.style.height = '100%'; dropView(s);
+    dom(D).style.width = dom(D).style.height = '100%'; dropView(s);
     if (!s.j || s.j.size !== sz.size) startOff(s, newTarget(s, sz));
     else if (!prefix(s.j.ents, L)) startOff(s, newTarget(s, sz));
-  } else if (s.j){ zcv(s.j.cv); s.j = null; s.tok++; }
+  } else if (s.j){ zt(s.j); s.j = null; s.tok++; }
   if (D.fit && s.v) dropView(s);
   if (!D.fit && !s.v && !s.j) viewSoon(s, 0);
 }
@@ -198,18 +421,20 @@ function diff(E, L){
 }
 // 全部を少しずつ描く（T が見えている canvas のときはそのまま、そうでなければ描き終わってから入れ替える）
 function start(s, T){ const tok = ++s.tok; IK.st.full++; run(s, T, tok, false); }
-function startOff(s, T){ if (s.j) zcv(s.j.cv); s.j = T; const tok = ++s.tok; IK.st.full++; window.PAGEEXP?.(s.pel, 'ink'); run(s, T, tok, true); }
+function startOff(s, T){ if (s.j) zt(s.j); s.j = T; const tok = ++s.tok; IK.st.full++; window.PAGEEXP?.(s.pel, 'ink'); run(s, T, tok, true); }
 async function run(s, T, tok, off){
   const ctx = T.cv.getContext('2d');
   for (;;){
-    if (tok !== s.tok) { if (off){ if (s.j === T){ zcv(T.cv); s.j = null; } window.PAGECANCEL?.(s.pel, 'ink'); } return; }
+    if (tok !== s.tok) { if (off){ if (s.j === T){ zt(T); s.j = null; } window.PAGECANCEL?.(s.pel, 'ink'); } return; }
     if (moving()){ await sleep(120); continue; }
     const L = s.list;   // 並びが変わったときは syncSlot が描き直しを始め直す（ここでは足された分を続けて描く）
     let i = T.ents.length; if (i >= L.length) break;
     const t0 = performance.now(), lim = scrolling() ? SLICE / 2 : SLICE;
     ctx.setTransform(...tf(T));
+    const i0 = T.ents.length;
     while (i < L.length && performance.now() - t0 < lim){ const a = L[i++]; drawOne(ctx, a, T); T.ents.push(ent(a)); }
     reset(ctx);
+    if (T.out && !off) dirty(T, entsBox(T.ents.slice(i0)));
     const dt = performance.now() - t0; IK.st.slices++; if (dt > IK.st.slice) IK.st.slice = dt;
     if (i < L.length) await sleep(0);
   }
@@ -221,21 +446,21 @@ async function run(s, T, tok, off){
   if (!off){ after(); return; }
   // 描き終わった絵は、PDF のページの絵と同じコマで入れ替える（index.html の PAGESWAP）。それまで s.j に置いておく（描き直しを重ねて始めない）
   const put = () => {
-    if (s.j !== T){ zcv(T.cv); return; }
+    if (s.j !== T){ zt(T); return; }
     s.j = null;
-    if (!s.div.isConnected && !s.pel.isConnected){ zcv(T.cv); return; }
+    if (!s.div.isConnected && !s.pel.isConnected){ zt(T); return; }
     show(s, T); dropView(s); after();
   };
   window.PAGESWAP ? PAGESWAP(s.pel, 'ink', put) : put();
 }
 
 // ---- 拡大したときの細かい絵（view） ----
-function dropView(s){ s.vtok++; if (s.v){ zcv(s.v.cv); s.v = null; } hole(s); }
+function dropView(s){ s.vtok++; if (s.v){ zt(s.v); s.v = null; } hole(s); }
 // 細かい絵の下では全体の絵を切り抜く（粗い絵の縁のにじみが、細かい線のまわりに見えないように）
 function hole(s){
   const D = s.d; if (!D) return;
   const r = s.v && s.v.done && s.v.r, z = D.z;
-  D.cv.style.clipPath = r ? `polygon(evenodd, 0 0, 100% 0, 100% 100%, 0 100%, 0 0, ${r.x0 * z}px ${r.y0 * z}px, ${r.x1 * z}px ${r.y0 * z}px, ${r.x1 * z}px ${r.y1 * z}px, ${r.x0 * z}px ${r.y1 * z}px, ${r.x0 * z}px ${r.y0 * z}px)` : '';
+  dom(D).style.clipPath = r ? `polygon(evenodd, 0 0, 100% 0, 100% 100%, 0 100%, 0 0, ${r.x0 * z}px ${r.y0 * z}px, ${r.x1 * z}px ${r.y0 * z}px, ${r.x1 * z}px ${r.y1 * z}px, ${r.x0 * z}px ${r.y1 * z}px, ${r.x0 * z}px ${r.y0 * z}px)` : '';
 }
 function viewRect(pel, z, m0){
   const pr = pel.getBoundingClientRect(), vr = viewer.getBoundingClientRect(), d = dpr();
@@ -255,10 +480,12 @@ async function makeView(s){
   if (!inner){ dropView(s); return; }
   if (s.v && s.v.done && covers(s.v.r, inner)) return;   // 見えている範囲を覆っていれば描き直さない
   const r = viewRect(pel, z, VM), k = z * dpr(), tok = ++s.vtok;
-  window.PAGEEXP?.(pel, 'iv'); const cancel = () => { zcv(cv); window.PAGECANCEL?.(pel, 'iv'); };
-  const cv = document.createElement('canvas'); cv.width = Math.max(1, Math.round((r.x1 - r.x0) * k)); cv.height = Math.max(1, Math.round((r.y1 - r.y0) * k)); cv.className = 'nb-iv';
-  Object.assign(cv.style, {left: r.x0 * z + 'px', top: r.y0 * z + 'px', width: cv.width / dpr() + 'px', height: cv.height / dpr() + 'px'});
-  const V = {cv, r, k, W: s.W, H: s.H, done: false}, ctx = cv.getContext('2d');
+  window.PAGEEXP?.(pel, 'iv'); const cancel = () => { zt(V); window.PAGECANCEL?.(pel, 'iv'); };
+  const cv = document.createElement('canvas'); cv.width = Math.max(1, Math.round((r.x1 - r.x0) * k)); cv.height = Math.max(1, Math.round((r.y1 - r.y0) * k));
+  let out = null; if (s.kind === 'hl' && hlcv()){ out = document.createElement('canvas'); out.width = cv.width; out.height = cv.height; }
+  const ve = out || cv; ve.className = 'nb-iv';
+  Object.assign(ve.style, {left: r.x0 * z + 'px', top: r.y0 * z + 'px', width: cv.width / dpr() + 'px', height: cv.height / dpr() + 'px'});
+  const V = {cv, out, s, r, k, W: s.W, H: s.H, done: false}, ctx = cv.getContext('2d');
   let i = 0;
   for (;;){
     if (tok !== s.vtok || s.d !== D){ cancel(); return; }
@@ -274,9 +501,9 @@ async function makeView(s){
   if (tok !== s.vtok || s.d !== D || S.zoom !== z){ cancel(); return; }
   s.vr = tok;   // 描き上がって出番待ち（detail.js が PDF の細かい絵を待たせるのをやめる合図）
   const put = () => {   // PDF の細かい絵（detail.js）と同じコマで出す
-    if (tok !== s.vtok || s.d !== D || S.zoom !== z){ zcv(cv); return; }
-    if (s.v) zcv(s.v.cv);
-    V.done = true; s.v = V; s.div.appendChild(cv); hole(s); IK.nv++;
+    if (tok !== s.vtok || s.d !== D || S.zoom !== z){ zt(V); return; }
+    if (s.v) zt(s.v);
+    V.done = true; s.v = V; s.div.appendChild(ve); hole(s); IK.nv++; dirty(V, null);
   };
   window.PAGESWAP ? PAGESWAP(pel, 'iv', put) : put();
 }
@@ -298,7 +525,7 @@ IK.ivPending = pel => {
 // ---- 書き足した 1 本（renderLayer の近道）：いちばん上に来る線なら、その slot に描き足すだけ ----
 IK.addOne = (p, pel, a, key) => {
   const s = pel._ik && pel._ik.get(key); if (!s || !s.d || !s.div.parentNode) return false;
-  const L = s.list.slice(); L.push(a); s.list = L;
+  const L = s.list.slice(); L.push(a); s.list = L; s.p = p;
   if (s.d.done && !s.j && s.d.size === sizeFor(s.W, s.H).size){
     drawAdd(s.d, [a]); s.d.ents.push(ent(a)); if (s.v && s.v.done) drawAdd(s.v, [a]); else if (s.v) viewSoon(s, 0);
     IK.st.add++;

@@ -767,8 +767,10 @@ function startStroke(e, pel, p, tool){
   if (hl){ a.opacity = st.opacity; a.hl = true; if (st.stack) a.stack = true; }
   if (tape){ a.hl = true; a.stack = true; a.opacity = 1; a.tape = true; }
   if (a.layer === undefined) a.layer = S.layer || '';
-  const LC = liveCanvas(pel, p), sv = LC.cv, ctx = LC.ctx, dashed = inkDashed(a);
-  if (hl && !a.stack) sv.style.mixBlendMode = 'darken';
+  // 重ねない蛍光ペン：線は画面に出さない canvas に描き、下の PDF と「比較（暗）」で重ねた絵を見せる（v1.0.98：CSS の重ね方は iPad で遅れて出た）
+  const LC0 = liveCanvas(pel, p), LC = hl && !a.stack && window.INKC && INKC.liveMask ? INKC.liveMask(LC0, pel, p, a.layer) : LC0;
+  const sv = LC.cv, ctx = LC.ctx, dashed = inkDashed(a);
+  if (hl && !a.stack && !LC.flush) sv.style.mixBlendMode = 'darken';
   let drawn = 0;
   const dot = (q, r) => { ctx.moveTo(q[0] + r, q[1]); ctx.arc(q[0], q[1], r, 0, Math.PI * 2); };
   const seg = (q0, q1) => {   // 筆圧で太さが変わる線：端の丸と、2 点をつなぐ四角形
@@ -787,10 +789,16 @@ function startStroke(e, pel, p, tool){
       if (hl){ ctx.lineWidth = a.width || 10; ctx.strokeStyle = a.stack ? a.color : flatColor(a.color, a.opacity); }
       else { ctx.lineWidth = a.width || 2; ctx.strokeStyle = a.color; const u = Math.max(+a.width || 1, 0.75); ctx.setLineDash((DASH_PAT[a.dash] || []).map(v => v * u)); }
       if (!drawn && !dashed){ ctx.beginPath(); ctx.moveTo(P[0][0], P[0][1]); ctx.lineTo(P[0][0] + 0.01, P[0][1]); ctx.stroke(); }
+      if (LC.flush){   // 描き足す区間の範囲（ページの単位）だけ重ね直す
+        const w = (a.width || 10) / 2 + 2 / S.zoom; let r = null;
+        for (let i = Math.max(0, drawn - 1); i < P.length; i++){ const q = P[i]; r = r ? {x0: Math.min(r.x0, q[0] - w), y0: Math.min(r.y0, q[1] - w), x1: Math.max(r.x1, q[0] + w), y1: Math.max(r.y1, q[1] + w)} : {x0: q[0] - w, y0: q[1] - w, x1: q[0] + w, y1: q[1] + w}; }
+        LC.pend = r;
+      }
       for (let i = Math.max(1, drawn); i < P.length; i++){
         const q0 = P[i - 1], q1 = P[i]; ctx.beginPath(); ctx.lineDashOffset = -dashLen; ctx.moveTo(q0[0], q0[1]); ctx.lineTo(q1[0], q1[1]); ctx.stroke();
         dashLen += Math.hypot(q1[0] - q0[0], q1[1] - q0[1]);
       }
+      if (LC.flush) LC.flush(sh !== a ? null : LC.pend);
       drawn = P.length; return;
     }
     // 書いている途中も、書き終わりと同じ輪郭（なめらかな曲線）で塗る（v1.0.65）。

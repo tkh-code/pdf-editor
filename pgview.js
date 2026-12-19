@@ -47,7 +47,7 @@
       // 手書きの canvas の入れ物（.nb-ink）は、同じ所にデータから描いた絵を入れる（重なりの順を保つ）
       for (const sl of c.querySelectorAll('.nb-ink')){
         sl.replaceChildren(); const cv = ink.find(x => x.dataset.k === sl.dataset.k && !x.isConnected);
-        if (cv){ cv.style.cssText = `position:absolute;left:0;top:0;width:100%;height:100%`; sl.appendChild(cv); }
+        if (cv){ cv.style.cssText = `position:absolute;left:0;top:0;width:100%;height:100%${cv.classList.contains('hl') ? ';mix-blend-mode:darken' : ''}`; sl.appendChild(cv); }
       }
       d.querySelector('.pgvLy').appendChild(c);
       for (const cv of ink) if (!cv.isConnected) d.querySelector('.pgvLy').appendChild(cv);   // canvas の入れ物がないレイヤー（全部選んでいるなど）は上に重ねる

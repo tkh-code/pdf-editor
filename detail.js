@@ -10,8 +10,8 @@ const D = window.DETAIL = {n: 0, job: 0, t: 0, tasks: new Set()};
 const dprOf = () => window.devicePixelRatio || 1;
 const busy = () => { const N = (window.NBX && NBX.NB) || {}; return !!(N.pinch || N.pan || N.stroke || window.ZP); };
 
-function drop(el){ const c = el && el._dt; if (!c) return; c.remove(); c.width = c.height = 0; el._dt = null; }
-function dropAll(){ for (const c of document.querySelectorAll('#pages .page > canvas.dt')){ const el = c.parentElement; if (el._dt === c) el._dt = null; c.remove(); c.width = c.height = 0; } }
+function drop(el){ const c = el && el._dt; if (!c) return; c.remove(); c.width = c.height = 0; el._dt = null; el.dispatchEvent(new Event('pgc')); }
+function dropAll(){ for (const c of document.querySelectorAll('#pages .page > canvas.dt')){ const el = c.parentElement; if (el._dt === c) el._dt = null; c.remove(); c.width = c.height = 0; el.dispatchEvent(new Event('pgc')); } }
 // ページの絵の細かさ（画面の 1 画素あたりの画像の画素）
 function baseRes(el){ const c = el.querySelector(':scope > canvas.pgc'), img = el.querySelector(':scope > img'), w = c ? c.width : img && img.naturalWidth; return w && el.clientWidth ? w / el.clientWidth : 0; }
 
@@ -46,7 +46,7 @@ async function paint(el, p, job){
   const put = () => {   // 書き込みの細かい絵（bake.js の view）と同じコマで出す
     if (!el.isConnected || S.zoom !== z){ cv.width = cv.height = 0; return; }
     el.insertBefore(cv, el.querySelector(':scope > .layer'));
-    drop(el); el._dt = cv; D.n++;
+    drop(el); el._dt = cv; D.n++; el.dispatchEvent(new Event('pgc'));   // 蛍光ペンを新しい細かい絵と重ね直す（bake.js）
   };
   // 書き込みの細かい絵がこれから出るなら、描き上がるまで待ってから入れ替えに出す（同じコマで出すため。待つのは最長 1.2 秒）
   const t0 = performance.now();

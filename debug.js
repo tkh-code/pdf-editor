@@ -31,6 +31,12 @@ function canvasInfo(){
   for (const c of all){ const s = (c.width || 0) * (c.height || 0); if (!s) continue; n++; sum += s; }
   return [n, sum];
 }
+// 蛍光ペンの重ね方（v1.0.98）：canvas で重ねる／CSS で重ねる（写すのが遅い端末）、測った時間
+function hlInfo(){
+  const K = window.INKC; if (!K || !K.st) return '-';
+  const st = K.st, mode = st.probe === undefined && !/hlc/.test(location.search) ? 'まだ測っていない' : (K.hlcv && K.hlcv() ? 'canvas で重ねる' : 'CSS で重ねる');
+  return `${mode}（測定 ${st.probe ?? '-'} ms・重ね最大 ${f1(st.blendMax || 0)} ms${st.hlOff ? '・遅いので切り替えた' : ''}）`;
+}
 function mount(){
   const el = document.createElement('div');
   el.id = 'nbDebug';
@@ -43,7 +49,9 @@ function mount(){
       `move  ${f1(D.move)} ms（最大 ${f1(D.moveMax)}）/ ${fps} FPS\n` +
       `up    ${f1(D.up)} ms（画面まで ${f1(D.upPaint)}）\n` +
       `save  ${f1(D.save)} ms / ドライブ ${f1(D.drive)} / 共有 ${f1(D.sync)}\n` +
-      `canvas ${n} 枚 / ${px(sum)} px`;
+      `canvas ${n} 枚 / ${px(sum)} px
+` +
+      `蛍光ペン ${hlInfo()}`;
   }, 250);
 }
 if (document.body) mount(); else addEventListener('DOMContentLoaded', mount);
