@@ -798,7 +798,7 @@ function startStroke(e, pel, p, tool){
           const q = P[i]; g.moveTo(q[0] + R, q[1]); g.arc(q[0], q[1], R, 0, Math.PI * 2);
           r = r ? {x0: Math.min(r.x0, q[0] - w), y0: Math.min(r.y0, q[1] - w), x1: Math.max(r.x1, q[0] + w), y1: Math.max(r.y1, q[1] + w)} : {x0: q[0] - w, y0: q[1] - w, x1: q[0] + w, y1: q[1] + w};
           if (i > i0){ const o = P[i - 1], dx = q[0] - o[0], dy = q[1] - o[1], d = Math.hypot(dx, dy);
-            if (d > 1e-6){ const nx = -dy / d * R, ny = dx / d * R; g.moveTo(o[0] + nx, o[1] + ny); g.lineTo(q[0] + nx, q[1] + ny); g.lineTo(q[0] - nx, q[1] - ny); g.lineTo(o[0] - nx, o[1] - ny); g.closePath(); } }
+            if (d > 1e-6){ const nx = -dy / d * R, ny = dx / d * R; g.moveTo(o[0] - nx, o[1] - ny); g.lineTo(q[0] - nx, q[1] - ny); g.lineTo(q[0] + nx, q[1] + ny); g.lineTo(o[0] + nx, o[1] + ny); g.closePath(); } }   // 丸と同じ向き（逆向きだと重なりが nonzero で穴になり、書いている間に線がまだらに見えた。v1.0.100）
         }
         if (r) LC.shape(g, a.stack ? a.color : flatColor(a.color, a.opacity), r);
       }

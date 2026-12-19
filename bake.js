@@ -188,6 +188,7 @@ function inkCells(T){
 // 画面に出す前に、線のある所を全部重ねておく（v1.0.99：見えている所だけ重ねて出していたので、縮小・横に動かしたときに
 // まだ重ねていない所が空のまま画面に入り、蛍光ペンが消えて見えた）。下の絵はそのときのもの（くっきりした PDF が来たら重ね直す）
 async function precompose(T, ok){
+  if (fewOk(T, true)){ if (!ok()) return false; WOC.clear(); paintAdd(T, entsOf(T).map(e => e.a)); T.src = null; IK.st.fewPre = (IK.st.fewPre || 0) + 1; return ok(); }
   const C = inkCells(T); let i = 0;
   while (i < C.length){
     if (!ok()) return false;
@@ -213,6 +214,7 @@ function bqRun(){
     if (!FORCE.has(T) && pcOk && dtOk && o.sig === sig){ IK.st.blendSkip = (IK.st.blendSkip || 0) + 1; if (r) blend1(T, r); continue; }
     FORCE.delete(T); T.src = {pc, key, sig, dz: dtc ? [dtc._z, dtc._k, dtc._x0, dtc._y0, dtc._x1, dtc._y1] : null};
     BR.delete(T);
+    if (fewOk(T)){ const c = T.out.getContext('2d'); c.clearRect(0, 0, T.out.width, T.out.height); paintAdd(T, entsOf(T).map(e => e.a)); IK.st.fewFull = (IK.st.fewFull || 0) + 1; continue; }
     // 線のない所は見せる絵も空のまま（重ね直さない）。見えている所はこのコマで、残りはあとから少しずつ
     const C = inkCells(T), P = visPart(T), v = P && P.v, now = [], later = [];
     for (const c of C){
@@ -236,10 +238,10 @@ function bqRun(){
     }
   }
 }
-// T に描いた（r：範囲、null は全体）。蛍光ペンなら重ね直し、上のレイヤーの蛍光ペンも重ね直す
-function dirty(T, r){
+// T に描いた（r：範囲、null は全体）。蛍光ペンなら重ね直し、上のレイヤーの蛍光ペンも重ね直す（self=false：自分は重ね直さない）
+function dirty(T, r, self = true){
   if (!T || !T.s) return; const s = T.s;
-  if (T.out) bqPut(T, r);
+  if (T.out && self) bqPut(T, r);
   if (!shown(T) || !s.pel._ik) return;
   const li = lyiOf(s);
   for (const s2 of s.pel._ik.values()) if (s2.kind === 'hl' && s2 !== s && lyiOf(s2) > li){ if (s2.d) bqPut(s2.d, r); if (s2.v) bqPut(s2.v, r); }
@@ -302,8 +304,63 @@ function drawAdd(T, list){
   const ctx = T.cv.getContext('2d'); ctx.setTransform(...tf(T));
   for (const a of list) drawOne(ctx, a, T);
   reset(ctx);
-  dirty(T, entsBox(list.map(ent)));
+  const r = entsBox(list.map(ent));
+  if (T.out && addOk(T, list)){ addPut(T, list); dirty(T, r, false); } else dirty(T, r);
 }
+// 書き足した蛍光ペン（v1.0.100）：線だけの絵（T.cv）から写さず、線の形で切り抜いて、下の絵と重なる蛍光ペンを描き直す。
+// WebKit は描いたばかりの絵を写すとき、前のコマの描画が済むまで待つ（iPad 相当で離すたび 190〜290ms 止まっていた）。
+// 書いている間の絵（bake.js liveMask）と同じやり方。下の絵は変わらない絵（PDF など）だけ
+const AQ = new Map(); let aqOn = false;
+const addOk1 = a => a.v === 3 && a.hl && !a.stack && !a.tape && a.points && a.points.length;
+// 描いたばかりの絵を写すのが遅い端末だけ（hlcv の測った値。Windows の WebKit 18〜30ms、Edge 0.3〜0.9ms）。速い端末は今までどおり写す
+const slowCopy = () => { hlcv(); return !(IK.st.probe < 4); };
+const addOk = (T, list) => !S.byColor && shown(T) && list.every(addOk1) && slowCopy();
+function addPut(T, list){
+  const L = AQ.get(T); if (L) L.push(...list); else AQ.set(T, [...list]);
+  if (!aqOn){ aqOn = true; queueMicrotask(aqRun); }
+}
+// 線の形（太さ一定・端と角が丸い線＝点ごとの丸＋区間ごとの四角）。向きをそろえる（逆向きが重なると nonzero で穴になる）
+function hlShape(a){
+  const P = a.points, R = (a.width || 10) / 2, g = new Path2D(), f = v => Math.round(v * 100) / 100;
+  for (let i = 0; i < P.length; i++){
+    const x = f(P[i][0]), y = f(P[i][1]); g.moveTo(x + R, y); g.arc(x, y, R, 0, Math.PI * 2);
+    if (!i) continue;
+    const ox = f(P[i - 1][0]), oy = f(P[i - 1][1]), dx = x - ox, dy = y - oy, d = Math.hypot(dx, dy); if (d < 1e-6) continue;
+    const nx = -dy / d * R, ny = dx / d * R;
+    g.moveTo(ox - nx, oy - ny); g.lineTo(x - nx, y - ny); g.lineTo(x + nx, y + ny); g.lineTo(ox + nx, oy + ny); g.closePath();
+  }
+  return g;
+}
+function aqRun(){
+  aqOn = false; const q = [...AQ]; AQ.clear(); WOC.clear();
+  for (const [T, list] of q){
+    const s = T.s; if (!shown(T) || !s.p || !T.out.width) continue;
+    const o = BQ.get(T); if (o && (o.full || o.r)){ for (const a of list){ const e = ent(a); bqPut(T, {x0: e.x0, y0: e.y0, x1: e.x1, y1: e.y1}); } continue; }   // 重ね直しが控えていれば、そちらに任せる
+    paintAdd(T, list);
+  }
+}
+// list の線を T.out に重ねる（線の形の中だけ：消す → 下の絵 → そこに掛かる同じ slot の蛍光ペンを比較（暗）で）
+function paintAdd(T, list){
+  const s = T.s, E = entsOf(T), ctx = T.out.getContext('2d'), m = tf(T), li = lyiOf(s), t0 = performance.now();
+  const A = T.r || {x0: 0, y0: 0, x1: s.W, y1: s.H};
+  for (const a of list){
+    const e = ent(a); if (!hit(e, A)) continue;
+    const r = {x0: e.x0, y0: e.y0, x1: e.x1, y1: e.y1}, g = hlShape(a);
+    ctx.save(); ctx.setTransform(...m); ctx.clip(g, 'nonzero');
+    ctx.clearRect(r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0);
+    backdrop(ctx, s.pel, s.p, li, false, r);
+    const L = E.some(x => x.a === a) ? E : E.concat([e]);
+    for (const x of L) if (hit(x, r)) drawOne(ctx, x.a, T);
+    reset(ctx); ctx.restore(); ctx._dash = false;
+  }
+  IK.st.addBlend = (IK.st.addBlend || 0) + list.length;
+  const dt = performance.now() - t0; if (dt > (IK.st.addMax || 0)) IK.st.addMax = Math.round(dt * 10) / 10;
+}
+// 線の少ない slot は、全体を重ね直すときも線の形ごとに重ねる（線だけの絵から写さない。ページで初めての蛍光ペンなど）
+// （線の並び：s.d・入れ替え待ちの s.j は自分の ents、細かい絵（view）は s.d の ents）
+const FEW = 24;
+const entsOf = T => T.ents || (T.s.d ? T.s.d.ents : []);
+function fewOk(T, pre){ const E = entsOf(T); return !S.byColor && slowCopy() && E.length <= FEW && (!!T.ents || !!T.s.d) && (T.done || !!pre || T === T.s.d) && E.every(e => addOk1(e.a)); }
 // 重なる四角をまとめる（少ない回数で描き直す）
 function merge(rs){
   const out = [];
