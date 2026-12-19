@@ -23,7 +23,7 @@ const act = new Set();       // 画面の近くで canvas を持っているペ�
 const moving = () => { const n = NB(); return !!(n.stroke || n.pinch || n.pan) || !!window.ZP; };
 const scrolling = () => performance.now() - scrollT < 150;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-viewer.addEventListener('scroll', () => { scrollT = performance.now(); for (const pel of act) for (const s of slotsOf(pel)) if (s.d && !s.d.fit) viewSoon(s); }, {passive: true});
+viewer.addEventListener('scroll', () => { scrollT = performance.now(); if (BR.size && slowCopy()) brVis(); for (const pel of act) for (const s of slotsOf(pel)) if (s.d && !s.d.fit) viewSoon(s); }, {passive: true});
 
 // ---- 描いた線の記録（同じ線かを、見た目に関わる値で比べる） ----
 const byc = a => (S.byColor && a.by) ? a.by : '';
@@ -74,14 +74,39 @@ function part(ctx, src, sw, sh, A, r){
 // 同じ流れの間だけ使い回す（WOC は bqRun・brRun の始めに空にする）
 const WOC = new Map();
 function whiteouts(p){ let L = WOC.get(p); if (!L){ L = p.anns.filter(a => (a.type === 'whiteout' || a.type === 'redact') && !annHid(a)); WOC.set(p, L); } return L; }
+// 下の PDF の絵：ページの絵（canvas.pgc）と細かい絵（_dt）。nx：入れ替え待ちの絵があればそちら（v1.0.101：拡大縮小のあと、
+// 蛍光ペンを出す前に、これから出る PDF の絵で重ねておく。前は今の絵で重ね、入れ替えたコマから見えている所を重ね直していた）
+let NX = false;
+// k：重ねる絵の細かさ（ページの単位あたりの画素）。ページの絵がそれより細かければ、細かい絵（_dt）は使わない（写す元を増やさない。
+// 描き上がったばかりの絵から写すと、WebKit はその絵を丸ごと写し取る）。入れ替え待ちの絵は、今の絵が細かくても使う
+// （細かい絵を縮めると PDF の細い線が薄くなり、蛍光ペンの下だけ線が細く見えた）
+function srcCv(pel, p, nx, k){
+  let pc = pel.querySelector(':scope > canvas.pgc'), dtc = pel._dt && pel._dt.isConnected && pel._dt.width && pel._dt._z ? pel._dt : null;
+  if (pc && !pc.width) pc = null;
+  if (nx){
+    const n = pel._pgcNext, im = pel.querySelector(':scope > img');
+    if (n && n.width && im && n.dataset.key === im.dataset.key) pc = n;
+    const d = pel._dtNext; if (d && d.width && d._z === S.zoom) dtc = d;
+  }
+  if (k && pc && pcRes(pc, p) >= k && slowCopy()) dtc = null;
+  return {pc, dtc};
+}
+function srcOf(pel, p, nx, k){
+  const {pc, dtc} = srcCv(pel, p, nx, k), key = pc && !pc._pv ? pc.dataset.key || '' : '';
+  return {pc, key, res: pcRes(pc, p), sig: backSig(pel, p), dz: dtc ? [dtc._z, dtc._k, dtc._x0, dtc._y0, dtc._x1, dtc._y1] : null};
+}
+const kOf = T => Math.abs(tf(T)[0]) * 0.98;
+const pcRes = (pc, p) => pc && !pc._pv ? pc.width / (vis(p)[0] || 1) : 0;   // ページの絵の細かさ（ページの単位あたりの画素）
+const keyBase = k => String(k || '').split('|').filter((x, i) => i !== 3).join('|');   // 細かさ以外（index.html picBase と同じ）
+const sameSrc = (a, b) => !!a && !!b && a.pc === b.pc && a.key === b.key && a.sig === b.sig && String(a.dz) === String(b.dz);
 // 下の絵をページの単位で描く（範囲 r だけ）：紙の白 → PDF のページの絵 → 細かい絵 → 白塗り・墨消し → 下のレイヤーの手書き（live：同じレイヤーの蛍光ペンも）
 function backdrop(ctx, pel, p, li, live, r){
   const [W, H] = vis(p), A = {x0: 0, y0: 0, x1: W, y1: H};
   ctx.fillStyle = '#fff'; ctx.fillRect(r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0);
-  const pc = pel.querySelector(':scope > canvas.pgc');
-  if (pc && pc.width) part(ctx, pc, pc.width, pc.height, A, r);
+  const {pc, dtc} = srcCv(pel, p, NX, ctx.getTransform().a * 0.98);
+  if (pc) part(ctx, pc, pc.width, pc.height, A, r);
   else { const im = pel.querySelector(':scope > img'); if (im && im.complete && im.naturalWidth && im.getAttribute('src')) try { part(ctx, im, im.naturalWidth, im.naturalHeight, A, r); } catch (e){} }
-  const dt = pel._dt; if (dt && dt.isConnected && dt.width && dt._z) part(ctx, dt, dt.width, dt.height, {x0: dt._x0 / dt._z, y0: dt._y0 / dt._z, x1: dt._x1 / dt._z, y1: dt._y1 / dt._z}, r);
+  const dt = dtc; if (dt) part(ctx, dt, dt.width, dt.height, {x0: dt._x0 / dt._z, y0: dt._y0 / dt._z, x1: dt._x1 / dt._z, y1: dt._y1 / dt._z}, r);
   // レイヤー順に：そのレイヤーの白塗り・墨消し → そのレイヤーの手書き（蛍光ペン → ペン）。自分のレイヤーは白塗りまで（live は同じレイヤーの蛍光ペンも）
   const lyi = window.layerIndex || (() => 0), wo = new Map(), sl = new Map();
   for (const a of whiteouts(p)){ const l = lyi(a.layer); if (l > li) continue; (wo.get(l) || wo.set(l, []).get(l)).push(a); }
@@ -138,7 +163,8 @@ function bqPut(T, r){
   if (!bqOn){ bqOn = true; queueMicrotask(bqRun); }
 }
 function blend1(T, r){
-  const s = T.s, t0 = performance.now(); blendInto(T.out.getContext('2d'), T.cv, tf(T), r, s.pel, s.p, lyiOf(s), false);
+  const s = T.s, t0 = performance.now();
+  if (vecOk(T)) vecBlend(T, r); else blendInto(T.out.getContext('2d'), T.cv, tf(T), r, s.pel, s.p, lyiOf(s), false);
   const dt = performance.now() - t0; if (dt > (IK.st.blendMax || 0)) IK.st.blendMax = dt;
 }
 // 全体を重ね直すときは、そのコマでは画面に見えている範囲（＋まわり）だけを重ね、残りはあとから少しずつ（1 回 6ms まで）
@@ -163,6 +189,17 @@ function brRun(){
   }
   if (BR.size) brT = setTimeout(brRun, 16);   // 1 コマに 1 回（拡大直後の描き直しと取り合わない）
 }
+// 動かしている間に画面に入ってきた、まだ重ねていない所は、そのコマで重ねる（v1.0.101：残りは動かしている間は後回しなので、
+// 重ね直しの途中のページが画面に入ると、ペンは見えているのに蛍光ペンだけ 1 コマ消えていた。iPad 相当（写すのが遅い端末）だけ）
+function brVis(){
+  WOC.clear();
+  for (const [T, L] of BR){
+    if (!shown(T) || !T.s.p) continue;
+    const P = visPart(T), v = P && P.v; if (!v) continue;
+    for (let i = 0; i < L.length; i++) if (hit(L[i], v)){ blend1(T, L[i]); L.splice(i--, 1); IK.st.brVis = (IK.st.brVis || 0) + 1; }
+    if (!L.length) BR.delete(T);
+  }
+}
 // 蛍光ペンの線がある所（格子のます目、画面で約 256 画素角）を、横につながったます目ごとの四角で
 function inkCells(T){
   const s = T.s, D = T === s.d ? T : s.d, E = D ? D.ents : []; if (!E.length) return [];
@@ -186,8 +223,32 @@ function inkCells(T){
   return out;
 }
 // 画面に出す前に、線のある所を全部重ねておく（v1.0.99：見えている所だけ重ねて出していたので、縮小・横に動かしたときに
-// まだ重ねていない所が空のまま画面に入り、蛍光ペンが消えて見えた）。下の絵はそのときのもの（くっきりした PDF が来たら重ね直す）
+// まだ重ねていない所が空のまま画面に入り、蛍光ペンが消えて見えた）。下の絵は、同じコマで入れ替わる PDF の絵（v1.0.101：前は今の絵で重ね、
+// 入れ替えたコマで見えている所を重ね直し、残りもあとから少しずつ重ね直していた。iPad 相当で拡大のたびに 0.5〜1 秒止まった）
 async function precompose(T, ok){
+  if (!slowCopy()) return precompose0(T, ok);   // 写すのが速い端末（Edge など）は今までどおり
+  const pel = T.s.pel;
+  // PDF の絵を描いている途中なら、描き上がるのを待つ（最長 1 秒。入れ替えは PDF と同じコマなので、出るのが遅れるだけ）
+  for (const t0 = performance.now(); (pel._pgcWait || pel._dtBusy) && performance.now() - t0 < 1000;){ await sleep(30); if (!ok()) return false; }
+  for (let tries = 0; ; tries++){
+    if (!ok()) return false;
+    const S0 = srcOf(pel, T.s.p, true, kOf(T));
+    if (fewOk(T, true)){ WOC.clear(); NX = true; try { paintAdd(T, entsOf(T).map(e => e.a)); } finally { NX = false; } IK.st.fewPre = (IK.st.fewPre || 0) + 1; T.src = S0; return ok(); }
+    const C = inkCells(T); let i = 0, moved = false;
+    while (i < C.length){
+      if (!ok()) return false;
+      if (moving()){ await sleep(120); continue; }
+      if (i && !sameSrc(S0, srcOf(pel, T.s.p, true, kOf(T)))){ moved = true; break; }   // 途中で PDF の絵が変わった：頭から
+      WOC.clear(); const t0 = performance.now(), lim = scrolling() ? SLICE / 2 : SLICE;
+      NX = true; try { while (i < C.length && performance.now() - t0 < lim) blend1(T, C[i++]); } finally { NX = false; }
+      if (i < C.length) await sleep(0);
+    }
+    if (moved && tries < 3) continue;
+    T.src = moved ? null : S0; return ok();
+  }
+}
+// v1.0.100 までのやり方（今の PDF の絵で重ね、入れ替えたら重ね直す）
+async function precompose0(T, ok){
   if (fewOk(T, true)){ if (!ok()) return false; WOC.clear(); paintAdd(T, entsOf(T).map(e => e.a)); T.src = null; IK.st.fewPre = (IK.st.fewPre || 0) + 1; return ok(); }
   const C = inkCells(T); let i = 0;
   while (i < C.length){
@@ -205,14 +266,16 @@ function bqRun(){
     const s = T.s; if (!shown(T) || !s.p) continue;
     if (!full){ blend1(T, r); continue; }
     // 前に重ねたときと同じ PDF の絵（戻ってきたページ・同じ絵のはめ直し）なら、今の絵のままでよい
-    const pel = s.pel, pc = pel.querySelector(':scope > canvas.pgc'), dtc = pel._dt && pel._dt.isConnected ? pel._dt : null;
+    const pel = s.pel, {pc, dtc} = srcCv(pel, s.p, false, kOf(T));
     // （同じ描き方の絵：同じ canvas・同じ鍵で戻した絵。いま下絵（_pv）や細かい絵がないだけなら、前のくっきりした絵で重ねたものを残す）
     const o = T.src, key = pc && !pc._pv ? pc.dataset.key || '' : '';
-    const pcOk = o && (o.pc === pc || (key && key === o.key) || (pc && pc._pv && o.key));
-    const dtOk = o && (!dtc || (o.dz && dtc._z === o.dz[0] && dtc._k === o.dz[1] && dtc._x0 >= o.dz[2] - 1 && dtc._y0 >= o.dz[3] - 1 && dtc._x1 <= o.dz[4] + 1 && dtc._y1 <= o.dz[5] + 1));
+    // 重ねる絵より細かい PDF の絵どうしの入れ替え（拡大しても大きさが上限で変わらない絵）は、見た目が変わらないので重ね直さない（v1.0.101）
+    const kT = kOf(T), fine = slowCopy() && !!o && o.res >= kT && pcRes(pc, s.p) >= kT && keyBase(key) === keyBase(o.key);
+    const pcOk = o && (o.pc === pc || (key && key === o.key) || (pc && pc._pv && o.key) || fine);
+    const dtOk = o && (!dtc || fine || (o.dz && dtc._z === o.dz[0] && dtc._k === o.dz[1] && dtc._x0 >= o.dz[2] - 1 && dtc._y0 >= o.dz[3] - 1 && dtc._x1 <= o.dz[4] + 1 && dtc._y1 <= o.dz[5] + 1));
     const sig = backSig(pel, s.p);   // 白塗り・墨消し・レイヤーの並び（置き場から戻した絵は、隠す前のレイヤーで重ねていることがある）
     if (!FORCE.has(T) && pcOk && dtOk && o.sig === sig){ IK.st.blendSkip = (IK.st.blendSkip || 0) + 1; if (r) blend1(T, r); continue; }
-    FORCE.delete(T); T.src = {pc, key, sig, dz: dtc ? [dtc._z, dtc._k, dtc._x0, dtc._y0, dtc._x1, dtc._y1] : null};
+    FORCE.delete(T); T.src = srcOf(pel, s.p, false, kT);
     BR.delete(T);
     if (fewOk(T)){ const c = T.out.getContext('2d'); c.clearRect(0, 0, T.out.width, T.out.height); paintAdd(T, entsOf(T).map(e => e.a)); IK.st.fewFull = (IK.st.fewFull || 0) + 1; continue; }
     // 線のない所は見せる絵も空のまま（重ね直さない）。見えている所はこのコマで、残りはあとから少しずつ
@@ -355,6 +418,43 @@ function paintAdd(T, list){
   }
   IK.st.addBlend = (IK.st.addBlend || 0) + list.length;
   const dt = performance.now() - t0; if (dt > (IK.st.addMax || 0)) IK.st.addMax = Math.round(dt * 10) / 10;
+}
+// 範囲 r を、線だけの絵（T.cv）から写さずに重ね直す（v1.0.101）。WebKit は描き変えた canvas から写すとき、その canvas を丸ごと写し取る
+// （2760×1672 で 1 回 30〜40ms、負荷があると 100〜350ms）。拡大縮小のあとの重ね直し・消しゴム・投げ縄で、iPad 相当で 77〜350ms 止まっていた。
+// 範囲を消し、下の絵を描いて、そこに掛かる蛍光ペンを比較（暗）で描き、線の外を destination-in で消す（線の形で切り抜くと、
+// WebKit は切り抜きの形を描くたびに作り直して遅い）。写すのは変わらない絵（PDF など）だけ。写すのが速い端末（Edge など）は今までどおり
+const VMAXN = 3000;   // これより線の多い slot は今までどおり写す（範囲ごとに全部の線を調べるので）
+function vecOk(T){
+  if (S.byColor || !slowCopy()) return false;
+  const E = entsOf(T), c = T._vk;
+  if (c && c[0] === E && c[1] === E.length) return c[2];
+  const ok = E.length <= VMAXN && E.every(e => addOk1(e.a)); T._vk = [E, E.length, ok]; return ok;
+}
+const SHP = new WeakMap();
+const shapeOf = a => { const o = SHP.get(a); if (o && o.p === a.points && o.n === a.points.length && o.w === a.width) return o.g; const g = hlShape(a); SHP.set(a, {p: a.points, n: a.points.length, w: a.width, g}); return g; };
+function vecBlend(T, r){
+  const t0 = performance.now(), s = T.s, ctx = T.out.getContext('2d'), m = tf(T), cw = T.out.width, ch = T.out.height;
+  let x0 = 0, y0 = 0, x1 = cw, y1 = ch;
+  if (r){ x0 = Math.max(0, Math.floor(r.x0 * m[0] + m[4]) - 1); y0 = Math.max(0, Math.floor(r.y0 * m[3] + m[5]) - 1); x1 = Math.min(cw, Math.ceil(r.x1 * m[0] + m[4]) + 1); y1 = Math.min(ch, Math.ceil(r.y1 * m[3] + m[5]) + 1); }
+  if (x1 <= x0 || y1 <= y0) return;
+  const pr = {x0: (x0 - m[4]) / m[0], y0: (y0 - m[5]) / m[3], x1: (x1 - m[4]) / m[0], y1: (y1 - m[5]) / m[3]};
+  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(x0, y0, x1 - x0, y1 - y0);
+  const L = []; for (const e of entsOf(T)) if (hit(e, pr)) L.push(e.a);
+  if (L.length){
+    ctx.beginPath(); ctx.rect(x0, y0, x1 - x0, y1 - y0); ctx.clip();
+    ctx.setTransform(...m);
+    backdrop(ctx, s.pel, s.p, lyiOf(s), false, pr);
+    for (const a of L) drawOne(ctx, a, T);
+    // 線の形の外を消す（1 回で：同じ太さなら線そのもの、違う太さが混じるときは線の形＝点ごとの丸と区間ごとの四角）
+    reset(ctx); ctx.globalCompositeOperation = 'destination-in'; ctx.setLineDash([]);
+    const w = L[0].width || 10, g = new Path2D();
+    if (L.every(a => (a.width || 10) === w)){ for (const a of L) g.addPath(INK.cmd(a).g); ctx.lineWidth = w; ctx.lineCap = ctx.lineJoin = 'round'; ctx.strokeStyle = '#000'; ctx.stroke(g); }
+    else { for (const a of L) g.addPath(shapeOf(a)); ctx.fillStyle = '#000'; ctx.fill(g, 'nonzero'); }
+    reset(ctx);
+  }
+  ctx.restore(); ctx._dash = false;
+  IK.st.vec = (IK.st.vec || 0) + 1;
+  const dt = performance.now() - t0; if (dt > (IK.st.vecMax || 0)) IK.st.vecMax = Math.round(dt * 10) / 10;
 }
 // 線の少ない slot は、全体を重ね直すときも線の形ごとに重ねる（線だけの絵から写さない。ページで初めての蛍光ペンなど）
 // （線の並び：s.d・入れ替え待ちの s.j は自分の ents、細かい絵（view）は s.d の ents）

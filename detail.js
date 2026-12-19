@@ -30,7 +30,10 @@ async function paint(el, p, job){
   if (c0 && c0._z === S.zoom && c0._k === k && c0._x0 <= x0 + 1 && c0._y0 <= y0 + 1 && c0._x1 >= x1 - 1 && c0._y1 >= y1 - 1) return;   // 今の絵で覆えている
   x0 = Math.floor(x0); y0 = Math.floor(y0); x1 = Math.ceil(x1); y1 = Math.ceil(y1);
   if (el._dtpre === S.zoom) el._dtpre = 0; else window.PAGEEXP?.(el, 'dt');
-  const cancel = () => window.PAGECANCEL?.(el, 'dt');
+  const busy0 = el._dtBusy = {};   // 描いている間（蛍光ペンの細かい絵は、描き上がった絵で重ねる。bake.js precompose）
+  const idle = () => { if (el._dtBusy === busy0) el._dtBusy = null; };
+  const cancel = () => { idle(); if (el._dtNext === cv0) el._dtNext = null; window.PAGECANCEL?.(el, 'dt'); };
+  let cv0 = null;
   const pg = await o.doc.getPage((p.index ?? 0) + 1); if (job !== D.job) return cancel();
   const v = pg.getViewport({scale: S.zoom * k, rotation: (pg.rotate + (p.rot || 0)) % 360});
   const cw = Math.ceil((x1 - x0) * k), ch = Math.ceil((y1 - y0) * k);
@@ -43,7 +46,9 @@ async function paint(el, p, job){
   Object.assign(cv.style, {left: x0 / W * 100 + '%', top: y0 / H * 100 + '%', width: (x1 - x0) / W * 100 + '%', height: (y1 - y0) / H * 100 + '%'});
   Object.assign(cv, {_z: S.zoom, _k: k, _x0: x0, _y0: y0, _x1: x1, _y1: y1});
   const z = S.zoom;
+  cv0 = cv; el._dtNext = cv; idle();
   const put = () => {   // 書き込みの細かい絵（bake.js の view）と同じコマで出す
+    if (el._dtNext === cv) el._dtNext = null;
     if (!el.isConnected || S.zoom !== z){ cv.width = cv.height = 0; return; }
     el.insertBefore(cv, el.querySelector(':scope > .layer'));
     drop(el); el._dt = cv; D.n++; el.dispatchEvent(new Event('pgc'));   // 蛍光ペンを新しい細かい絵と重ね直す（bake.js）

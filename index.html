@@ -2,13 +2,13 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<script>if (/[?&]debug=1(&|$)/.test(location.search)) document.write('<script src="debug.js?v=20261219c"><\/script>');</script>
+<script>if (/[?&]debug=1(&|$)/.test(location.search)) document.write('<script src="debug.js?v=20261219d"><\/script>');</script>
 <title>very goodnote — PDF 書き込み・PC と iPad で同時編集</title>
 <link rel="icon" href="favicon.ico?v=pp2"><link rel="apple-touch-icon" href="icon_192.png?v=pp2">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="very goodnote"><meta name="apple-mobile-web-app-status-bar-style" content="default"><meta name="theme-color" content="#ffffff">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="notebook.css?v=20261219c">
+<link rel="stylesheet" href="notebook.css?v=20261219d">
 <style>
 @font-face{font-family:"PE Gothic";src:url(fonts/BIZUDPGothic-Regular.ttf) format("truetype");font-weight:400;font-display:swap}
 @font-face{font-family:"PE Gothic";src:url(fonts/BIZUDPGothic-Bold.ttf) format("truetype");font-weight:700;font-display:swap}
@@ -191,7 +191,7 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
 #dwSetup summary{cursor:pointer;color:var(--sel)}
 #dwSetup ol{margin:6px 0 0;padding-left:20px;line-height:1.7}
 </style>
-<link rel="stylesheet" href="app.css?v=20261219c">
+<link rel="stylesheet" href="app.css?v=20261219d">
 </head>
 <body>
 <div id="app">
@@ -434,8 +434,8 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
 
 <script>
 'use strict';
-const APP_VER = '20261219c';
-const APP_INFO = {ver:'v1.0.100', date:'2026-12-19 17:00'};   // 公開のたびにバージョンと更新日時を上げる
+const APP_VER = '20261219d';
+const APP_INFO = {ver:'v1.0.101', date:'2026-12-19 23:00'};   // 公開のたびにバージョンと更新日時を上げる
 // ボタン・パネルの大きさ（端末ごと）。PC は既定で少し小さく
 (function(){ const def = matchMedia('(pointer:coarse)').matches ? '1' : '0.85';
   const set = v => { document.documentElement.style.setProperty('--ui', v); try{ localStorage.setItem('margin.ui', v); }catch(e){} };
@@ -848,7 +848,7 @@ function loadPage(el, p, scale){
   if (hit){
     hit.pin = performance.now(); PIC.st.hit++; el._pgcWait = null;
     if (!cur || !cur.width || cur._pv || cur === hit.cv){ picShow(el, img, hit.cv); return; }
-    PAGEEXP(el, 'pdf'); PAGESWAP(el, 'pdf', () => { if (ok()) picShow(el, img, hit.cv); });
+    PAGEEXP(el, 'pdf'); el._pgcNext = hit.cv; PAGESWAP(el, 'pdf', () => { if (el._pgcNext === hit.cv) el._pgcNext = null; if (ok()) picShow(el, img, hit.cv); });
     return;
   }
   // 何も出ていなければ、細かさが違っても置き場の絵をまず出す（真っ白にしない）
@@ -864,7 +864,8 @@ function loadPage(el, p, scale){
     fin();
     if (!ok()){ PAGECANCEL(el, 'pdf'); return; }
     const e = PIC.m.get(key); if (e) e.pin = performance.now();
-    PAGESWAP(el, 'pdf', () => { if (ok()) picShow(el, img, cv); });
+    el._pgcNext = cv;   // 入れ替え待ちの絵（蛍光ペンはこの絵で重ねておく、bake.js precompose）
+    PAGESWAP(el, 'pdf', () => { if (el._pgcNext === cv) el._pgcNext = null; if (ok()) picShow(el, img, cv); });
   };
   const render = () => { PIC.st.render++; return pageCanvas(p, scale, ok).then(cv => { picPut(key, cv); return cv; }); };
   (PIC.z.has(key) ? picDec(key).catch(render) : render()).then(done, () => { fin(); PAGECANCEL(el, 'pdf'); if (img.dataset.key === key && (!pageCv(el) || pageCv(el)._pv)) img.dataset.key = ''; });
@@ -3458,16 +3459,16 @@ setTool('select'); updateButtons();
 
 setTimeout(() => fontReady('gothic'), 3000);   // 4.5MB あるので、起動の邪魔をしないよう後で読む（使う直前にも読む）
 </script>
-<script src="notebook.js?v=20261219c"></script>
-<script src="sync.js?v=20261219c"></script>
-<script src="support.js?v=20261219c"></script>
-<script src="extras.js?v=20261219c"></script>
-<script src="cloud.js?v=20261219c"></script>
-<script src="bake.js?v=20261219c"></script>
-<script src="detail.js?v=20261219c"></script>
-<script src="pgview.js?v=20261219c"></script>
-<script src="toolbox.js?v=20261219c"></script>
-<script>if (window.VGN_HOST >= 2 && window.chrome && chrome.webview) document.write('<script src="winapp.js?v=20261219c"><\/script>');   // Windows アプリ（exe 2 版以降）とのつなぎ
+<script src="notebook.js?v=20261219d"></script>
+<script src="sync.js?v=20261219d"></script>
+<script src="support.js?v=20261219d"></script>
+<script src="extras.js?v=20261219d"></script>
+<script src="cloud.js?v=20261219d"></script>
+<script src="bake.js?v=20261219d"></script>
+<script src="detail.js?v=20261219d"></script>
+<script src="pgview.js?v=20261219d"></script>
+<script src="toolbox.js?v=20261219d"></script>
+<script>if (window.VGN_HOST >= 2 && window.chrome && chrome.webview) document.write('<script src="winapp.js?v=20261219d"><\/script>');   // Windows アプリ（exe 2 版以降）とのつなぎ
 // 古い Windows アプリ（exe 1 版：自分では新しくならない）には、1 日 1 回だけ入れ直しの案内を出す
 else if (window.chrome && chrome.webview && !window.VGN_HOST && window === top) setTimeout(() => { try {
   const k = 'vgn.oldexe.' + new Date().toISOString().slice(0, 10); if (localStorage.getItem(k)) return; localStorage.setItem(k, '1');
