@@ -41,8 +41,8 @@ const zcv = c => { if (c){ c.remove(); c.width = c.height = 0; } };
 // 蛍光ペンの絵（v1.0.98）：前は線だけの canvas を CSS の mix-blend-mode:darken で PDF に重ねていた。iPad の Safari では
 // この重ね方の層が PDF と別に描き直され、拡大・入れ替えのたびに蛍光ペンだけ遅れて出ていた。今は線だけの絵（T.cv、画面に出さない）と、
 // 下の PDF・白塗り・下のレイヤーの手書きと canvas の中で「比較（暗）」で重ねた絵（T.out、普通の絵）を持ち、T.out を見せる
-// 描いたばかりの canvas を写すのが遅い端末（Windows の WebKit は 1 回 25ms）では、今までどおり CSS で重ねる。
-// 起動後はじめて蛍光ペンを描くときに 1 度だけ測る（?hlcss：いつも CSS、?hlcv：いつも canvas）
+// 重ね方：いつも canvas の中で重ねる（?hlcss で今までの CSS の重ねにできる、見比べ用）。
+// 写す速さは起動後はじめて蛍光ペンを描くときに 1 度だけ測り、?debug=1 に出す（Windows の WebKit は 1 回 25ms）
 let HLCV = /[?&]hlcss/.test(location.search) ? false : /[?&]hlcv/.test(location.search) ? true : null;
 function hlcv(){
   if (HLCV !== null) return HLCV;
@@ -51,7 +51,7 @@ function hlcv(){
   for (let i = 0; i < 5; i++){ ca.fillStyle = i % 2 ? '#f00' : '#0f0'; ca.fillRect(i * 30, i * 30, 400, 400); const t0 = performance.now(); cb.globalCompositeOperation = 'darken'; cb.drawImage(a, i * 30, i * 30, 256, 256, 0, 0, 256, 256); r.push(performance.now() - t0); }
   a.width = a.height = b.width = b.height = 0;
   r.sort((x, y) => x - y); IK.st.probe = Math.round(r[2] * 100) / 100;
-  return HLCV = r[2] < 6;
+  return HLCV = true;   // v1.0.99：遅くても canvas で重ねる（CSS の重ねは iPad の Safari で拡大縮小のときに消えることがある）。測った値は ?debug=1 に出すだけ
 }
 IK.hlcv = () => hlcv();
 const dom = T => T.out || T.cv;
@@ -185,6 +185,19 @@ function inkCells(T){
   }
   return out;
 }
+// 画面に出す前に、線のある所を全部重ねておく（v1.0.99：見えている所だけ重ねて出していたので、縮小・横に動かしたときに
+// まだ重ねていない所が空のまま画面に入り、蛍光ペンが消えて見えた）。下の絵はそのときのもの（くっきりした PDF が来たら重ね直す）
+async function precompose(T, ok){
+  const C = inkCells(T); let i = 0;
+  while (i < C.length){
+    if (!ok()) return false;
+    if (moving()){ await sleep(120); continue; }
+    WOC.clear(); const t0 = performance.now(), lim = scrolling() ? SLICE / 2 : SLICE;
+    while (i < C.length && performance.now() - t0 < lim) blend1(T, C[i++]);
+    if (i < C.length) await sleep(0);
+  }
+  T.src = null; return ok();
+}
 function bqRun(){
   bqOn = false; const q = [...BQ]; BQ.clear(); WOC.clear();
   for (const [T, {r, full}] of q){
@@ -213,7 +226,7 @@ function bqRun(){
     }
     const tn = performance.now();
     for (const c of now) blend1(T, c);
-    if (performance.now() - tn > 120 && ++IK.st.slowNow >= 3){ setTimeout(hlOff, 0); return; }
+    if (performance.now() - tn > 120) IK.st.slowNow++;
     if (later.length){   // あとから重ねる分は 256 画素角ほどに分ける（1 回 6ms を守る）
       const G = 256 / (Math.abs(tf(T)[0]) || 1), L2 = [];
       for (const c of later) for (let x = c.x0; x < c.x1; x += G) L2.push({x0: x, y0: c.y0, x1: Math.min(c.x1, x + G), y1: c.y1});
@@ -244,16 +257,21 @@ pagesEl.addEventListener('pgc', e => pageBack(e.target && e.target.closest ? e.t
 IK.blendNow = () => { bqRun(); while (BR.size) brRun(); };
 IK.blendPend = () => BR.size;
 // 書いている途中の蛍光ペン（notebook.js liveCanvas）：線は画面に出さない canvas に描き、見せる canvas には下の絵と重ねた絵を描く
+// v1.0.99：線だけの絵を毎コマ写すと、WebKit は描いたばかりの絵を丸ごと写し直す（書いている間 1 コマ 37ms、書き終わりに 1.3 秒止まった）。
+// 線の形（端の丸と区間の四角）で切り抜き、その中に下の絵を描いて、線の色を比較（暗）で塗る。写すのは変わらない絵（PDF など）だけ
 IK.liveMask = (LC, pel, p, layer) => {
   if (!hlcv()) return LC;
-  const cv = LC.cv, vctx = LC.ctx, mk = document.createElement('canvas'); mk.width = cv.width; mk.height = cv.height;
-  const mctx = mk.getContext('2d'), T0 = vctx.getTransform(), m = [T0.a, T0.b, T0.c, T0.d, T0.e, T0.f];
-  mctx.setTransform(T0);
-  const li = window.layerIndex ? layerIndex(layer || '') : 0, clear0 = LC.clear;
-  LC.ctx = mctx; LC.mask = mk;
-  LC.clear = () => { mctx.save(); mctx.setTransform(1, 0, 0, 1, 0, 0); mctx.clearRect(0, 0, mk.width, mk.height); mctx.restore(); clear0(); };
-  LC.flush = r => blendInto(vctx, mk, m, r, pel, p, li, true);
-  const rm = cv.remove; cv.remove = () => { rm(); mk.width = mk.height = 0; };
+  const cv = LC.cv, vctx = LC.ctx, sink = document.createElement('canvas'); sink.width = sink.height = 1;
+  const T0 = vctx.getTransform(), m = [T0.a, T0.b, T0.c, T0.d, T0.e, T0.f];
+  const li = window.layerIndex ? layerIndex(layer || '') : 0;
+  LC.ctx = sink.getContext('2d');   // notebook.js の線引きはここに描く（使わない）
+  LC.shape = (path, color, r) => {
+    WOC.clear();
+    vctx.save(); vctx.setTransform(...m); vctx.clip(path, 'nonzero');
+    backdrop(vctx, pel, p, li, true, r);
+    vctx.globalCompositeOperation = 'darken'; vctx.fillStyle = color; vctx.fillRect(r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0);
+    vctx.restore();
+  };
   return LC;
 };
 
@@ -426,10 +444,11 @@ async function run(s, T, tok, off){
   const ctx = T.cv.getContext('2d');
   for (;;){
     if (tok !== s.tok) { if (off){ if (s.j === T){ zt(T); s.j = null; } window.PAGECANCEL?.(s.pel, 'ink'); } return; }
-    if (moving()){ await sleep(120); continue; }
+    // 動かしている間は止める。ただし見えている絵がまだ空のとき（縮めている途中に入ってきたページ）は、書いている間でなければ少しずつ描く（v1.0.99）
+    if (moving() && (off || NB().stroke)){ await sleep(120); continue; }
     const L = s.list;   // 並びが変わったときは syncSlot が描き直しを始め直す（ここでは足された分を続けて描く）
     let i = T.ents.length; if (i >= L.length) break;
-    const t0 = performance.now(), lim = scrolling() ? SLICE / 2 : SLICE;
+    const t0 = performance.now(), lim = scrolling() || moving() ? SLICE / 2 : SLICE;
     ctx.setTransform(...tf(T));
     const i0 = T.ents.length;
     while (i < L.length && performance.now() - t0 < lim){ const a = L[i++]; drawOne(ctx, a, T); T.ents.push(ent(a)); }
@@ -438,6 +457,7 @@ async function run(s, T, tok, off){
     const dt = performance.now() - t0; IK.st.slices++; if (dt > IK.st.slice) IK.st.slice = dt;
     if (i < L.length) await sleep(0);
   }
+  if (off && T.out && !(await precompose(T, () => tok === s.tok && s.j === T))){ if (s.j === T){ zt(T); s.j = null; } window.PAGECANCEL?.(s.pel, 'ink'); return; }
   T.done = true; IK.n++;
   const after = () => {
     if (s.p && T.size !== sizeFor(s.W, s.H).size){ syncSlot(s, s.p); return; }   // 描いている間に拡大縮小した
@@ -499,6 +519,7 @@ async function makeView(s){
     if (i < E.length) await sleep(0);
   }
   if (tok !== s.vtok || s.d !== D || S.zoom !== z){ cancel(); return; }
+  if (V.out && !(await precompose(V, () => tok === s.vtok && s.d === D && S.zoom === z))){ cancel(); return; }
   s.vr = tok;   // 描き上がって出番待ち（detail.js が PDF の細かい絵を待たせるのをやめる合図）
   const put = () => {   // PDF の細かい絵（detail.js）と同じコマで出す
     if (tok !== s.vtok || s.d !== D || S.zoom !== z){ zt(V); return; }

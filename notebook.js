@@ -603,7 +603,8 @@ function movePinch(e){
   if (Math.abs(P.k - 1) > 0.04 || Math.hypot(P.tx, P.ty) > 10) P.moved = true;   // 2 本指タップ（元に戻す）と見分けるためだけに使う
   // 指の動きを次の描画で反映（1 コマに何回 touchmove が来ても 1 回だけ書く）。万一スクロールが動いていても、その分を足して指の間の点を動かさない
   if (!P.raf) P.raf = requestAnimationFrame(() => { P.raf = 0; if (NB.pinch !== P) return;
-    pagesEl.style.transform = `translate(${P.tx + viewer.scrollLeft - P.sl}px,${P.ty + viewer.scrollTop - P.st}px) scale(${P.k})`; });
+    pagesEl.style.transform = `translate(${P.tx + viewer.scrollLeft - P.sl}px,${P.ty + viewer.scrollTop - P.st}px) scale(${P.k})`;
+    if (P.k < 1 || Math.hypot(P.tx, P.ty) > 100) window.nearVis?.(true); });   // 縮める・動かす途中に入ってくるページの書き込みを用意（v1.0.99）
 }
 // 拡大を、何も変えずに取り消す（手のひらで始まった拡大の上からペンで書き始めたとき）
 function abortPinch(){
@@ -628,6 +629,7 @@ function endPinch(){
     const ex = fx - (r.left + h.fx * r.width), ey = fy - (r.top + h.fy * r.height);
     if (Math.hypot(ex, ey) > 1.5) settle(ex, ey);
   } else { viewer.scrollLeft = P.sl - P.tx; viewer.scrollTop = P.st - P.ty; }
+  window.nearVis?.(true);
 }
 function settle(ex, ey){
   pagesEl.style.transition = 'none'; pagesEl.style.transform = `translate(${ex}px,${ey}px)`;
@@ -770,7 +772,7 @@ function startStroke(e, pel, p, tool){
   // 重ねない蛍光ペン：線は画面に出さない canvas に描き、下の PDF と「比較（暗）」で重ねた絵を見せる（v1.0.98：CSS の重ね方は iPad で遅れて出た）
   const LC0 = liveCanvas(pel, p), LC = hl && !a.stack && window.INKC && INKC.liveMask ? INKC.liveMask(LC0, pel, p, a.layer) : LC0;
   const sv = LC.cv, ctx = LC.ctx, dashed = inkDashed(a);
-  if (hl && !a.stack && !LC.flush) sv.style.mixBlendMode = 'darken';
+  if (hl && !a.stack && !LC.shape) sv.style.mixBlendMode = 'darken';
   let drawn = 0;
   const dot = (q, r) => { ctx.moveTo(q[0] + r, q[1]); ctx.arc(q[0], q[1], r, 0, Math.PI * 2); };
   const seg = (q0, q1) => {   // 筆圧で太さが変わる線：端の丸と、2 点をつなぐ四角形
@@ -789,16 +791,21 @@ function startStroke(e, pel, p, tool){
       if (hl){ ctx.lineWidth = a.width || 10; ctx.strokeStyle = a.stack ? a.color : flatColor(a.color, a.opacity); }
       else { ctx.lineWidth = a.width || 2; ctx.strokeStyle = a.color; const u = Math.max(+a.width || 1, 0.75); ctx.setLineDash((DASH_PAT[a.dash] || []).map(v => v * u)); }
       if (!drawn && !dashed){ ctx.beginPath(); ctx.moveTo(P[0][0], P[0][1]); ctx.lineTo(P[0][0] + 0.01, P[0][1]); ctx.stroke(); }
-      if (LC.flush){   // 描き足す区間の範囲（ページの単位）だけ重ね直す
-        const w = (a.width || 10) / 2 + 2 / S.zoom; let r = null;
-        for (let i = Math.max(0, drawn - 1); i < P.length; i++){ const q = P[i]; r = r ? {x0: Math.min(r.x0, q[0] - w), y0: Math.min(r.y0, q[1] - w), x1: Math.max(r.x1, q[0] + w), y1: Math.max(r.y1, q[1] + w)} : {x0: q[0] - w, y0: q[1] - w, x1: q[0] + w, y1: q[1] + w}; }
-        LC.pend = r;
+      if (LC.shape){   // 描き足す区間の形（端の丸と区間の四角）で切り抜いて、下の絵と重ねた色を塗る（v1.0.99）
+        const R = (a.width || 10) / 2, w = R + 2 / S.zoom, g = new Path2D(); let r = null;
+        const i0 = Math.max(0, drawn - 1);
+        for (let i = i0; i < P.length; i++){
+          const q = P[i]; g.moveTo(q[0] + R, q[1]); g.arc(q[0], q[1], R, 0, Math.PI * 2);
+          r = r ? {x0: Math.min(r.x0, q[0] - w), y0: Math.min(r.y0, q[1] - w), x1: Math.max(r.x1, q[0] + w), y1: Math.max(r.y1, q[1] + w)} : {x0: q[0] - w, y0: q[1] - w, x1: q[0] + w, y1: q[1] + w};
+          if (i > i0){ const o = P[i - 1], dx = q[0] - o[0], dy = q[1] - o[1], d = Math.hypot(dx, dy);
+            if (d > 1e-6){ const nx = -dy / d * R, ny = dx / d * R; g.moveTo(o[0] + nx, o[1] + ny); g.lineTo(q[0] + nx, q[1] + ny); g.lineTo(q[0] - nx, q[1] - ny); g.lineTo(o[0] - nx, o[1] - ny); g.closePath(); } }
+        }
+        if (r) LC.shape(g, a.stack ? a.color : flatColor(a.color, a.opacity), r);
       }
       for (let i = Math.max(1, drawn); i < P.length; i++){
         const q0 = P[i - 1], q1 = P[i]; ctx.beginPath(); ctx.lineDashOffset = -dashLen; ctx.moveTo(q0[0], q0[1]); ctx.lineTo(q1[0], q1[1]); ctx.stroke();
         dashLen += Math.hypot(q1[0] - q0[0], q1[1] - q0[1]);
       }
-      if (LC.flush) LC.flush(sh !== a ? null : LC.pend);
       drawn = P.length; return;
     }
     // 書いている途中も、書き終わりと同じ輪郭（なめらかな曲線）で塗る（v1.0.65）。

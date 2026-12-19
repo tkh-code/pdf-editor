@@ -2,13 +2,13 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<script>if (/[?&]debug=1(&|$)/.test(location.search)) document.write('<script src="debug.js?v=20261219a"><\/script>');</script>
+<script>if (/[?&]debug=1(&|$)/.test(location.search)) document.write('<script src="debug.js?v=20261219b"><\/script>');</script>
 <title>very goodnote — PDF 書き込み・PC と iPad で同時編集</title>
 <link rel="icon" href="favicon.ico?v=pp2"><link rel="apple-touch-icon" href="icon_192.png?v=pp2">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="very goodnote"><meta name="apple-mobile-web-app-status-bar-style" content="default"><meta name="theme-color" content="#ffffff">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="notebook.css?v=20261219a">
+<link rel="stylesheet" href="notebook.css?v=20261219b">
 <style>
 @font-face{font-family:"PE Gothic";src:url(fonts/BIZUDPGothic-Regular.ttf) format("truetype");font-weight:400;font-display:swap}
 @font-face{font-family:"PE Gothic";src:url(fonts/BIZUDPGothic-Bold.ttf) format("truetype");font-weight:700;font-display:swap}
@@ -191,7 +191,7 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
 #dwSetup summary{cursor:pointer;color:var(--sel)}
 #dwSetup ol{margin:6px 0 0;padding-left:20px;line-height:1.7}
 </style>
-<link rel="stylesheet" href="app.css?v=20261219a">
+<link rel="stylesheet" href="app.css?v=20261219b">
 </head>
 <body>
 <div id="app">
@@ -434,8 +434,8 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
 
 <script>
 'use strict';
-const APP_VER = '20261219a';
-const APP_INFO = {ver:'v1.0.98', date:'2026-12-19 13:16'};   // 公開のたびにバージョンと更新日時を上げる
+const APP_VER = '20261219b';
+const APP_INFO = {ver:'v1.0.99', date:'2026-12-19 13:50'};   // 公開のたびにバージョンと更新日時を上げる
 // ボタン・パネルの大きさ（端末ごと）。PC は既定で少し小さく
 (function(){ const def = matchMedia('(pointer:coarse)').matches ? '1' : '0.85';
   const set = v => { document.documentElement.style.setProperty('--ui', v); try{ localStorage.setItem('margin.ui', v); }catch(e){} };
@@ -1206,6 +1206,25 @@ function nearNow(){
   }
 }
 viewer.addEventListener('scroll', nearNow, {passive: true});
+// 縮小の途中・確定したコマで、画面に入ってくるページの書き込みと絵を用意する（v1.0.99：縮めると離れていたページが入ってくるが、
+// スクロールが起きないので nearNow が走らず、書き込みが 1 コマ以上出ていなかった）。見た目の位置（transform 込み）で調べる
+let nvRaf = 0;
+function nearVis(now){
+  if (!now){ if (!nvRaf) nvRaf = requestAnimationFrame(() => { nvRaf = 0; nearVis(true); }); return; }
+  const els = pagesEl.children, n = els.length; if (!n) return;
+  const vr = viewer.getBoundingClientRect(), top = vr.top - 200, bot = vr.bottom + 200;
+  let lo = 0, hi = n - 1;
+  while (lo < hi){ const m = (lo + hi) >> 1; if (els[m].getBoundingClientRect().bottom < top) lo = m + 1; else hi = m; }
+  for (let i = lo; i < n; i++){
+    const el = els[i], r = el.getBoundingClientRect(); if (r.top > bot) break;
+    if (!el.classList.contains('page') || r.right < vr.left - 200 || r.left > vr.right + 200) continue;
+    const p = pageById(el.dataset.pid); if (!p) continue;
+    if (!el._near) el._near = true;
+    if (el._ldirty){ el._ldirty = false; renderLayer(p, el); }
+    if (!pageCv(el) && !el.querySelector(':scope > img[src]')) loadPage(el, p, Math.min(4, S.zoom * (window.devicePixelRatio||1)));
+  }
+}
+window.nearVis = nearVis;
 // 置き場の絵・控えを先に出しておく（画面 1.5 枚分先まで）。描き直しはしない（それは 800px の範囲の pageObs）
 let aheadT = 0;
 function picAhead(){
@@ -2712,6 +2731,7 @@ function setZoom(z, keepCenter=true){
   const ratio = z / S.zoom; const cy = viewer.scrollTop + viewer.clientHeight/2, cx = viewer.scrollLeft + viewer.clientWidth/2;
   S.zoom = z; zoomPages();
   if (keepCenter){ viewer.scrollTop = cy*ratio - viewer.clientHeight/2; viewer.scrollLeft = cx*ratio - viewer.clientWidth/2; }
+  nearVis(true);
 }
 function fitWidth(render=true){ const p = pageById(S.cur) || S.pages[0]; if (!p) return; const [w] = vis(p); const z = viewer.clientWidth > 300 ? (viewer.clientWidth - 60) / w : 1; if (render) setZoom(z, false); else S.zoom = Math.min(ZMAX, Math.max(.2, z)); }
 $('#bZoomIn').onclick = () => smoothZoom(1.2, null, null, true);
@@ -2733,6 +2753,7 @@ function smoothZoom(f, ax, ay, anim){
   ZP.k = Math.min(ZMAX, Math.max(0.2, ZP.z0 * ZP.k * f)) / ZP.z0;
   pagesEl.style.transition = anim ? 'transform .16s ease-out' : '';
   pagesEl.style.transform = `scale(${ZP.k})`;
+  if (ZP.k < 1) nearVis(true);   // 縮めている途中に入ってくるページ（そのコマで用意する）
   $('#zoomLabel').textContent = Math.round(ZP.z0 * ZP.k * 100) + '%';
   clearTimeout(ZP.t); ZP.t = setTimeout(commitZoom, anim ? 200 : 160);
 }
@@ -2748,6 +2769,7 @@ function commitZoom(){
     viewer.scrollLeft += r.left + hit.fx * r.width - P.ax;
     viewer.scrollTop += r.top + hit.fy * r.height - P.ay;
   }
+  nearVis(true);
 }
 viewer.addEventListener('wheel', e => {
   if (!e.ctrlKey) return;
@@ -3436,16 +3458,16 @@ setTool('select'); updateButtons();
 
 setTimeout(() => fontReady('gothic'), 3000);   // 4.5MB あるので、起動の邪魔をしないよう後で読む（使う直前にも読む）
 </script>
-<script src="notebook.js?v=20261219a"></script>
-<script src="sync.js?v=20261219a"></script>
-<script src="support.js?v=20261219a"></script>
-<script src="extras.js?v=20261219a"></script>
-<script src="cloud.js?v=20261219a"></script>
-<script src="bake.js?v=20261219a"></script>
-<script src="detail.js?v=20261219a"></script>
-<script src="pgview.js?v=20261219a"></script>
-<script src="toolbox.js?v=20261219a"></script>
-<script>if (window.VGN_HOST >= 2 && window.chrome && chrome.webview) document.write('<script src="winapp.js?v=20261219a"><\/script>');   // Windows アプリ（exe 2 版以降）とのつなぎ
+<script src="notebook.js?v=20261219b"></script>
+<script src="sync.js?v=20261219b"></script>
+<script src="support.js?v=20261219b"></script>
+<script src="extras.js?v=20261219b"></script>
+<script src="cloud.js?v=20261219b"></script>
+<script src="bake.js?v=20261219b"></script>
+<script src="detail.js?v=20261219b"></script>
+<script src="pgview.js?v=20261219b"></script>
+<script src="toolbox.js?v=20261219b"></script>
+<script>if (window.VGN_HOST >= 2 && window.chrome && chrome.webview) document.write('<script src="winapp.js?v=20261219b"><\/script>');   // Windows アプリ（exe 2 版以降）とのつなぎ
 // 古い Windows アプリ（exe 1 版：自分では新しくならない）には、1 日 1 回だけ入れ直しの案内を出す
 else if (window.chrome && chrome.webview && !window.VGN_HOST && window === top) setTimeout(() => { try {
   const k = 'vgn.oldexe.' + new Date().toISOString().slice(0, 10); if (localStorage.getItem(k)) return; localStorage.setItem(k, '1');
