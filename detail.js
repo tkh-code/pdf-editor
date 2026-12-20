@@ -27,7 +27,7 @@ async function paint(el, p, job){
   let k = dpr; if ((x1 - x0) * (y1 - y0) * k * k > MAXPX) k = Math.sqrt(MAXPX / ((x1 - x0) * (y1 - y0)));
   if (baseRes(el) >= k * 0.9) return drop(el);   // ページの絵で足りている
   const c0 = el._dt;
-  if (c0 && c0._z === S.zoom && c0._k === k && c0._x0 <= x0 + 1 && c0._y0 <= y0 + 1 && c0._x1 >= x1 - 1 && c0._y1 >= y1 - 1) return;   // 今の絵で覆えている
+  if (c0 && !c0._soft && c0._z === S.zoom && c0._k === k && c0._x0 <= x0 + 1 && c0._y0 <= y0 + 1 && c0._x1 >= x1 - 1 && c0._y1 >= y1 - 1) return;   // 今の絵で覆えている
   x0 = Math.floor(x0); y0 = Math.floor(y0); x1 = Math.ceil(x1); y1 = Math.ceil(y1);
   if (el._dtpre === S.zoom) el._dtpre = 0; else window.PAGEEXP?.(el, 'dt');
   const busy0 = el._dtBusy = {};   // 描いている間（蛍光ペンの細かい絵は、描き上がった絵で重ねる。bake.js precompose）
@@ -45,6 +45,7 @@ async function paint(el, p, job){
   if (job !== D.job || !el.isConnected){ cv.width = cv.height = 0; cancel(); return; }
   Object.assign(cv.style, {left: x0 / W * 100 + '%', top: y0 / H * 100 + '%', width: (x1 - x0) / W * 100 + '%', height: (y1 - y0) / H * 100 + '%'});
   Object.assign(cv, {_z: S.zoom, _k: k, _x0: x0, _y0: y0, _x1: x1, _y1: y1});
+  window.NBAKE?.dtBake?.(el, cv);   // 写すのが遅い端末：蛍光ペンを画面に出す前にこの絵に直接描く（bake.js、v1.0.102）
   const z = S.zoom;
   cv0 = cv; el._dtNext = cv; idle();
   const put = () => {   // 書き込みの細かい絵（bake.js の view）と同じコマで出す
@@ -94,6 +95,25 @@ function pre(){
   }
 }
 D.soon = soon; D.now = now; D.dropAll = dropAll;
+// このページに細かい絵を描くか（paint と同じ決め方、描きはしない）。bake.js が蛍光ペンの細かい絵を作るか決めるのに使う（v1.0.102）
+D.will = (el, p) => {
+  if (!p || p.src === 'blank' || !PJ.src.get(p.src)) return false;
+  const dpr = dprOf(), W = el.clientWidth, H = el.clientHeight; if (!W || !H) return false;
+  const vr = viewer.getBoundingClientRect(), r = el.getBoundingClientRect(), mx = vr.width * MARGIN, my = vr.height * MARGIN;
+  const x0 = Math.max(0, vr.left - mx - r.left), y0 = Math.max(0, vr.top - my - r.top), x1 = Math.min(W, vr.right + mx - r.left), y1 = Math.min(H, vr.bottom + my - r.top);
+  if (x1 <= x0 || y1 <= y0) return false;
+  let k = dpr; if ((x1 - x0) * (y1 - y0) * k * k > MAXPX) k = Math.sqrt(MAXPX / ((x1 - x0) * (y1 - y0)));
+  return !(baseRes(el) >= k * 0.9);
+};
+// 蛍光ペンを消した所をページの絵で描き直した（少しぼやける）：あとで描き直してくっきり戻す（_soft は bake.js が付ける）
+// 続けて消している間は描き直さない（手が止まって 0.8 秒たってから 1 回）
+let redoT = 0, actT = 0;
+for (const ev of ['pointerdown', 'pointermove', 'wheel', 'touchstart', 'touchmove']) viewer.addEventListener(ev, () => { actT = performance.now(); }, {passive: true, capture: true});
+D.redo = el => { D.redoAt = performance.now(); clearTimeout(redoT); redoT = setTimeout(function chk(){
+  const t = performance.now(); if (busy() || t - actT < 800 || t - D.redoAt < 800){ redoT = setTimeout(chk, 250); return; }
+  redoT = 0; soon(0); }, 800); };
+// 蛍光ペンを直接描けなくなった（白塗りを足したなど）：細かい絵を捨てて描き直す
+D.unbake = el => { drop(el); soon(); };
 viewer.addEventListener('scroll', () => soon(), {passive: true});
 addEventListener('resize', () => soon());
 // ページの絵が描き上がったとき（細かさが足りているかが変わる）

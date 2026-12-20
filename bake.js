@@ -89,6 +89,7 @@ function srcCv(pel, p, nx, k){
     const d = pel._dtNext; if (d && d.width && d._z === S.zoom) dtc = d;
   }
   if (k && pc && pcRes(pc, p) >= k && slowCopy()) dtc = null;
+  if (dtc && dtc._bk) dtc = null;   // 蛍光ペンを描いた細かい絵は下の絵に使わない（v1.0.102）
   return {pc, dtc};
 }
 function srcOf(pel, p, nx, k){
@@ -164,7 +165,7 @@ function bqPut(T, r){
 }
 function blend1(T, r){
   const s = T.s, t0 = performance.now();
-  if (vecOk(T)) vecBlend(T, r); else blendInto(T.out.getContext('2d'), T.cv, tf(T), r, s.pel, s.p, lyiOf(s), false);
+  if (vecOk(T)) vecBlend(T, r); else { cvFill(T); blendInto(T.out.getContext('2d'), T.cv, tf(T), r, s.pel, s.p, lyiOf(s), false); }
   const dt = performance.now() - t0; if (dt > (IK.st.blendMax || 0)) IK.st.blendMax = dt;
 }
 // 全体を重ね直すときは、そのコマでは画面に見えている範囲（＋まわり）だけを重ね、残りはあとから少しずつ（1 回 6ms まで）
@@ -264,7 +265,7 @@ function bqRun(){
   bqOn = false; const q = [...BQ]; BQ.clear(); WOC.clear();
   for (const [T, {r, full}] of q){
     const s = T.s; if (!shown(T) || !s.p) continue;
-    if (!full){ blend1(T, r); continue; }
+    if (!full){ if (covered(T, r)) hidPut(T, r); else blend1(T, r); continue; }
     // 前に重ねたときと同じ PDF の絵（戻ってきたページ・同じ絵のはめ直し）なら、今の絵のままでよい
     const pel = s.pel, {pc, dtc} = srcCv(pel, s.p, false, kOf(T));
     // （同じ描き方の絵：同じ canvas・同じ鍵で戻した絵。いま下絵（_pv）や細かい絵がないだけなら、前のくっきりした絵で重ねたものを残す）
@@ -288,6 +289,10 @@ function bqRun(){
       if (c.y1 > i.y1) later.push({x0: c.x0, y0: i.y1, x1: c.x1, y1: c.y1});
       if (c.x0 < i.x0) later.push({x0: c.x0, y0: i.y0, x1: i.x0, y1: i.y1});
       if (c.x1 > i.x1) later.push({x0: i.x1, y0: i.y0, x1: c.x1, y1: i.y1});
+    }
+    if (T === s.d && dtBaked(pel)){   // 細かい絵の下に隠れている所は、手が止まってから（v1.0.102）
+      const R = dtRect(pel._dt), keep = c => { if (!covers(R, c)) return true; hidPut(T, c); return false; };
+      const n2 = now.filter(keep), l2 = later.filter(keep); now.length = 0; now.push(...n2); later.length = 0; later.push(...l2);
     }
     const tn = performance.now();
     for (const c of now) blend1(T, c);
@@ -318,19 +323,37 @@ function backSig(pel, p){
   for (const a of whiteouts(p)){ const b = annBox(a); k += a.layer + ':' + a.fill + ':' + b.x + ',' + b.y + ',' + b.w + ',' + b.h + ';'; }
   return k;
 }
-pagesEl.addEventListener('pgc', e => pageBack(e.target && e.target.closest ? e.target.closest('.page') : null), true);
+pagesEl.addEventListener('pgc', e => { const pel = e.target && e.target.closest ? e.target.closest('.page') : null; pageBack(pel); dtChanged(pel); dtSyncSoon(pel); }, true);
 IK.blendNow = () => { bqRun(); while (BR.size) brRun(); };
 IK.blendPend = () => BR.size;
 // 書いている途中の蛍光ペン（notebook.js liveCanvas）：線は画面に出さない canvas に描き、見せる canvas には下の絵と重ねた絵を描く
 // v1.0.99：線だけの絵を毎コマ写すと、WebKit は描いたばかりの絵を丸ごと写し直す（書いている間 1 コマ 37ms、書き終わりに 1.3 秒止まった）。
 // 線の形（端の丸と区間の四角）で切り抜き、その中に下の絵を描いて、線の色を比較（暗）で塗る。写すのは変わらない絵（PDF など）だけ
-IK.liveMask = (LC, pel, p, layer) => {
+IK.liveMask = (LC, pel, p, layer, ann) => {
   if (!hlcv()) return LC;
   const cv = LC.cv, vctx = LC.ctx, sink = document.createElement('canvas'); sink.width = sink.height = 1;
   const T0 = vctx.getTransform(), m = [T0.a, T0.b, T0.c, T0.d, T0.e, T0.f];
   const li = window.layerIndex ? layerIndex(layer || '') : 0;
   LC.ctx = sink.getContext('2d');   // notebook.js の線引きはここに描く（使わない）
+  // 蛍光ペンを描いた PDF の細かい絵があれば、書いている線もそこへ直接描く（v1.0.102：下の絵を写さない。比較（暗）は同じ所に何度描いても同じ色）
+  const ok0 = dtBaked(pel) && bakeOk(pel, p, layer);
+  let dl = null;
+  if (ok0 && ann) pel._liveA = ann;
+  const direct = () => { const d = pel._dt; return ok0 && dtBaked(pel) && d._z === S.zoom ? d : null; };
+  const undo = () => { const d = dl; dl = null; if (!d || !d._live) return; const r = d._live; d._live = null; if (d === pel._dt && dtBaked(pel)) dtPatch(pel, p, d, [r], d._bk); };
+  if (ok0){
+    const clear0 = LC.clear; LC.clear = () => { clear0.call(LC); undo(); };   // 直線にしたとき：それまでの線を消す
+    const rm = cv.remove; cv.remove = () => { rm.call(cv); if (pel._liveA === ann) pel._liveA = null;
+      queueMicrotask(() => { if (!ann || !p.anns.includes(ann)) undo(); else { if (dl) dl._live = null; dl = null; } }); };   // やめた線は消す（書き終えた線は dtSync が描く）
+  }
   LC.shape = (path, color, r) => {
+    const d = direct();
+    if (d){
+      const c = d.getContext('2d'); c.save(); c.setTransform(...dtM(d)); c.clip(path, 'nonzero');
+      c.globalCompositeOperation = 'darken'; c.fillStyle = color; c.fillRect(r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0); c.restore();
+      const u = d._live; d._live = u ? {x0: Math.min(u.x0, r.x0), y0: Math.min(u.y0, r.y0), x1: Math.max(u.x1, r.x1), y1: Math.max(u.y1, r.y1)} : {...r};
+      if (dl && dl !== d && dl._live){ dl._live = null; } dl = d; IK.st.dtLive = (IK.st.dtLive || 0) + 1; return;
+    }
     WOC.clear();
     vctx.save(); vctx.setTransform(...m); vctx.clip(path, 'nonzero');
     backdrop(vctx, pel, p, li, true, r);
@@ -357,7 +380,7 @@ function redrawRects(T, ents, rects){
     ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(x0, y0, x1 - x0, y1 - y0);
     ctx.beginPath(); ctx.rect(x0, y0, x1 - x0, y1 - y0); ctx.clip(); ctx.setTransform(...m);
     const pr = {x0: (x0 - m[4]) / m[0], y0: (y0 - m[5]) / m[3], x1: (x1 - m[4]) / m[0], y1: (y1 - m[5]) / m[3]};
-    for (const e of ents) if (hit(e, pr)) drawOne(ctx, e.a, T);
+    if (!T.lazy) for (const e of ents) if (hit(e, pr)) drawOne(ctx, e.a, T);
     reset(ctx); ctx.restore(); ctx._dash = false;
     dirty(T, pr);
   }
@@ -365,7 +388,7 @@ function redrawRects(T, ents, rects){
 function drawAdd(T, list){
   if (!T || !T.cv || !T.cv.width) return;
   const ctx = T.cv.getContext('2d'); ctx.setTransform(...tf(T));
-  for (const a of list) drawOne(ctx, a, T);
+  if (!T.lazy) for (const a of list) drawOne(ctx, a, T);
   reset(ctx);
   const r = entsBox(list.map(ent));
   if (T.out && addOk(T, list)){ addPut(T, list); dirty(T, r, false); } else dirty(T, r);
@@ -399,7 +422,8 @@ function aqRun(){
   for (const [T, list] of q){
     const s = T.s; if (!shown(T) || !s.p || !T.out.width) continue;
     const o = BQ.get(T); if (o && (o.full || o.r)){ for (const a of list){ const e = ent(a); bqPut(T, {x0: e.x0, y0: e.y0, x1: e.x1, y1: e.y1}); } continue; }   // 重ね直しが控えていれば、そちらに任せる
-    paintAdd(T, list);
+    const L2 = list.filter(a => { const e = ent(a); if (!covered(T, e)) return true; hidPut(T, {x0: e.x0, y0: e.y0, x1: e.x1, y1: e.y1}); return false; });
+    if (L2.length) paintAdd(T, L2);
   }
 }
 // list の線を T.out に重ねる（線の形の中だけ：消す → 下の絵 → そこに掛かる同じ slot の蛍光ペンを比較（暗）で）
@@ -429,6 +453,17 @@ function vecOk(T){
   const E = entsOf(T), c = T._vk;
   if (c && c[0] === E && c[1] === E.length) return c[2];
   const ok = E.length <= VMAXN && E.every(e => addOk1(e.a)); T._vk = [E, E.length, ok]; return ok;
+}
+// 線だけの絵（T.cv）を描かずにおく（v1.0.102）：写すのが遅い端末の蛍光ペンは、重ねるとき線だけの絵を使わない（vecBlend・paintAdd）。
+// それでも描いていたので、拡大縮小のたびに同じ線を 1 回余分に描いていた（WebKit は 1 本 0.2〜0.3ms、400 本で 100ms ほど画面が止まる）。
+// 使うとき（線だけの絵から写す重ね方 blendInto になったとき）に、その時点の線を全部描く
+const lazyOk = T => !!T.out && slowCopy() && !S.byColor && T.s.list.length <= VMAXN && T.s.list.every(addOk1);
+function cvFill(T){
+  if (!T.lazy) return; T.lazy = false;
+  const ctx = T.cv.getContext('2d'), r = T.r;
+  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, T.cv.width, T.cv.height); ctx.setTransform(...tf(T));
+  for (const e of entsOf(T)) if (!r || hit(e, r)) drawOne(ctx, e.a, T);
+  reset(ctx); ctx._dash = false; IK.st.cvFill = (IK.st.cvFill || 0) + 1;
 }
 const SHP = new WeakMap();
 const shapeOf = a => { const o = SHP.get(a); if (o && o.p === a.points && o.n === a.points.length && o.w === a.width) return o.g; const g = hlShape(a); SHP.set(a, {p: a.points, n: a.points.length, w: a.width, g}); return g; };
@@ -471,6 +506,126 @@ function merge(rs){
   }
   return out;
 }
+
+// ---- 拡大した所の PDF の細かい絵（detail.js の dt）に蛍光ペンを直接描く（v1.0.102、写すのが遅い端末だけ） ----
+// 前は、細かい絵の範囲に蛍光ペンの細かい絵（view）を作り、描き上がったばかりの PDF の細かい絵を写して比較（暗）で重ねていた。
+// WebKit は描き上がったばかりの canvas を写すとき丸ごと写し取り（600 万画素で 60〜90ms）、重ねる絵も線を 2 回描くので、
+// iPad 相当で拡大のたびに 0.5〜0.9 秒止まっていた。今は PDF の細かい絵を描き上げたら、画面に出す前にその上へ蛍光ペンを
+// 比較（暗）で直接描く（写さない・線は 1 回）。蛍光ペンより下に何もないページだけ（白塗り・墨消し・下のレイヤーの書き込みがあれば今までどおり）。
+// 消した・動かした所は、ページの絵（変わらない絵）から描き直して蛍光ペンを描き足し、あとで PDF の細かい絵を描き直す（くっきり戻す）
+const DTB = !/[?&]nodtb/.test(location.search);   // ?nodtb：今までのやり方（見比べ用）
+// 蛍光ペン（重ねない）が、ページの書き込みのいちばん下か。plus：これから書く蛍光ペンのレイヤー
+function bakeOk(pel, p, plus){
+  if (!DTB || !p || !hlcv() || !slowCopy() || S.byColor) return false;
+  let hmax = plus === undefined ? -1 : (window.layerIndex ? layerIndex(plus || '') : 0) * 4 + 1, omin = Infinity;
+  for (const a of p.anns){
+    if (annHid(a)) continue;
+    if (a.type === 'highlight') continue;   // 文字の蛍光（比較（暗）で重なるので順は関係ない）
+    const z = IK.zkey(a);
+    if (a.type === 'ink' && a.hl && !a.stack){ if (!addOk1(a)) return false; if (z > hmax) hmax = z; }
+    else if (z < omin) omin = z;
+  }
+  return hmax <= omin;
+}
+// このページで描く蛍光ペン（slot の並び：レイヤー順）
+function hlList(pel){
+  const L = [], ss = [...slotsOf(pel)].filter(s => s.kind === 'hl').sort((x, y) => lyiOf(x) - lyiOf(y));
+  for (const s of ss) for (const a of s.list) L.push(a);
+  return L;
+}
+const dtM = c => { const k = c._z * c._k; return [k, 0, 0, k, -c._x0 * c._k, -c._y0 * c._k]; };
+const dtBaked = pel => { const d = pel && pel._dt; return !!(d && d._bk && d.isConnected && d.width); };
+const dtRect = d => ({x0: d._x0 / d._z, y0: d._y0 / d._z, x1: d._x1 / d._z, y1: d._y1 / d._z});
+// このページの蛍光ペンは、細かい絵に描くか（描いてある・これから描く）。そのときは蛍光ペンの細かい絵（view）を作らない
+function dtOwn(pel){
+  if (dtBaked(pel) && pel._dt._z === S.zoom) return true;
+  const p = pageById(pel.dataset.pid);
+  return !!(p && bakeOk(pel, p) && window.DETAIL && DETAIL.will && DETAIL.will(pel, p));
+}
+function bakeDraw(c, list){
+  if (!list.length) return;
+  const ctx = c.getContext('2d'); ctx.save(); ctx.setTransform(...dtM(c));
+  for (const a of list) INK.draw(ctx, a);
+  reset(ctx); ctx.restore(); ctx._dash = false;
+  IK.st.dtAdd = (IK.st.dtAdd || 0) + list.length;
+}
+// detail.js から：描き上がった PDF の細かい絵（まだ画面に出していない）に、蛍光ペンを描いておく
+IK.dtBake = (pel, c) => {
+  c._bk = null;
+  const p = pageById(pel.dataset.pid); if (!p || !bakeOk(pel, p)) return;
+  const t0 = performance.now(), L = hlList(pel);
+  bakeDraw(c, L); c._bk = L.map(ent);
+  const la = pel._liveA; if (la && !L.includes(la) && la.points.length){ bakeDraw(c, [la]); const e = ent(la); c._live = {x0: e.x0, y0: e.y0, x1: e.x1, y1: e.y1}; }   // 書いている途中の線
+  IK.st.dtBake = (IK.st.dtBake || 0) + 1; const dt = performance.now() - t0; if (dt > (IK.st.dtBakeMax || 0)) IK.st.dtBakeMax = Math.round(dt * 10) / 10;
+};
+// 範囲 rects（ページの単位）を、ページの絵から描き直して蛍光ペンを描き足す。あとで PDF の細かい絵を描き直す
+function dtPatch(pel, p, c, rects, ents){
+  const ctx = c.getContext('2d'), m = dtM(c), [W, H] = vis(p), A = {x0: 0, y0: 0, x1: W, y1: H};
+  const pc0 = pel.querySelector(':scope > canvas.pgc'), pc = pc0 && pc0.width ? pc0 : null, im = pel.querySelector(':scope > img');
+  for (const r of rects){
+    const x0 = Math.max(0, Math.floor(r.x0 * m[0] + m[4]) - 1), y0 = Math.max(0, Math.floor(r.y0 * m[3] + m[5]) - 1);
+    const x1 = Math.min(c.width, Math.ceil(r.x1 * m[0] + m[4]) + 1), y1 = Math.min(c.height, Math.ceil(r.y1 * m[3] + m[5]) + 1);
+    if (x1 <= x0 || y1 <= y0) continue;
+    const pr = {x0: (x0 - m[4]) / m[0], y0: (y0 - m[5]) / m[3], x1: (x1 - m[4]) / m[0], y1: (y1 - m[5]) / m[3]};
+    ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.beginPath(); ctx.rect(x0, y0, x1 - x0, y1 - y0); ctx.clip();
+    ctx.fillStyle = '#fff'; ctx.fillRect(x0, y0, x1 - x0, y1 - y0); ctx.setTransform(...m);
+    if (pc) part(ctx, pc, pc.width, pc.height, A, pr);
+    else if (im && im.complete && im.naturalWidth && im.getAttribute('src')) try { part(ctx, im, im.naturalWidth, im.naturalHeight, A, pr); } catch (e){}
+    for (const e of ents) if (hit(e, pr)) INK.draw(ctx, e.a);
+    reset(ctx); ctx.restore(); ctx._dash = false;
+  }
+  c._soft = true; IK.st.dtPatch = (IK.st.dtPatch || 0) + rects.length;
+  if (window.DETAIL && DETAIL.redo) DETAIL.redo(pel);
+}
+// 蛍光ペンが変わった：細かい絵に描いてある線と今の線を比べて、足す・描き直す
+function dtSync(pel){
+  if (!dtBaked(pel)) return;
+  const c = pel._dt, p = pageById(pel.dataset.pid); if (!p) return;
+  if (!bakeOk(pel, p)){ c._bk = null; if (window.DETAIL && DETAIL.unbake) DETAIL.unbake(pel); IK.st.dtUnbake = (IK.st.dtUnbake || 0) + 1; return; }
+  const L = hlList(pel), r = diff(c._bk, L);
+  if (r.full){ const E = L.map(ent); dtPatch(pel, p, c, [dtRect(c)], E); c._bk = E; return; }
+  if (r.rects.length) dtPatch(pel, p, c, r.rects, r.ents);
+  if (r.add.length) bakeDraw(c, r.add);
+  c._bk = r.ents;
+}
+const DQ = new Set(); let dqOn = false;
+function dtSyncSoon(pel){ if (!dtBaked(pel)) return; DQ.add(pel); if (!dqOn){ dqOn = true; queueMicrotask(() => { dqOn = false; const q = [...DQ]; DQ.clear(); for (const el of q) dtSync(el); }); } }
+// 細かい絵が入れ替わった・なくなった：蛍光ペンの細かい絵（view）を作る・やめる、ページ全体の蛍光ペンの絵の切り抜きを合わせる
+function dtChanged(pel){
+  if (!pel || !pel._ik || !DTB || !slowCopy()) return;   // 写すのが速い端末（Edge など）は今までどおり
+  for (const s of slotsOf(pel)){
+    if (s.kind !== 'hl') continue;
+    if (dtOwn(pel)){ if (s.v) dropView(s); else hole(s); hidFlush(pel); }
+    else { hole(s); hidFlush(pel); if (s.d && s.d.done && !s.d.fit && !s.v && !s.vT && s.vb !== s.vtok && s.vr !== s.vtok) viewSoon(s, 0); }   // 作っている途中・出番待ちなら作り直さない
+  }
+}
+// ページ全体の蛍光ペンの絵（T.out）のうち、細かい絵の下に隠れている所の重ね直しは、手が止まってから（写す待ちを操作中に出さない）
+const HID = new Map(); let hidT = 0, actT = 0;
+for (const ev of ['pointerdown', 'pointermove', 'wheel', 'scroll', 'touchstart', 'touchmove']) viewer.addEventListener(ev, () => { actT = performance.now(); }, {passive: true, capture: true});
+const covered = (T, r) => { const pel = T.s.pel; return T === T.s.d && dtBaked(pel) && covers(dtRect(pel._dt), r); };
+function hidPut(T, r){ let L = HID.get(T); if (!L) HID.set(T, L = []); L.push(r); if (!hidT) hidT = setTimeout(hidRun, 700); }
+function hidRun(){
+  hidT = 0; if (!HID.size) return;
+  if (moving() || scrolling() || NB().stroke || performance.now() - actT < 600){ hidT = setTimeout(hidRun, 300); return; }
+  const t0 = performance.now(); WOC.clear();
+  for (const [T, L] of HID){
+    if (!shown(T) || !T.s.p){ HID.delete(T); continue; }
+    while (L.length && performance.now() - t0 < SLICE) blend1(T, L.shift());
+    if (!L.length) HID.delete(T);
+    if (performance.now() - t0 >= SLICE) break;
+  }
+  if (HID.size) hidT = setTimeout(hidRun, 16);
+}
+// 細かい絵が入れ替わった・なくなった：隠れなくなった所の残りは、すぐ重ねる
+function hidFlush(pel){
+  WOC.clear();
+  for (const [T, L] of HID){
+    if (T.s.pel !== pel) continue;
+    const keep = L.filter(r => { if (covered(T, r)) return true; if (shown(T)) blend1(T, r); return false; });
+    if (keep.length) HID.set(T, keep); else HID.delete(T);
+  }
+}
+IK.hidPend = () => HID.size;
 
 // ---- ページの slot（レイヤー × 種類の canvas の入れ物） ----
 const slotsOf = pel => pel._ik ? pel._ik.values() : [];
@@ -523,7 +678,8 @@ function newTarget(s, sz){
   if (s.kind === 'hl' && hlcv()){ out = document.createElement('canvas'); out.width = sz.cw; out.height = sz.ch; }
   const e = out || cv;
   if (sz.fit){ e.style.width = sz.cw / dpr() + 'px'; e.style.height = sz.ch / dpr() + 'px'; }
-  return {cv, out, s, W: s.W, H: s.H, k: sz.k, fit: sz.fit, size: sz.size, z: sz.z, ents: [], done: false};
+  const T = {cv, out, s, W: s.W, H: s.H, k: sz.k, fit: sz.fit, size: sz.size, z: sz.z, ents: [], done: false};
+  T.lazy = lazyOk(T); return T;
 }
 function show(s, T){
   if (s.d && s.d !== T) zt(s.d);
@@ -535,11 +691,11 @@ function show(s, T){
 IK.update = (pel, p, used) => {
   const m = pel._ik;
   if (m) for (const s of [...m.values()]) if (!used.includes(s)){ freeSlot(s); m.delete(s.key); }
-  if (!used.length){ act.delete(pel); return; }
+  if (!used.length){ act.delete(pel); dtSyncSoon(pel); return; }
   act.add(pel);
   for (const s of used) syncSlot(s, p);
   if (used.some(s => s.kind === 'hl')) pageBack(pel);   // 白塗り・レイヤーが変わっていれば重ね直す（同じなら bqRun で何もしない）
-  HIT.dirty(p);
+  HIT.dirty(p); dtSyncSoon(pel);
 };
 function syncSlot(s, p){
   const [W, H] = vis(p); s.W = W; s.H = H; s.p = p; if (s.list.length) s.ly = s.list[0].layer || '';
@@ -608,7 +764,7 @@ async function run(s, T, tok, off){
     const t0 = performance.now(), lim = scrolling() || moving() ? SLICE / 2 : SLICE;
     ctx.setTransform(...tf(T));
     const i0 = T.ents.length;
-    while (i < L.length && performance.now() - t0 < lim){ const a = L[i++]; drawOne(ctx, a, T); T.ents.push(ent(a)); }
+    while (i < L.length && performance.now() - t0 < lim){ const a = L[i++]; if (!T.lazy) drawOne(ctx, a, T); T.ents.push(ent(a)); }
     reset(ctx);
     if (T.out && !off) dirty(T, entsBox(T.ents.slice(i0)));
     const dt = performance.now() - t0; IK.st.slices++; if (dt > IK.st.slice) IK.st.slice = dt;
@@ -636,7 +792,8 @@ function dropView(s){ s.vtok++; if (s.v){ zt(s.v); s.v = null; } hole(s); }
 // 細かい絵の下では全体の絵を切り抜く（粗い絵の縁のにじみが、細かい線のまわりに見えないように）
 function hole(s){
   const D = s.d; if (!D) return;
-  const r = s.v && s.v.done && s.v.r, z = D.z;
+  let r = s.v && s.v.done && s.v.r; const z = D.z;
+  if (!r && s.kind === 'hl' && dtBaked(s.pel)) r = dtRect(s.pel._dt);   // 蛍光ペンを描いた細かい絵の下（v1.0.102）
   dom(D).style.clipPath = r ? `polygon(evenodd, 0 0, 100% 0, 100% 100%, 0 100%, 0 0, ${r.x0 * z}px ${r.y0 * z}px, ${r.x1 * z}px ${r.y0 * z}px, ${r.x1 * z}px ${r.y1 * z}px, ${r.x0 * z}px ${r.y1 * z}px, ${r.x0 * z}px ${r.y0 * z}px)` : '';
 }
 function viewRect(pel, z, m0){
@@ -650,19 +807,21 @@ function viewRect(pel, z, m0){
 const covers = (v, r) => !!v && r.x0 >= v.x0 - 1e-6 && r.y0 >= v.y0 - 1e-6 && r.x1 <= v.x1 + 1e-6 && r.y1 <= v.y1 + 1e-6;
 async function makeView(s){
   const D = s.d, pel = s.pel; if (!D || !D.done || D.fit || !pel.isConnected || s.div.parentNode == null) return;
+  if (s.kind === 'hl' && dtOwn(pel)){ if (s.v) dropView(s); return; }   // 蛍光ペンは PDF の細かい絵に描く（v1.0.102）
   if (moving() || scrolling()){ viewSoon(s, 150); return; }
   const layer = s.div.parentNode, z = D.z;
   if (S.zoom !== z || +layer.dataset.z !== z || layer.style.transform) return;
   const inner = viewRect(pel, z, 0);
   if (!inner){ dropView(s); return; }
   if (s.v && s.v.done && covers(s.v.r, inner)) return;   // 見えている範囲を覆っていれば描き直さない
-  const r = viewRect(pel, z, VM), k = z * dpr(), tok = ++s.vtok;
+  const r = viewRect(pel, z, VM), k = z * dpr(), tok = ++s.vtok; s.vb = tok;
   window.PAGEEXP?.(pel, 'iv'); const cancel = () => { zt(V); window.PAGECANCEL?.(pel, 'iv'); };
   const cv = document.createElement('canvas'); cv.width = Math.max(1, Math.round((r.x1 - r.x0) * k)); cv.height = Math.max(1, Math.round((r.y1 - r.y0) * k));
   let out = null; if (s.kind === 'hl' && hlcv()){ out = document.createElement('canvas'); out.width = cv.width; out.height = cv.height; }
   const ve = out || cv; ve.className = 'nb-iv';
   Object.assign(ve.style, {left: r.x0 * z + 'px', top: r.y0 * z + 'px', width: cv.width / dpr() + 'px', height: cv.height / dpr() + 'px'});
   const V = {cv, out, s, r, k, W: s.W, H: s.H, done: false}, ctx = cv.getContext('2d');
+  V.lazy = lazyOk(V);
   let i = 0;
   for (;;){
     if (tok !== s.vtok || s.d !== D){ cancel(); return; }
@@ -670,7 +829,7 @@ async function makeView(s){
     const E = D.ents; if (i >= E.length) break;
     const t0 = performance.now(), lim = scrolling() ? SLICE / 2 : SLICE;
     ctx.setTransform(...tf(V));
-    while (i < E.length && performance.now() - t0 < lim){ const e = E[i++]; if (hit(e, r)) drawOne(ctx, e.a, V); }
+    while (i < E.length && performance.now() - t0 < lim){ const e = E[i++]; if (!V.lazy && hit(e, r)) drawOne(ctx, e.a, V); }
     reset(ctx);
     const dt = performance.now() - t0; if (dt > IK.st.slice) IK.st.slice = dt;
     if (i < E.length) await sleep(0);
@@ -695,6 +854,7 @@ IK.ivPending = pel => {
     if (sizeFor(s.W, s.H).fit) continue;
     if (s.v && s.v.done) continue;
     if (s.vr === s.vtok) continue;
+    if (s.kind === 'hl' && dtOwn(pel)) continue;   // 細かい絵に描く蛍光ペン（v1.0.102）
     return true;
   }
   return false;
@@ -708,7 +868,7 @@ IK.addOne = (p, pel, a, key) => {
     drawAdd(s.d, [a]); s.d.ents.push(ent(a)); if (s.v && s.v.done) drawAdd(s.v, [a]); else if (s.v) viewSoon(s, 0);
     IK.st.add++;
   } else syncSlot(s, p);
-  HIT.add(p, a);
+  HIT.add(p, a); dtSyncSoon(pel);
   return true;
 };
 // 投げ縄・消しゴムのあと：要素は作り直さず、canvas だけ今の書き込みに合わせる（renderLayer の一部）

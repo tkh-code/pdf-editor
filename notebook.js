@@ -768,7 +768,7 @@ function startStroke(e, pel, p, tool){
   if (tape){ a.hl = true; a.stack = true; a.opacity = 1; a.tape = true; }
   if (a.layer === undefined) a.layer = S.layer || '';
   // 重ねない蛍光ペン：線は画面に出さない canvas に描き、下の PDF と「比較（暗）」で重ねた絵を見せる（v1.0.98：CSS の重ね方は iPad で遅れて出た）
-  const LC0 = liveCanvas(pel, p), LC = hl && !a.stack && window.INKC && INKC.liveMask ? INKC.liveMask(LC0, pel, p, a.layer) : LC0;
+  const LC0 = liveCanvas(pel, p), LC = hl && !a.stack && window.INKC && INKC.liveMask ? INKC.liveMask(LC0, pel, p, a.layer, a) : LC0;
   const sv = LC.cv, ctx = LC.ctx, dashed = inkDashed(a);
   if (hl && !a.stack && !LC.shape) sv.style.mixBlendMode = 'darken';
   let drawn = 0;
