@@ -132,7 +132,8 @@ D.fix = (el, rects) => {
     for (let i = 0; i < L.length; i++){ const u = uni(L[i], c); if (area(u) <= (area(L[i]) + area(c)) * 1.3){ c = u; L.splice(i, 1); i = -1; } }
     L.push(c);
   }
-  FX.set(el, L); clearTimeout(fxT); fxT = setTimeout(fixRun, 50);   // 続けて消しているときは、止まってから
+  FX.set(el, L); clearTimeout(fxT); fxT = setTimeout(fixRun, 100);   // 続けて消しているときは、止まって 0.1 秒たってから（v1.0.104：50ms では消す合間に描き直しが始まり、続けて消す間の止まりが増えた）
+  for (const t of D.fxTasks) if (t.__el === el) stop(t);   // 描いている途中の描き直しはやめる（続けて消している間、画面の合成の手間を増やさない。v1.0.104）
 };
 async function fixRun(){
   fxT = 0; if (fxRun) return;
@@ -151,6 +152,7 @@ async function fixRun(){
 }
 // 範囲の並び L を囲む四角を 1 回で描き（PDF.js は範囲が小さくても描く手間はあまり変わらない）、範囲ごとに写す
 async function fix1(el, c, p, o, L){
+  const sv = c._sv;
   const k = c._k, z = c._z;
   const R = L.map(r => {
     const x0 = Math.max(0, Math.floor(r.x0 * z * k - c._x0 * k) - 2), y0 = Math.max(0, Math.floor(r.y0 * z * k - c._y0 * k) - 2);
@@ -166,11 +168,18 @@ async function fix1(el, c, p, o, L){
   const task = pg.render({canvasContext: g, viewport: v, transform: [1, 0, 0, 1, -(c._x0 * k + U.x0), -(c._y0 * k + U.y0)], annotationMode: o.annMode, background: '#ffffff'});
   // 書き始めたら、区切りで待つ（書いている間に PDF を描いて線が引っかからないように）
   task.onContinue = cont => { const go = () => { if (busy()) setTimeout(go, 60); else cont(); }; go(); };
-  task.__cv = cv; D.fxTasks.add(task);
+  task.__cv = cv; task.__el = el; D.fxTasks.add(task);
   let ok = true;
   try { await task.promise; } catch (e){ ok = false; } finally { D.fxTasks.delete(task); }
-  if (!ok || el._dt !== c || !c.isConnected || c._z !== S.zoom || !c.width){ cv.width = cv.height = 0; return false; }
+  if (!ok || el._dt !== c || !c.isConnected || c._z !== S.zoom || !c.width){ cv.width = cv.height = 0; if (!ok && el._dt === c && c.isConnected && c._z === S.zoom) D.fix(el, L); return false; }   // やめた：範囲は次にまとめる
   if (busy()){ cv.width = cv.height = 0; D.fix(el, L); return false; }   // 描いている間に書き始めた：あとでもう一度
+  // 描いている間にまた消した（続けて消している）：写さずに、次の描き直しにまとめる（v1.0.104：続けて消すと、消すたびに写して止まっていた）
+  if (c._sv !== sv){ cv.width = cv.height = 0; D.fix(el, L); return false; }
+  // 写すのは画面の合成が落ち着いてから（消した直後は、合成が終わるまで写す側が待たされて 20〜170ms 止まった。bake.js）。待つのは最長 120ms
+  if (window.NBAKE && NBAKE.calmWait && !NBAKE.calm()){
+    await NBAKE.calmWait(120);
+    if (el._dt !== c || !c.isConnected || c._z !== S.zoom || !c.width || busy() || c._sv !== sv){ cv.width = cv.height = 0; if (el._dt === c) D.fix(el, L); return false; }
+  }
   const ctx = c.getContext('2d');
   for (const r of R){
     ctx.drawImage(cv, r.x0 - U.x0, r.y0 - U.y0, r.x1 - r.x0, r.y1 - r.y0, r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0);

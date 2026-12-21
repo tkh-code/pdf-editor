@@ -39,7 +39,7 @@ const CALMOK = !/[?&]nocalm/.test(location.search);   // ?nocalm：待たない�
 const isCalm = () => !CALMOK || (CALM.on && CALM.n >= 3);
 function whenCalm(fn){ CALM.q.push(fn); CALM.need = performance.now(); if (!CALM.on) calmLoop(); }
 const calmWait = ms => new Promise(r => { let done = false; const go = () => { if (!done){ done = true; r(); } }; whenCalm(go); setTimeout(go, ms); });
-IK.calm = () => isCalm();
+IK.calm = () => isCalm(); IK.calmWait = ms => calmWait(ms);
 viewer.addEventListener('scroll', () => { scrollT = performance.now(); if (BR.size && slowCopy()) brVis(); for (const pel of act) for (const s of slotsOf(pel)) if (s.d && !s.d.fit) viewSoon(s); }, {passive: true});
 
 // ---- 描いた線の記録（同じ線かを、見た目に関わる値で比べる） ----
