@@ -23,6 +23,23 @@ const act = new Set();       // 画面の近くで canvas を持っているペ�
 const moving = () => { const n = NB(); return !!(n.stroke || n.pinch || n.pan) || !!window.ZP; };
 const scrolling = () => performance.now() - scrollT < 150;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+// 画面の合成が落ち着いたか（v1.0.103）。WebKit は canvas から写すとき、画面の合成（拡大のあとの描き直し）が終わるまで待つ。
+// 拡大縮小・入れ替えの直後に写すと、小さな絵でも 1 回 90〜730ms 止まっていた。コマの間隔が 3 回続けて 50ms 未満になってから写す
+const CALM = {n: 0, on: false, q: [], need: 0};
+function calmLoop(){
+  let last = performance.now(); CALM.on = true; CALM.n = 0;
+  const f = () => {
+    const t = performance.now(), g = t - last; last = t; CALM.n = g < 50 ? CALM.n + 1 : 0;
+    if (CALM.n >= 3 && CALM.q.length){ const fn = CALM.q.shift(); try { fn(); } catch (e){ console.error(e); } }   // 1 コマに 1 つ（まとめて写すと、そのコマが止まる）
+    if (CALM.q.length || t - CALM.need < 1500) requestAnimationFrame(f); else CALM.on = false;
+  };
+  requestAnimationFrame(f);
+}
+const CALMOK = !/[?&]nocalm/.test(location.search);   // ?nocalm：待たない（見比べ用）
+const isCalm = () => !CALMOK || (CALM.on && CALM.n >= 3);
+function whenCalm(fn){ CALM.q.push(fn); CALM.need = performance.now(); if (!CALM.on) calmLoop(); }
+const calmWait = ms => new Promise(r => { let done = false; const go = () => { if (!done){ done = true; r(); } }; whenCalm(go); setTimeout(go, ms); });
+IK.calm = () => isCalm();
 viewer.addEventListener('scroll', () => { scrollT = performance.now(); if (BR.size && slowCopy()) brVis(); for (const pel of act) for (const s of slotsOf(pel)) if (s.d && !s.d.fit) viewSoon(s); }, {passive: true});
 
 // ---- 描いた線の記録（同じ線かを、見た目に関わる値で比べる） ----
@@ -181,6 +198,7 @@ const BR = new Map(); let brT = 0;   // 残りの帯：T → [範囲]
 function brRun(){
   brT = 0; WOC.clear();
   if (moving() || scrolling()){ brT = setTimeout(brRun, 120); return; }   // 動かしている間は後回し
+  if (slowCopy() && !isCalm()){ brT = -1; whenCalm(() => { brT = 0; brRun(); }); return; }   // 画面の合成が落ち着いてから（v1.0.103）
   const t0 = performance.now();
   for (const [T, L] of BR){
     if (!shown(T) || !T.s.p){ BR.delete(T); continue; }
@@ -231,6 +249,7 @@ async function precompose(T, ok){
   const pel = T.s.pel;
   // PDF の絵を描いている途中なら、描き上がるのを待つ（最長 1 秒。入れ替えは PDF と同じコマなので、出るのが遅れるだけ）
   for (const t0 = performance.now(); (pel._pgcWait || pel._dtBusy) && performance.now() - t0 < 1000;){ await sleep(30); if (!ok()) return false; }
+  if (!isCalm()){ await calmWait(600); if (!ok()) return false; }   // 画面の合成が落ち着いてから写す（v1.0.103）
   for (let tries = 0; ; tries++){
     if (!ok()) return false;
     const S0 = srcOf(pel, T.s.p, true, kOf(T));
@@ -276,6 +295,14 @@ function bqRun(){
     const dtOk = o && (!dtc || fine || (o.dz && dtc._z === o.dz[0] && dtc._k === o.dz[1] && dtc._x0 >= o.dz[2] - 1 && dtc._y0 >= o.dz[3] - 1 && dtc._x1 <= o.dz[4] + 1 && dtc._y1 <= o.dz[5] + 1));
     const sig = backSig(pel, s.p);   // 白塗り・墨消し・レイヤーの並び（置き場から戻した絵は、隠す前のレイヤーで重ねていることがある）
     if (!FORCE.has(T) && pcOk && dtOk && o.sig === sig){ IK.st.blendSkip = (IK.st.blendSkip || 0) + 1; if (r) blend1(T, r); continue; }
+    // 下絵（粗い仮の絵）で重ねてあった所に PDF の絵が来たときの重ね直しは、画面の合成が落ち着いてから（v1.0.103：拡大縮小・ページが
+    // 入ってきた直後に写すと、合成が終わるまで 100〜700ms 止まった。重ねた絵はあるので消えはしない。蛍光ペンの下が少し粗いだけ）
+    if (o && !o.res && !FORCE.has(T) && o.sig === sig && slowCopy() && !T._calmGo && !isCalm()){
+      if (r) blend1(T, r);
+      if (!T._calmQ){ T._calmQ = true; whenCalm(() => { T._calmQ = false; if (!shown(T)) return; T._calmGo = true; bqPut(T, null); }); }
+      IK.st.calmDefer = (IK.st.calmDefer || 0) + 1; continue;
+    }
+    T._calmGo = false;
     FORCE.delete(T); T.src = srcOf(pel, s.p, false, kT);
     BR.delete(T);
     if (fewOk(T)){ const c = T.out.getContext('2d'); c.clearRect(0, 0, T.out.width, T.out.height); paintAdd(T, entsOf(T).map(e => e.a)); IK.st.fewFull = (IK.st.fewFull || 0) + 1; continue; }
@@ -574,9 +601,22 @@ function dtPatch(pel, p, c, rects, ents){
     for (const e of ents) if (hit(e, pr)) INK.draw(ctx, e.a);
     reset(ctx); ctx.restore(); ctx._dash = false;
   }
-  c._soft = true; IK.st.dtPatch = (IK.st.dtPatch || 0) + rects.length;
-  if (window.DETAIL && DETAIL.redo) DETAIL.redo(pel);
+  c._soft = true; c._sv = (c._sv || 0) + 1; IK.st.dtPatch = (IK.st.dtPatch || 0) + rects.length;
+  if (window.DETAIL && DETAIL.fix) DETAIL.fix(pel, rects);   // その範囲だけ PDF の細かい絵を描き直す（v1.0.103）
+  if (window.DETAIL && DETAIL.redo) DETAIL.redo(pel);        // うまくいかなかったときの控え（全体を描き直す）
 }
+// detail.js から：範囲 pr（ページの単位）を PDF の細かい絵で描き直したので、そこに掛かる蛍光ペンを描き足す（v1.0.103）
+IK.dtHl = (pel, c, pr) => {
+  const E = c._bk; if (!E) return;
+  const m = dtM(c), ctx = c.getContext('2d');
+  const x0 = Math.max(0, Math.floor(pr.x0 * m[0] + m[4])), y0 = Math.max(0, Math.floor(pr.y0 * m[3] + m[5]));
+  const x1 = Math.min(c.width, Math.ceil(pr.x1 * m[0] + m[4])), y1 = Math.min(c.height, Math.ceil(pr.y1 * m[3] + m[5]));
+  if (x1 <= x0 || y1 <= y0) return;
+  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.beginPath(); ctx.rect(x0, y0, x1 - x0, y1 - y0); ctx.clip(); ctx.setTransform(...m);
+  for (const e of E) if (hit(e, pr)) INK.draw(ctx, e.a);
+  reset(ctx); ctx.restore(); ctx._dash = false;
+  IK.st.dtFix = (IK.st.dtFix || 0) + 1;
+};
 // 蛍光ペンが変わった：細かい絵に描いてある線と今の線を比べて、足す・描き直す
 function dtSync(pel){
   if (!dtBaked(pel)) return;

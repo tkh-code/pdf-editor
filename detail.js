@@ -40,8 +40,8 @@ async function paint(el, p, job){
   const cv = document.createElement('canvas'); cv.className = 'dt'; cv.width = cw; cv.height = ch;
   const c = cv.getContext('2d', {alpha: false}); c.fillStyle = '#fff'; c.fillRect(0, 0, cw, ch);
   const task = pg.render({canvasContext: c, viewport: v, transform: [1, 0, 0, 1, -x0 * k, -y0 * k], annotationMode: o.annMode, background: '#ffffff'});
-  D.tasks.add(task);
-  try { await task.promise; } catch (e){ cv.width = cv.height = 0; cancel(); return; } finally { D.tasks.delete(task); }
+  task.__cv = cv; D.tasks.add(task); const tR = performance.now();
+  try { await task.promise; cv._ms = performance.now() - tR; } catch (e){ cv.width = cv.height = 0; cancel(); return; } finally { D.tasks.delete(task); }
   if (job !== D.job || !el.isConnected){ cv.width = cv.height = 0; cancel(); return; }
   Object.assign(cv.style, {left: x0 / W * 100 + '%', top: y0 / H * 100 + '%', width: (x1 - x0) / W * 100 + '%', height: (y1 - y0) / H * 100 + '%'});
   Object.assign(cv, {_z: S.zoom, _k: k, _x0: x0, _y0: y0, _x1: x1, _y1: y1});
@@ -63,9 +63,12 @@ async function paint(el, p, job){
   window.PAGESWAP ? PAGESWAP(el, 'dt', put) : put();
 }
 
+// 描いている途中の PDF をやめる。先に絵の大きさを 0 にする（v1.0.103：PDF.js はやめるときに途中の絵（透明の重なりなど）を
+// 描き先へ写し戻し、重い PDF では 1 回 300〜770ms 止まっていた。描き先は捨てるので写さなくてよい）
+function stop(t){ try { if (t.__cv){ t.__cv.width = t.__cv.height = 0; } t.cancel(); } catch (e){} }
 async function now(){
   if (busy()){ soon(); return; }
-  const job = ++D.job; for (const t of D.tasks) try { t.cancel(); } catch (e){}
+  const job = ++D.job; for (const t of D.tasks) stop(t);
   const vr = viewer.getBoundingClientRect(), keep = new Set();
   for (const el of pagesEl.querySelectorAll(':scope > .page')){
     const r = el.getBoundingClientRect();
@@ -109,9 +112,76 @@ D.will = (el, p) => {
 // 続けて消している間は描き直さない（手が止まって 0.8 秒たってから 1 回）
 let redoT = 0, actT = 0;
 for (const ev of ['pointerdown', 'pointermove', 'wheel', 'touchstart', 'touchmove']) viewer.addEventListener(ev, () => { actT = performance.now(); }, {passive: true, capture: true});
-D.redo = el => { D.redoAt = performance.now(); clearTimeout(redoT); redoT = setTimeout(function chk(){
-  const t = performance.now(); if (busy() || t - actT < 800 || t - D.redoAt < 800){ redoT = setTimeout(chk, 250); return; }
-  redoT = 0; soon(0); }, 800); };
+// v1.0.103：範囲だけ描き直す（D.fix）ので、これは控え（描くのに時間がかかる PDF は範囲の描き直しをせず、これで描き直す）
+D.redo = el => { const W = 800;
+  D.redoAt = performance.now(); clearTimeout(redoT); redoT = setTimeout(function chk(){
+  const t = performance.now(); if (busy() || t - actT < W || t - D.redoAt < W){ redoT = setTimeout(chk, 100); return; }
+  redoT = 0; soon(0); }, W); };
+// 消した・動かした所だけ、PDF の細かい絵を描き直す（v1.0.103）。前はページの絵（粗い）で埋めて、手が止まって 0.8 秒たってから
+// 細かい絵を全部描き直していた（重い PDF では 1.5 秒ほどぼやけたまま）。範囲だけ小さな canvas に描き、細かい絵に写して蛍光ペンを描き足す
+const FX = new Map(); let fxT = 0, fxRun = false;
+const SLOW = 300;   // 細かい絵を描くのにこれより長くかかった PDF は、範囲だけの描き直しをしない（ms）
+const uni = (a, b) => ({x0: Math.min(a.x0, b.x0), y0: Math.min(a.y0, b.y0), x1: Math.max(a.x1, b.x1), y1: Math.max(a.y1, b.y1)});
+// 範囲は重なるものだけまとめる（離れた所を 1 つの四角にすると、描いて写す画素が増える）
+const area = r => (r.x1 - r.x0) * (r.y1 - r.y0);
+D.fix = (el, rects) => {
+  const d = el._dt; if (d && d._ms > SLOW) return;   // 描くのに時間がかかる PDF：範囲でもほぼ同じだけかかるので、手が止まってから全体を描き直す（D.redo）
+  const L = FX.get(el) || [];
+  for (const q of rects){
+    let c = {...q};
+    for (let i = 0; i < L.length; i++){ const u = uni(L[i], c); if (area(u) <= (area(L[i]) + area(c)) * 1.3){ c = u; L.splice(i, 1); i = -1; } }
+    L.push(c);
+  }
+  FX.set(el, L); clearTimeout(fxT); fxT = setTimeout(fixRun, 50);   // 続けて消しているときは、止まってから
+};
+async function fixRun(){
+  fxT = 0; if (fxRun) return;
+  if (busy()){ fxT = setTimeout(fixRun, 60); return; }   // 書いている・ピンチの間は待つ
+  fxRun = true;
+  try {
+    for (const [el, L] of [...FX]){
+      FX.delete(el);
+      const c = el._dt, p = el.isConnected && pageById(el.dataset.pid), o = p && PJ.src.get(p.src);
+      if (!c || !c.isConnected || !c._soft || !o || c._z !== S.zoom) continue;
+      const sv = c._sv;
+      if (await fix1(el, c, p, o, L) && c._sv === sv && el._dt === c) c._soft = false;   // 描いている間にほかの所を消していなければ、もうくっきり
+    }
+  } finally { fxRun = false; }
+  if (FX.size && !fxT) fxT = setTimeout(fixRun, 30);
+}
+// 範囲の並び L を囲む四角を 1 回で描き（PDF.js は範囲が小さくても描く手間はあまり変わらない）、範囲ごとに写す
+async function fix1(el, c, p, o, L){
+  const k = c._k, z = c._z;
+  const R = L.map(r => {
+    const x0 = Math.max(0, Math.floor(r.x0 * z * k - c._x0 * k) - 2), y0 = Math.max(0, Math.floor(r.y0 * z * k - c._y0 * k) - 2);
+    const x1 = Math.min(c.width, Math.ceil(r.x1 * z * k - c._x0 * k) + 2), y1 = Math.min(c.height, Math.ceil(r.y1 * z * k - c._y0 * k) + 2);
+    return {x0, y0, x1, y1};
+  }).filter(r => r.x1 > r.x0 && r.y1 > r.y0);
+  if (!R.length) return true;
+  const U = R.reduce(uni);
+  const pg = await o.doc.getPage((p.index ?? 0) + 1);
+  const v = pg.getViewport({scale: z * k, rotation: (pg.rotate + (p.rot || 0)) % 360});
+  const cv = document.createElement('canvas'); cv.width = U.x1 - U.x0; cv.height = U.y1 - U.y0;
+  const g = cv.getContext('2d', {alpha: false}); g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height);
+  const task = pg.render({canvasContext: g, viewport: v, transform: [1, 0, 0, 1, -(c._x0 * k + U.x0), -(c._y0 * k + U.y0)], annotationMode: o.annMode, background: '#ffffff'});
+  // 書き始めたら、区切りで待つ（書いている間に PDF を描いて線が引っかからないように）
+  task.onContinue = cont => { const go = () => { if (busy()) setTimeout(go, 60); else cont(); }; go(); };
+  task.__cv = cv; D.fxTasks.add(task);
+  let ok = true;
+  try { await task.promise; } catch (e){ ok = false; } finally { D.fxTasks.delete(task); }
+  if (!ok || el._dt !== c || !c.isConnected || c._z !== S.zoom || !c.width){ cv.width = cv.height = 0; return false; }
+  if (busy()){ cv.width = cv.height = 0; D.fix(el, L); return false; }   // 描いている間に書き始めた：あとでもう一度
+  const ctx = c.getContext('2d');
+  for (const r of R){
+    ctx.drawImage(cv, r.x0 - U.x0, r.y0 - U.y0, r.x1 - r.x0, r.y1 - r.y0, r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0);
+    // 蛍光ペンを描き足す（bake.js）。範囲はページの単位
+    window.NBAKE?.dtHl?.(el, c, {x0: (r.x0 / k + c._x0) / z, y0: (r.y0 / k + c._y0) / z, x1: (r.x1 / k + c._x0) / z, y1: (r.y1 / k + c._y0) / z});
+  }
+  cv.width = cv.height = 0;
+  D.nfix = (D.nfix || 0) + 1;
+  return true;
+}
+D.fxTasks = new Set();
 // 蛍光ペンを直接描けなくなった（白塗りを足したなど）：細かい絵を捨てて描き直す
 D.unbake = el => { drop(el); soon(); };
 viewer.addEventListener('scroll', () => soon(), {passive: true});
