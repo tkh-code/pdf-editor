@@ -17,7 +17,7 @@ function baseRes(el){ const c = el.querySelector(':scope > canvas.pgc'), img = e
 
 async function paint(el, p, job){
   const o = PJ.src.get(p.src); if (!o) return drop(el);
-  const dpr = dprOf(), W = el.clientWidth, H = el.clientHeight;
+  const dpr = dprOf(), W = el.clientWidth, H = el.clientHeight, z0 = S.zoom;   // 描き始めの拡大率とページの大きさを控える（v1.0.107）
   if (!W || !H) return;
   const vr = viewer.getBoundingClientRect(), r = el.getBoundingClientRect();
   const mx = vr.width * MARGIN, my = vr.height * MARGIN;
@@ -30,12 +30,20 @@ async function paint(el, p, job){
   if (c0 && !c0._soft && c0._z === S.zoom && c0._k === k && c0._x0 <= x0 + 1 && c0._y0 <= y0 + 1 && c0._x1 >= x1 - 1 && c0._y1 >= y1 - 1) return;   // 今の絵で覆えている
   x0 = Math.floor(x0); y0 = Math.floor(y0); x1 = Math.ceil(x1); y1 = Math.ceil(y1);
   if (el._dtpre === S.zoom) el._dtpre = 0; else window.PAGEEXP?.(el, 'dt');
+  const gate0 = el._gate && el._gate.b;   // 待ちを数えた組（index.html gateOf。拡大率が変わると新しい組になる）
   const busy0 = el._dtBusy = {};   // 描いている間（蛍光ペンの細かい絵は、描き上がった絵で重ねる。bake.js precompose）
   const idle = () => { if (el._dtBusy === busy0) el._dtBusy = null; };
-  const cancel = () => { idle(); if (el._dtNext === cv0) el._dtNext = null; window.PAGECANCEL?.(el, 'dt'); };
+  // やめたときは、待ちを数えた組から外す（v1.0.107：拡大率が変わったあとに PAGECANCEL を呼ぶと、新しい拡大率の組を数え違えた。
+  // 組が入れ替わっていれば、古い組は入れ替わった時点で流れているので何もしない）
+  const cancel = () => { idle(); if (el._dtNext === cv0) el._dtNext = null;
+    if (S.zoom === z0) window.PAGECANCEL?.(el, 'dt');
+    else if (gate0 && el._gate && el._gate.b === gate0){ gate0.pend--; window.gateCheck?.(gate0); } };
+  // 描き始めから拡大率かページの大きさが変わった（v1.0.107：前は描き上がったときの拡大率の印を付けて、前の拡大率の位置・大きさのまま出し、
+  // 蛍光ペンの所が数コマ白く・ずれて見えた）
+  const moved = () => S.zoom !== z0 || el.clientWidth !== W || el.clientHeight !== H;
   let cv0 = null;
   const pg = await o.doc.getPage((p.index ?? 0) + 1); if (job !== D.job) return cancel();
-  const v = pg.getViewport({scale: S.zoom * k, rotation: (pg.rotate + (p.rot || 0)) % 360});
+  const v = pg.getViewport({scale: z0 * k, rotation: (pg.rotate + (p.rot || 0)) % 360});
   const cw = Math.ceil((x1 - x0) * k), ch = Math.ceil((y1 - y0) * k);
   const cv = document.createElement('canvas'); cv.className = 'dt'; cv.width = cw; cv.height = ch;
   const c = cv.getContext('2d', {alpha: false}); c.fillStyle = '#fff'; c.fillRect(0, 0, cw, ch);
@@ -43,14 +51,15 @@ async function paint(el, p, job){
   task.__cv = cv; D.tasks.add(task); const tR = performance.now();
   try { await task.promise; cv._ms = performance.now() - tR; } catch (e){ cv.width = cv.height = 0; cancel(); return; } finally { D.tasks.delete(task); }
   if (job !== D.job || !el.isConnected){ cv.width = cv.height = 0; cancel(); return; }
+  if (moved()){ cv.width = cv.height = 0; cancel(); D.nMoved = (D.nMoved || 0) + 1; soon(); return; }   // 捨てて、今の拡大率で描き直す
   Object.assign(cv.style, {left: x0 / W * 100 + '%', top: y0 / H * 100 + '%', width: (x1 - x0) / W * 100 + '%', height: (y1 - y0) / H * 100 + '%'});
-  Object.assign(cv, {_z: S.zoom, _k: k, _x0: x0, _y0: y0, _x1: x1, _y1: y1});
+  Object.assign(cv, {_z: z0, _k: k, _x0: x0, _y0: y0, _x1: x1, _y1: y1});
   window.NBAKE?.dtBake?.(el, cv);   // 写すのが遅い端末：蛍光ペンを画面に出す前にこの絵に直接描く（bake.js、v1.0.102）
-  const z = S.zoom;
+  const z = z0;
   cv0 = cv; el._dtNext = cv; idle();
   const put = () => {   // 書き込みの細かい絵（bake.js の view）と同じコマで出す
     if (el._dtNext === cv) el._dtNext = null;
-    if (!el.isConnected || S.zoom !== z){ cv.width = cv.height = 0; return; }
+    if (!el.isConnected || moved()){ cv.width = cv.height = 0; return; }
     el.insertBefore(cv, el.querySelector(':scope > .layer'));
     drop(el); el._dt = cv; D.n++; el.dispatchEvent(new Event('pgc'));   // 蛍光ペンを新しい細かい絵と重ね直す（bake.js）
   };
@@ -58,7 +67,7 @@ async function paint(el, p, job){
   const t0 = performance.now();
   while (window.NBAKE && NBAKE.ivPending && NBAKE.ivPending(el) && performance.now() - t0 < 1200){
     await new Promise(r => requestAnimationFrame(r));
-    if (job !== D.job || !el.isConnected || S.zoom !== z){ cv.width = cv.height = 0; cancel(); return; }
+    if (job !== D.job || !el.isConnected || moved()){ cv.width = cv.height = 0; cancel(); return; }
   }
   window.PAGESWAP ? PAGESWAP(el, 'dt', put) : put();
 }
