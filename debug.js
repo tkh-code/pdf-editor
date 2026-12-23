@@ -37,6 +37,19 @@ function hlInfo(){
   const st = K.st, mode = st.probe === undefined && !/hlc/.test(location.search) ? 'まだ測っていない' : (K.hlcv && K.hlcv() ? 'canvas で重ねる' : 'CSS で重ねる');
   return `${mode}（測定 ${st.probe ?? '-'} ms・重ね最大 ${f1(st.blendMax || 0)} ms${st.hlOff ? '・遅いので切り替えた' : ''}）`;
 }
+// 作り置き（v1.0.106、?pz=1）：作った数／全数・Blob の MB・かかった秒・止めた回数、白いコマ・戻すのが間に合わなかった数
+D.white = 0;
+{ const L = () => { try { const v = document.getElementById('viewer'), vr = v.getBoundingClientRect();
+    for (const el of document.querySelectorAll('#pages > .page')){ const r = el.getBoundingClientRect(); if (r.bottom < vr.top + 4 || r.top > vr.bottom - 4) continue;
+      const c = el.querySelector(':scope > canvas.pgc'), im = el.querySelector(':scope > img'); if (!((c && c.width) || (im && im.getAttribute('src') && im.complete))){ D.white++; break; } } } catch (e){}
+  requestAnimationFrame(L); }; requestAnimationFrame(L); }
+function pzInfo(){
+  const P = window.PIC, st = P && P.st; if (!st) return '';
+  const n = (window.S && S.pages) ? S.pages.length : 0, pz = st.pzDone !== undefined;
+  return `
+白いコマ ${D.white}` + (pz ? ` / 間に合わず ${st.pzLate}
+作り置き ${st.pzDone}/${n} 枚 ${(P.pzB / 1e6).toFixed(1)} MB ${(st.pzMs / 1000).toFixed(1)} 秒 止め ${st.pzStop}` : '');
+}
 function mount(){
   const el = document.createElement('div');
   el.id = 'nbDebug';
@@ -51,7 +64,7 @@ function mount(){
       `save  ${f1(D.save)} ms / ドライブ ${f1(D.drive)} / 共有 ${f1(D.sync)}\n` +
       `canvas ${n} 枚 / ${px(sum)} px
 ` +
-      `蛍光ペン ${hlInfo()}`;
+      `蛍光ペン ${hlInfo()}` + pzInfo();
   }, 250);
 }
 if (document.body) mount(); else addEventListener('DOMContentLoaded', mount);
