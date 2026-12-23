@@ -106,7 +106,7 @@ def hex2rgb(h, default=(0, 0, 0)):
 OTHER_TYPES = {"svg", "xps", "oxps", "epub", "cbz", "fb2", "txt", "mobi"}
 
 
-def add_source(data, name, path=None):
+def add_source(data, name, path=None, pc=False):
     """PDF・画像・その他文書を登録し、ページ情報を返す。
 
     path を渡すと仮想ファイル（ブラウザ側のメモリ）から開くので、巨大なPDFでも
@@ -140,7 +140,7 @@ def add_source(data, name, path=None):
         if p.number in toc:
             info["toc"] = toc[p.number]
         if doc.is_pdf and p.first_annot:
-            anns = import_annots(p)
+            anns = import_annots(p, pc)
             if anns:
                 info["anns"] = anns
         pages.append(info)
@@ -175,7 +175,9 @@ def _da(doc, xref):
 
 
 IMPORT_TYPES = {pymupdf.PDF_ANNOT_FREE_TEXT, pymupdf.PDF_ANNOT_SQUARE, pymupdf.PDF_ANNOT_CIRCLE,
-                pymupdf.PDF_ANNOT_LINE, pymupdf.PDF_ANNOT_INK, pymupdf.PDF_ANNOT_HIGHLIGHT}
+                pymupdf.PDF_ANNOT_LINE, pymupdf.PDF_ANNOT_INK, pymupdf.PDF_ANNOT_HIGHLIGHT,
+                pymupdf.PDF_ANNOT_UNDERLINE, pymupdf.PDF_ANNOT_STRIKE_OUT,
+                pymupdf.PDF_ANNOT_POLYGON, pymupdf.PDF_ANNOT_POLY_LINE}
 
 
 def _pen_info(doc, xref, subj):
@@ -194,15 +196,23 @@ def _pen_info(doc, xref, subj):
         return None
 
 
-def import_annots(page):
+PC_TYPES = {pymupdf.PDF_ANNOT_UNDERLINE, pymupdf.PDF_ANNOT_STRIKE_OUT, pymupdf.PDF_ANNOT_POLYGON, pymupdf.PDF_ANNOT_POLY_LINE}
+
+
+def import_annots(page, pc=False):
     """Acrobat などで付けた注釈（文字・四角・円・線・手書き・マーカー）を編集できる形に取り込み、
-    元の注釈はページから外す（保存時に取り込んだものを書き直すので二重にならない）。"""
+    元の注釈はページから外す（保存時に取り込んだものを書き直すので二重にならない）。
+    pc=True（呼び出し側の印 q.pc=1、v1.0.105）のときだけ、PC で保存した文字の強調・下線・取消線・周長・折れ線・多角形
+    （subject が vgn: のもの）を PC の書き込み（tmark・pshape）に戻す。外部の下線・取消線・多角形・折れ線は PDF の注釈のまま残す"""
     m = page.rotation_matrix
     out, done = [], []
     for a in page.annots():
         t = a.type[0]
         if t not in IMPORT_TYPES:
             continue
+        subj0 = (a.info or {}).get("subject", "")
+        if t in PC_TYPES and not (pc and subj0.startswith("vgn:")):
+            continue   # 外部の注釈・印が無いとき：今までどおり PDF の注釈のまま
         stroke = _hex((a.colors or {}).get("stroke"))
         fill = _hex((a.colors or {}).get("fill"))
         bw = float((a.border or {}).get("width", 1) or 1)
@@ -210,6 +220,33 @@ def import_annots(page):
             bw = 1.0
         r = a.rect * m
         o = None
+        if t == pymupdf.PDF_ANNOT_FREE_TEXT and subj0 == "vgn:pshape:label":
+            if pc:
+                done.append(a)   # 周長の値の文字：周長の書き込みが描くので捨てる
+            continue   # 印が無いとき（iPad）は周長と一緒に PDF の注釈のまま残す（文字の書き込みにすると、PC に戻したとき値が二重になる）
+        if t in (pymupdf.PDF_ANNOT_POLYGON, pymupdf.PDF_ANNOT_POLY_LINE):
+            # 周長・折れ線・多角形（PC の pc.js で編集、iPad では表示だけ）
+            pts = [[round(q.x, 2), round(q.y, 2)] for q in (pymupdf.Point(p) * m for p in (a.vertices or []))]
+            subj = (a.info or {}).get("subject", "")
+            kind = subj.split(":")[2] if subj.startswith("vgn:pshape:") else ("pline" if t == pymupdf.PDF_ANNOT_POLY_LINE else "pgon")
+            if len(pts) >= 2:
+                o = {"type": "pshape", "pc": 1, "kind": kind, "points": pts, "color": stroke or "#e00000", "width": bw}
+                if fill and kind == "pgon":
+                    o["fill"] = fill
+                if kind == "perim":
+                    o["label"] = (a.info or {}).get("content", "")
+                    o["size"] = 9
+                    try:
+                        o["ratio"] = float(subj.split(":")[3])
+                    except (IndexError, ValueError):
+                        pass
+                o["prims"] = pshape_prims(o)
+                xs = [q[0] for q in pts]
+                ys = [q[1] for q in pts]
+                o.update(x=min(xs) - bw - 2, y=min(ys) - bw - 2, w=max(xs) - min(xs) + 2 * bw + 4, h=max(ys) - min(ys) + 2 * bw + 4)
+                out.append(o)
+            done.append(a)
+            continue
         if t == pymupdf.PDF_ANNOT_FREE_TEXT:
             size, col = _da(page.parent, a.xref)
             fill = fill or stroke   # FreeText は /C が背景色
@@ -265,6 +302,40 @@ def import_annots(page):
                         if subj == "vgn:hlstack":
                             o["stack"] = True
                     out.append(o)
+            done.append(a)
+            continue
+        elif t in (pymupdf.PDF_ANNOT_UNDERLINE, pymupdf.PDF_ANNOT_STRIKE_OUT) or (
+                pc and t == pymupdf.PDF_ANNOT_HIGHLIGHT and subj0.startswith("vgn:tmark")):
+            # 文字の強調・下線・取消線（PC の pc.js で編集、iPad では表示だけ）
+            v = [pymupdf.Point(p) * m for p in (a.vertices or [])]
+            q = []
+            for i in range(0, len(v) - 3, 4):
+                rq = pymupdf.Rect(v[i], v[i]) | v[i + 1] | v[i + 2] | v[i + 3]
+                q.append([round(rq.x0, 2), round(rq.y0, 2), round(rq.width, 2), round(rq.height, 2)])
+            if q:
+                kind = {pymupdf.PDF_ANNOT_HIGHLIGHT: "hl", pymupdf.PDF_ANNOT_UNDERLINE: "ul"}.get(t, "so")
+                content = (a.info or {}).get("content", "")
+                if (a.info or {}).get("subject", "") == "vgn:tmark:rp":
+                    kind = "rp"
+                o = {"type": "tmark", "pc": 1, "kind": kind, "q": q, "color": stroke or ("#ffe600" if kind == "hl" else "#e00000"),
+                     "text": "" if kind == "rp" else content}
+                if kind == "rp":
+                    o["rep"] = content
+                if kind == "hl":
+                    try:
+                        op = float(a.opacity if a.opacity is not None and 0 < a.opacity <= 1 else 0.4)
+                    except Exception:
+                        op = 0.4
+                    o["opacity"] = round(op, 3)
+                x0 = min(r[0] for r in q); y0 = min(r[1] for r in q)
+                o.update(x=x0, y=y0, w=max(r[0] + r[2] for r in q) - x0, h=max(r[1] + r[3] for r in q) - y0)
+                o["prims"] = tmark_prims(o)
+                if kind == "rp" and o.get("rep"):   # 枠を差し替える文字の分だけ上へ（幅は文字数からの目安。PC で描くと正しく直る）
+                    size = max(6, q[0][3] * 0.8)
+                    o["y"] = q[0][1] - size * 1.25
+                    o["h"] += size * 1.25
+                    o["w"] = max(o["w"], q[0][0] + len(o["rep"]) * size - x0)
+                out.append(o)
             done.append(a)
             continue
         elif t == pymupdf.PDF_ANNOT_HIGHLIGHT:
@@ -347,6 +418,65 @@ def page_spans(q):
                 "font": s0["font"],
                 "base": base.y,
             })
+    return out
+
+
+def page_chars(q):
+    """PC の文字の選択用（pc.js）：見た目座標での行ごとの文字 [x0, y0, x1, y1, 文字]。"""
+    src = q["src"]
+    if src == "blank":
+        return []
+    with rotated(src, q["index"], q.get("rot", 0)) as p:
+        rot_m = p.rotation_matrix
+        d = p.get_text("rawdict", flags=pymupdf.TEXTFLAGS_TEXT)
+    out = []
+    for b in d["blocks"]:
+        for line in b.get("lines", []):
+            cs = []
+            for sp in line["spans"]:
+                for c in sp["chars"]:
+                    r = pymupdf.Rect(c["bbox"]) * rot_m
+                    cs.append([round(r.x0, 2), round(r.y0, 2), round(r.x1, 2), round(r.y1, 2), c["c"]])
+            if cs:
+                out.append(cs)
+    return out
+
+
+TMARK = {"hl": pymupdf.PDF_ANNOT_HIGHLIGHT, "ul": pymupdf.PDF_ANNOT_UNDERLINE, "so": pymupdf.PDF_ANNOT_STRIKE_OUT}
+
+
+def tmark_prims(o):
+    """文字の強調・下線・取消線の見た目（pc.js の KINDS.tmark.prims と同じ式）。"""
+    col = o.get("color") or "#ffe600"
+    out = []
+    q0 = o["q"][0]
+    if o.get("kind") == "rp" and o.get("rep"):   # 置換：取消線＋差し替える文字を 1 行目の上に
+        size = round(max(6, q0[3] * 0.8), 2)
+        out_t = {"k": "text", "x": q0[0], "y": round(q0[1] - size * 0.25, 2), "text": o["rep"], "size": size, "color": col, "font": "gothic"}
+    else:
+        out_t = None
+    for x, y, w, h in o["q"]:
+        if o.get("kind") == "hl":
+            out.append({"k": "rect", "x": x, "y": y, "w": w, "h": h, "fill": col, "opacity": o.get("opacity", 0.4)})
+        else:
+            lw = max(0.6, h * 0.07)
+            yy = y + h * (0.9 if o.get("kind") == "ul" else 0.55)
+            out.append({"k": "poly", "pts": [[x, yy], [x + w, yy]], "color": col, "width": lw})
+    if out_t:
+        out.append(out_t)
+    return out
+
+
+def pshape_prims(o):
+    """周長・折れ線・多角形の見た目（pc.js の KINDS.pshape.prims と同じ。周長の値は保存した文字をそのまま）。"""
+    pts = o["points"]
+    out = [{"k": "poly", "pts": pts, "close": o["kind"] != "pline", "color": o.get("color"), "width": o.get("width", 1),
+            "fill": o.get("fill") if o["kind"] == "pgon" else None}]
+    if o["kind"] == "perim" and o.get("label"):
+        n = len(pts)
+        size = o.get("size", 9)
+        out.append({"k": "text", "x": sum(q[0] for q in pts) / n, "y": sum(q[1] for q in pts) / n + size * 0.35,
+                    "text": o["label"], "size": size, "color": o.get("color"), "font": "gothic", "anchor": "middle"})
     return out
 
 
@@ -457,17 +587,18 @@ def draw_prims(page, a, derot):
         col = hex2rgb(q["color"]) if q.get("color") else None
         fill = hex2rgb(q["fill"]) if q.get("fill") else None
         w = float(q.get("width", 1) or 1)
+        op = float(q["opacity"]) if q.get("opacity") is not None else 1   # PC の書き込み（文字の強調など）は半透明
         if k == "poly":
             pts = [pymupdf.Point(x, y) * derot for x, y in q["pts"]]
             if len(pts) >= 2:
                 page.draw_polyline(pts, color=col, fill=fill, width=w, closePath=bool(q.get("close")),
-                                   lineCap=1, lineJoin=1)
+                                   lineCap=1, lineJoin=1, stroke_opacity=op, fill_opacity=op)
         elif k == "circle":
             page.draw_circle(pymupdf.Point(q["cx"], q["cy"]) * derot, float(q["r"]), color=col, fill=fill,
                              width=w if col else 0)
         elif k == "rect":
             r = pymupdf.Rect(q["x"], q["y"], q["x"] + q["w"], q["y"] + q["h"]) * derot
-            page.draw_rect(r, color=col, fill=fill, width=w)
+            page.draw_rect(r, color=col, fill=fill, width=w, stroke_opacity=op, fill_opacity=op)
         elif k == "text":
             text = str(q.get("text", ""))
             if not text:
@@ -532,7 +663,7 @@ def dash_ints(a):
 
 
 # 「注釈として保存」で PDF 注釈にする種類（Acrobat・PDF-XChange で後から移動・修正・削除できる）
-NATIVE = {"text", "note", "rect", "ellipse", "line", "arrow", "ink", "highlight"}
+NATIVE = {"text", "note", "rect", "ellipse", "line", "arrow", "ink", "highlight", "tmark", "pshape"}
 
 
 def add_native(page, a, derot):
@@ -578,6 +709,38 @@ def add_native(page, a, derot):
         r = pymupdf.Rect(a["x"], a["y"], a["x"] + a["w"], a["y"] + a["h"]) * derot
         an = page.add_highlight_annot(r)
         an.set_colors(stroke=hex2rgb(a.get("color"), (1, 1, 0)))
+    elif t == "pshape":   # 周長・折れ線・多角形（PC、pc.js）：Polygon／PolyLine 注釈。周長は内容に測った値
+        pts = [pymupdf.Point(x, y) * derot for x, y in a["points"]]
+        kind = a.get("kind", "pgon")
+        an = page.add_polyline_annot(pts) if kind == "pline" else page.add_polygon_annot(pts)
+        an.set_colors(stroke=col, fill=hex2rgb(a["fill"]) if kind == "pgon" and a.get("fill") else None)
+        an.set_border(width=w)
+        sub = "vgn:pshape:" + kind + (":%g" % float(a["ratio"]) if kind == "perim" and a.get("ratio") else "")   # 周長は縮尺も残す
+        an.set_info(title="PDF編集ソフト", subject=sub, content=str(a.get("label", "")) if kind == "perim" else "")
+        if kind == "perim" and a.get("label"):   # 測った値は注釈の外観に入らないので、文字の注釈を添える
+            size = float(a.get("size", 9))
+            n = len(a["points"])
+            cx = sum(q[0] for q in a["points"]) / n
+            cy = sum(q[1] for q in a["points"]) / n
+            tw = text_width(a["label"], "gothic", size)
+            r = pymupdf.Rect(cx - tw / 2 - 2, cy - size * 0.75, cx + tw / 2 + 4, cy + size * 0.6) * derot
+            ft = page.add_freetext_annot(r, a["label"], fontsize=size, fontname="japan", text_color=col, rotate=page.rotation)
+            ft.set_info(title="PDF編集ソフト", subject="vgn:pshape:label")
+            ft.update()
+        an.update()
+        return an
+    elif t == "tmark":   # 文字の強調・下線・取消線（PC、pc.js）：行ごとの四角を QuadPoints に
+        rs = [pymupdf.Rect(x, y, x + w, y + h) * derot for x, y, w, h in a["q"]]
+        kind = a.get("kind", "hl")
+        add = {"hl": page.add_highlight_annot, "ul": page.add_underline_annot}.get(kind, page.add_strikeout_annot)
+        an = add(quads=[r.quad for r in rs])
+        an.set_colors(stroke=hex2rgb(a.get("color"), (1, 1, 0) if kind == "hl" else (1, 0, 0)))
+        if kind == "hl" and a.get("opacity") is not None:
+            an.set_opacity(float(a["opacity"]))
+        # 置換は内容に新しい文字（Acrobat の「テキストを置換」と同じく取消線の注釈に書く）
+        an.set_info(title="PDF編集ソフト", subject="vgn:tmark:" + kind, content=str(a.get("rep" if kind == "rp" else "text", "")))
+        an.update()
+        return an
     else:
         return
     pr = a.get("pr") if t == "ink" and a.get("pen") and not a.get("hl") else None
@@ -734,8 +897,23 @@ def group_flat(anns):
     return out
 
 
+def draw_pbg(page, a, derot):
+    """背景（PC）：ページ全体に乗算（/BM /Multiply）で色を重ねる。白い所だけ色が付き、文字・線・画像はそのまま見える。"""
+    sh = page.new_shape()
+    sh.draw_rect(page.rect * derot)
+    sh.finish(color=None, fill=hex2rgb(a.get("fill"), (1, 1, 1)), fill_opacity=0.99991)   # この不透明度の ExtGState を乗算に書き換える
+    sh.commit()
+    doc = page.parent
+    kind, val = doc.xref_get_key(page.xref, "Resources")
+    if kind == "xref":
+        doc.xref_set_key(int(val.split()[0]), "ExtGState/fitzca9999", "<</CA 1/ca 1/BM/Multiply>>")
+    else:
+        doc.xref_set_key(page.xref, "Resources/ExtGState/fitzca9999", "<</CA 1/ca 1/BM/Multiply>>")
+
+
 def apply_annotations(page, anns, native=False):
     derot = page.derotation_matrix
+    anns = [a for a in anns if a.get("type") != "plink"]   # リンク（PC）は全ページを入れた後に add_links で付ける
     anns = group_flat(anns)
     if native:
         for a in anns:
@@ -763,7 +941,12 @@ def apply_annotations(page, anns, native=False):
         page.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_PIXELS,
                               graphics=pymupdf.PDF_REDACT_LINE_ART_REMOVE_IF_TOUCHED)
     for a in anns:
+        if a["type"] == "pbg":
+            draw_pbg(page, a, derot)   # 背景（PC）：墨消しの後、ほかの書き込みの下に、乗算で中身の上へ重ねる
+    for a in anns:
         t = a["type"]
+        if t == "pbg":
+            continue
         if t == "flatgroup":
             draw_flat_group(page, a["items"], derot)
             continue
@@ -934,6 +1117,7 @@ def build_pdf(spec, path=None):
     for k, pg in enumerate(pages):
         if pg.get("ocr"):
             draw_ocr(out[k], pg["ocr"])
+    add_links(out, pages)
     if opts.get("paper") in PAPER:
         out = fit_paper(out, opts["paper"])
         RUN["tag"] = uuid.uuid4().hex[:6]  # 縮小前に埋め込んだフォントと名前を分ける
@@ -977,6 +1161,22 @@ def build_pdf(spec, path=None):
     return out.tobytes(**kw)
 
 
+def add_links(out, pages):
+    """リンク（PC の pc.js）：枠に URL かページ（tpi：書き出す PDF の中のページ番号、0 始まり）へのリンクを付ける。
+    リンクは PDF の注釈なので、平らに保存・注釈として保存のどちらでも付ける（枠の線は描かない）。"""
+    for k, pg in enumerate(pages):
+        for a in pg.get("annotations") or []:
+            if a.get("type") != "plink":
+                continue
+            page = out[k]
+            r = pymupdf.Rect(a["x"], a["y"], a["x"] + a["w"], a["y"] + a["h"]) * page.derotation_matrix
+            r.normalize()
+            if a.get("uri"):
+                page.insert_link({"kind": pymupdf.LINK_URI, "from": r, "uri": str(a["uri"])})
+            elif a.get("tpi") is not None and 0 <= int(a["tpi"]) < len(out):
+                page.insert_link({"kind": pymupdf.LINK_GOTO, "from": r, "page": int(a["tpi"]), "to": pymupdf.Point(0, 0), "zoom": 0})
+
+
 def add_image(data):
     pix = pymupdf.Pixmap(data)  # 形式チェック兼サイズ取得
     iid = uuid.uuid4().hex[:12]
@@ -1016,8 +1216,24 @@ def api_open(data, name):
     return json.dumps(add_source(_bytes(data), name), ensure_ascii=False)
 
 
-def api_open_path(path, name):
-    return json.dumps(add_source(None, name, path), ensure_ascii=False)
+def import_only(path, pc=False):
+    """注釈を書き込みに取り込むだけ（開いて表示するのは PDF.js、index.html の pjImportLater）。
+    取り込んだ注釈を外した PDF と、ページごとの書き込みを返す。この PDF は残さない（メモリを使わない）。"""
+    doc = pymupdf.open(path)
+    try:
+        pages = [import_annots(p, pc) if p.first_annot else [] for p in doc]
+        return pages, doc.tobytes(garbage=0)
+    finally:
+        doc.close()
+
+
+def api_import_only(path, pc=0):
+    pages, data = import_only(path, bool(pc))
+    return json.dumps(pages, ensure_ascii=False), data
+
+
+def api_open_path(path, name, pc=0):
+    return json.dumps(add_source(None, name, path, bool(pc)), ensure_ascii=False)
 
 
 def api_export_file(spec, path):
@@ -1060,6 +1276,281 @@ def api_render(q):
 
 def api_spans(q):
     return json.dumps(page_spans(json.loads(q)), ensure_ascii=False)
+
+
+def crop_pages(q):
+    """PC のトリミング（pc.js）：見た目座標の範囲 rect を CropBox にしたページを 1 つの PDF にまとめて返す。
+    ユーザーが足した回転（rot）はページの /Rotate に入れる（切り取った後のページは rot 0 で使う）。"""
+    out = pymupdf.open()
+    for it in q["items"]:
+        out.insert_pdf(SOURCES[it["src"]], from_page=int(it["index"]), to_page=int(it["index"]))
+        p = out[-1]
+        p.set_rotation((p.rotation + int(it.get("rot") or 0)) % 360)
+        x0, y0, x1, y1 = (float(v) for v in it["rect"])
+        r = pymupdf.Rect(x0, y0, x1, y1) * p.derotation_matrix   # 見た目 → 回転前（CropBox の左上が原点）
+        r.normalize()
+        cb = p.cropbox
+        r = pymupdf.Rect(r.x0 + cb.x0, r.y0 + cb.y0, r.x1 + cb.x0, r.y1 + cb.y0) & p.mediabox
+        if r.is_empty:
+            raise ValueError("切り取る範囲がページの外です")
+        p.set_cropbox(r)
+    return out.tobytes(garbage=1, deflate=True)
+
+
+def api_crop(q):
+    return crop_pages(json.loads(q))
+
+
+def summary_pdf(q):
+    """PC の「指摘一覧の PDF」「注釈の一覧の PDF」（pc.js）：A4 縦の表。列は No.・ページ・種類・内容・書いた人・状態。
+    文字は本体と同じ BIZ UDP ゴシック（fonts/、worker が先に読み込む）で、内容は列の幅で折り返す。"""
+    RUN["tag"] = uuid.uuid4().hex[:6]
+    tl = lambda t, sz: text_width(t, "gothic", sz)
+    W, H, M = 595.28, 841.89, 36
+    cols = q.get("cols") or [["No.", 34], ["頁", 30], ["種類", 64], ["内容", 0], ["書いた人", 62], ["状態", 46]]
+    fixed = sum(w for _, w in cols)
+    cols = [[n, w or (W - 2 * M - fixed)] for n, w in cols]
+    size, lh, pad = 9.0, 9.0 * 1.45, 4.0
+    out = pymupdf.open()
+
+    def wrap(text, width):
+        lines = []
+        for para in str(text).split(chr(10)):
+            cur = ""
+            for ch in para:
+                if cur and tl(cur + ch, size) > width:
+                    lines.append(cur)
+                    cur = ""
+                cur += ch
+            lines.append(cur)
+        return lines or [""]
+
+    page, y = None, 0.0
+
+    def new_page():
+        nonlocal page, y
+        page = out.new_page(width=W, height=H)
+        y = M
+        if out.page_count == 1:
+            page.insert_text((M, y + 14), str(q.get("title", "一覧")), fontsize=14, **page_font(page, "gothic"), color=(0.07, 0.09, 0.15))
+            page.insert_text((M, y + 30), str(q.get("sub", "")), fontsize=9, **page_font(page, "gothic"), color=(0.29, 0.33, 0.39))
+            y += 42
+        x = M
+        page.draw_rect(pymupdf.Rect(M, y, W - M, y + lh + 2 * pad), color=None, fill=(0.93, 0.95, 0.97))
+        for n, w in cols:
+            page.insert_text((x + pad, y + pad + size), n, fontsize=size, **page_font(page, "gothic"), color=(0.29, 0.33, 0.39))
+            x += w
+        y += lh + 2 * pad
+
+    new_page()
+    for r in q.get("rows", []):
+        cells = [wrap(v, w - 2 * pad) for v, (_, w) in zip(r["cells"], cols)]
+        h = max(len(c) for c in cells) * lh + 2 * pad
+        if y + h > H - M:
+            new_page()
+        x = M
+        col = (0.55, 0.58, 0.62) if r.get("done") else (0.07, 0.09, 0.15)
+        for c, (_, w) in zip(cells, cols):
+            for i, t in enumerate(c):
+                if t:
+                    page.insert_text((x + pad, y + pad + size + i * lh), t, fontsize=size, **page_font(page, "gothic"), color=col)
+            x += w
+        y += h
+        page.draw_line((M, y), (W - M, y), color=(0.82, 0.84, 0.86), width=0.5)
+    for i, pg in enumerate(out):   # ページ番号
+        t = "%d / %d" % (i + 1, out.page_count)
+        pg.insert_text((W - M - tl(t, 8), H - 18), t, fontsize=8, **page_font(pg, "gothic"), color=(0.29, 0.33, 0.39))
+    try:
+        out.subset_fonts()   # 使った文字だけ埋め込む（全部だと 3MB になる）
+    except Exception:
+        pass
+    return out.tobytes(garbage=3, deflate=True)
+
+
+def api_summary(q):
+    return summary_pdf(json.loads(q))
+
+
+# ---- XFDF（PC の pc.js）：注釈として保存した PDF の注釈 ⇔ XFDF ----
+XFDF_TAG = {pymupdf.PDF_ANNOT_SQUARE: "square", pymupdf.PDF_ANNOT_CIRCLE: "circle", pymupdf.PDF_ANNOT_LINE: "line",
+            pymupdf.PDF_ANNOT_INK: "ink", pymupdf.PDF_ANNOT_FREE_TEXT: "freetext", pymupdf.PDF_ANNOT_HIGHLIGHT: "highlight",
+            pymupdf.PDF_ANNOT_UNDERLINE: "underline", pymupdf.PDF_ANNOT_STRIKE_OUT: "strikeout",
+            pymupdf.PDF_ANNOT_POLYGON: "polygon", pymupdf.PDF_ANNOT_POLY_LINE: "polyline"}
+
+
+def _xe(s):
+    return str(s).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
+
+
+def _xp(p, m):
+    q = pymupdf.Point(p) * m
+    return "%.2f,%.2f" % (q.x, q.y)
+
+
+def xfdf_from_pdf(data, fname=""):
+    """PDF の注釈を XFDF（Adobe の注釈の書き出し形式）の文字列にする。座標は PDF の座標（左下が原点、回転前）。"""
+    doc = pymupdf.open(stream=data, filetype="pdf")
+    out = ['<?xml version="1.0" encoding="UTF-8"?>', '<xfdf xmlns="http://ns.adobe.com/xfdf/" xml:space="preserve">', "<annots>"]
+    for page in doc:
+        im = ~page.transformation_matrix   # PyMuPDF の座標 → PDF の座標
+        for a in page.annots():
+            tag = XFDF_TAG.get(a.type[0])
+            if not tag:
+                continue
+            r = a.rect * im
+            r.normalize()
+            info = a.info or {}
+            cs = a.colors or {}
+            at = {"page": page.number, "rect": "%.2f,%.2f,%.2f,%.2f" % (r.x0, r.y0, r.x1, r.y1),
+                  "name": info.get("id") or uuid.uuid4().hex, "title": info.get("title", ""), "subject": info.get("subject", "")}
+            if cs.get("stroke"):
+                at["color"] = _hex(cs["stroke"])
+            if cs.get("fill"):
+                at["interior-color"] = _hex(cs["fill"])
+            bw = (a.border or {}).get("width")
+            if bw and bw > 0:
+                at["width"] = "%g" % bw
+            if a.opacity is not None and 0 <= a.opacity < 1:
+                at["opacity"] = "%g" % a.opacity
+            child = ""
+            v = a.vertices or []
+            if tag in ("highlight", "underline", "strikeout"):
+                at["coords"] = ",".join(_xp(p, im) for p in v)
+            elif tag == "line" and len(v) >= 2:
+                at["start"] = _xp(v[0], im)
+                at["end"] = _xp(v[-1], im)
+                le = a.line_ends or (0, 0)
+                if le[1]:
+                    at["head"] = "None"
+                    at["tail"] = "OpenArrow"
+            elif tag in ("polygon", "polyline"):
+                child = "<vertices>%s</vertices>" % ";".join(_xp(p, im) for p in v)
+            elif tag == "ink":
+                child = "<inklist>%s</inklist>" % "".join("<gesture>%s</gesture>" % ";".join(_xp(p, im) for p in st) for st in v)
+            if tag == "freetext":
+                size, col = _da(doc, a.xref)
+                at["defaultappearance"] = "%.3f %.3f %.3f rg /Helv %g Tf" % (hex2rgb(col) + (size,))
+            if info.get("content"):
+                child += "<contents>%s</contents>" % _xe(info["content"])
+            attrs = " ".join('%s="%s"' % (k, _xe(val)) for k, val in at.items())
+            out.append("<%s %s>%s</%s>" % (tag, attrs, child, tag))
+    out.append("</annots>")
+    if fname:
+        out.append('<f href="%s"/>' % _xe(fname))
+    out.append("</xfdf>")
+    return "\n".join(out)
+
+
+def _xnum(s):
+    return [float(v) for v in re.split(r"[,;\s]+", (s or "").strip()) if v]
+
+
+def xfdf_to_anns(q):
+    """XFDF を読み、ページごとに書き込み（import_annots と同じ形）にする。q = {xml, pages:[{src, index, rot, w, h}]}。
+    ページの元を一時的に複製して注釈を付け、import_annots で取り込む（開くときと同じ変換）。"""
+    import xml.etree.ElementTree as ET
+    root = ET.fromstring(q["xml"].encode("utf-8"))
+    ns = lambda t: t.split("}")[-1]
+    ann_el = next((e for e in root.iter() if ns(e.tag) == "annots"), None)
+    if ann_el is None:
+        raise ValueError("XFDF に注釈（annots）がありません")
+    by_page, skipped = {}, {}
+    for e in ann_el:
+        by_page.setdefault(int(e.get("page", "0")), []).append(e)
+    res = {}
+    for pno, els in by_page.items():
+        if pno < 0 or pno >= len(q["pages"]):
+            skipped["ページの外"] = skipped.get("ページの外", 0) + len(els)
+            continue
+        pg = q["pages"][pno]
+        tmp = pymupdf.open()
+        if pg["src"] == "blank":
+            page = tmp.new_page(width=float(pg.get("w", 595)), height=float(pg.get("h", 842)))
+        else:
+            tmp.insert_pdf(SOURCES[pg["src"]], from_page=int(pg["index"]), to_page=int(pg["index"]), annots=False)
+            page = tmp[0]
+        page.set_rotation((page.rotation + int(pg.get("rot") or 0)) % 360)
+        tm = page.transformation_matrix   # PDF の座標 → PyMuPDF の座標
+
+        def P(x, y):
+            return pymupdf.Point(x, y) * tm
+
+        for e in els:
+            tag = ns(e.tag)
+            try:
+                rr = _xnum(e.get("rect"))
+                rect = pymupdf.Rect(P(rr[0], rr[1]), P(rr[2], rr[3])) if len(rr) == 4 else None
+                if rect:
+                    rect.normalize()
+                col = hex2rgb(e.get("color"), (1, 0, 0))
+                fill = hex2rgb(e.get("interior-color")) if e.get("interior-color") else None
+                w = float(e.get("width") or 1)
+                cont = "".join((c.text or "") for c in e if ns(c.tag) == "contents")
+                if tag in ("square", "circle"):
+                    a = page.add_rect_annot(rect) if tag == "square" else page.add_circle_annot(rect)
+                    a.set_colors(stroke=col, fill=fill)
+                    a.set_border(width=w)
+                elif tag == "line":
+                    a = page.add_line_annot(P(*_xnum(e.get("start"))), P(*_xnum(e.get("end"))))
+                    if e.get("tail", "None") != "None" or e.get("head", "None") != "None":
+                        a.set_line_ends(pymupdf.PDF_ANNOT_LE_NONE, pymupdf.PDF_ANNOT_LE_OPEN_ARROW)
+                    a.set_colors(stroke=col)
+                    a.set_border(width=w)
+                elif tag == "ink":
+                    gs = []
+                    for g in e.iter():
+                        if ns(g.tag) == "gesture":
+                            n = _xnum(g.text)
+                            gs.append([tuple(P(n[i], n[i + 1])) for i in range(0, len(n) - 1, 2)])
+                    a = page.add_ink_annot([g for g in gs if len(g) >= 2])
+                    a.set_colors(stroke=col)
+                    a.set_border(width=w)
+                elif tag in ("highlight", "underline", "strikeout"):
+                    n = _xnum(e.get("coords"))
+                    quads = [pymupdf.Quad(P(n[i], n[i + 1]), P(n[i + 2], n[i + 3]), P(n[i + 4], n[i + 5]), P(n[i + 6], n[i + 7]))
+                             for i in range(0, len(n) - 7, 8)]
+                    add = {"highlight": page.add_highlight_annot, "underline": page.add_underline_annot}.get(tag, page.add_strikeout_annot)
+                    a = add(quads=quads)
+                    a.set_colors(stroke=col)
+                elif tag in ("polygon", "polyline"):
+                    n = _xnum("".join((c.text or "") for c in e if ns(c.tag) == "vertices"))
+                    pts = [P(n[i], n[i + 1]) for i in range(0, len(n) - 1, 2)]
+                    a = page.add_polygon_annot(pts) if tag == "polygon" else page.add_polyline_annot(pts)
+                    a.set_colors(stroke=col, fill=fill)
+                    a.set_border(width=w)
+                elif tag == "freetext":
+                    da = e.get("defaultappearance", "")
+                    m = re.search(r"([\d.]+)\s+Tf", da)
+                    size = float(m.group(1)) if m else 12
+                    m = re.search(r"([\d.]+)\s+([\d.]+)\s+([\d.]+)\s+rg", da)
+                    tc = tuple(float(x) for x in m.groups()) if m else (0, 0, 0)
+                    a = page.add_freetext_annot(rect, cont, fontsize=size, fontname="japan", text_color=tc, rotate=page.rotation)
+                else:
+                    skipped[tag] = skipped.get(tag, 0) + 1
+                    continue
+                if e.get("opacity"):
+                    a.set_opacity(float(e.get("opacity")))
+                a.set_info(title=e.get("title", ""), subject=e.get("subject", ""), content=cont)
+                a.update()
+                if tag in ("square", "circle") and len(rr) == 4:   # XFDF の rect は線の太さ込み。付け直すと太るので /Rect を XFDF のとおりに戻す
+                    page.parent.xref_set_key(a.xref, "Rect", "[%g %g %g %g]" % (min(rr[0], rr[2]), min(rr[1], rr[3]), max(rr[0], rr[2]), max(rr[1], rr[3])))
+            except Exception as ex:   # 読めない 1 件は飛ばして数える
+                k = tag + "（" + type(ex).__name__ + "）"
+                skipped[k] = skipped.get(k, 0) + 1
+        res[pno] = import_annots(page, True)   # XFDF の読み込みは PC（pc.js）だけ
+    return {"pages": {str(k): v for k, v in res.items()}, "skipped": skipped}
+
+
+def api_xfdf_out(data, fname):
+    return xfdf_from_pdf(_bytes(data), fname)
+
+
+def api_xfdf_in(q):
+    return json.dumps(xfdf_to_anns(json.loads(q)), ensure_ascii=False)
+
+
+def api_chars(q):
+    return json.dumps(page_chars(json.loads(q)), ensure_ascii=False)
 
 
 def api_fonts(spec):

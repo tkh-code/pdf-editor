@@ -79,6 +79,9 @@ def _short(x, n=300):
 
 
 async def goto_app(pg, q=''):
+    extra = os.environ.get('NB_QUERY', '')   # 例 NB_QUERY=pc=0：pc.js あり・なしの見比べ
+    if extra:
+        q = (q + '&' if q else '?') + extra
     await pg.goto(URL + 'index.html' + q)
     await pg.wait_for_function("typeof S!=='undefined' && typeof exportPDF==='function' && typeof setZoom==='function'", timeout=60000)
     await pg.wait_for_timeout(1500)
@@ -107,6 +110,8 @@ async def open_pdf(pg, path, n=None, timeout=120000, settle=1200):
     if n:
         cond += f' && S.pages.length==={n}'
     await pg.wait_for_function(cond, timeout=timeout)
+    # v1.0.105：注釈のある PDF は PDF.js で先に出し、注釈の取り込みは後から（PJ_PENDING が 0 になるまで待つ）
+    await pg.wait_for_function("!(window.PJ_PENDING > 0)", timeout=timeout)
     await pg.wait_for_timeout(settle)
 
 

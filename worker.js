@@ -7,7 +7,7 @@ importScripts(PYODIDE + 'pyodide.js');
 const base = new URL('./', self.location.href).href;
 const loadedFonts = new Set();
 const srcFiles = {};   // 読み込んだファイルの仮想パス（閉じるときに消す）
-let core, nFile = 0;
+let core, nFile = 0, grayMod = null;
 
 const ready = (async () => {
   const py = await loadPyodide({indexURL: PYODIDE});
@@ -35,20 +35,35 @@ function toBytes(b){ const u = b.toJs(); b.destroy(); return u; }
 const handlers = {
   // ファイルは仮想ファイル（ブラウザ側のメモリ）に置いて開く。Python 側に丸ごと複製しないので
   // 1GB を超える計算書でも開いて保存できる。
-  async open({file, data, name}){
+  async open({file, data, name, pc}){
     if (file) data = new Uint8Array(await file.arrayBuffer());
     const ext = (name.match(/\.[A-Za-z0-9]+$/) || ['.pdf'])[0].toLowerCase();
     const path = `/in/f${++nFile}${ext}`;
     core.py.FS.writeFile(path, data, {canOwn: true});
     try {
-      const info = JSON.parse(core.api_open_path(path, name));
+      const info = JSON.parse(core.api_open_path(path, name, pc ? 1 : 0));   // pc：PC の書き込みも取り込む印（v1.0.105）
       srcFiles[info.id] = path;
       return info;
     } catch (err){ try { core.py.FS.unlink(path); } catch(e){} throw err; }
   },
+  // 注釈を書き込みに取り込むだけ（表示は PDF.js で先に出す。index.html の pjImportLater）
+  async importOnly({file, pc}){
+    const path = `/in/imp${++nFile}.pdf`;
+    core.py.FS.writeFile(path, new Uint8Array(await file.arrayBuffer()), {canOwn: true});
+    try {
+      const r = core.api_import_only(path, pc ? 1 : 0), js = r.get(0), b = r.get(1); r.destroy();
+      const data = b.toJs(); b.destroy();
+      return {pages: JSON.parse(js), data};
+    } finally { try { core.py.FS.unlink(path); } catch(e){} }
+  },
   async image({data}){ return JSON.parse(core.api_image(data)); },
   async render(q){ return toBytes(core.api_render(JSON.stringify(q))); },
   async spans(q){ return JSON.parse(core.api_spans(JSON.stringify(q))); },
+  async summary(q){ await ensureFonts(['BIZUDPGothic-Regular.ttf']); return toBytes(core.api_summary(JSON.stringify(q))); },   // PC の一覧の PDF（pc.js）
+  async xfdfOut({data, name}){ return core.api_xfdf_out(data, name || ''); },   // PC の XFDF（pc.js）
+  async xfdfIn(q){ return JSON.parse(core.api_xfdf_in(JSON.stringify(q))); },
+  async crop(q){ return toBytes(core.api_crop(JSON.stringify(q))); },   // PC のトリミング（pc.js）
+  async chars(q){ return JSON.parse(core.api_chars(JSON.stringify(q))); },   // PC の文字の選択（pc.js）
   async search(q){ return JSON.parse(core.api_search(JSON.stringify(q))); },
   async textin(q){ return core.api_textin(JSON.stringify(q)); },
   async hastext(q){ return JSON.parse(core.api_hastext(JSON.stringify(q))); },
@@ -60,6 +75,22 @@ const handlers = {
     const data = core.py.FS.readFile(path);
     core.py.FS.unlink(path);
     return data;
+  },
+  // PC のグレースケールで保存（pc.js）：平らにした PDF を作る→灰色にする（pdfgray.py、初めて使うときだけ読む）を 1 回の呼び出しで
+  async gray(spec){
+    const s = JSON.stringify(spec);
+    await ensureFonts(JSON.parse(core.api_fonts(s)));
+    if (!grayMod){
+      const src = await (await fetch(base + 'pdfgray.py?' + Date.now(), {cache: 'no-store'})).text();
+      core.py.FS.writeFile('/home/pyodide/pdfgray.py', src);
+      grayMod = core.py.pyimport('pdfgray');
+    }
+    const path = `/out/g${Date.now()}.pdf`;
+    core.api_export_file(s, path);
+    try {
+      const info = JSON.parse(grayMod.gray_file(path));
+      return {data: core.py.FS.readFile(path), info};
+    } finally { try { core.py.FS.unlink(path); } catch(e){} }
   },
   async raster(q){ return toBytes(core.api_raster(JSON.stringify(q))); },
   async text({src}){ return core.api_text(src); },

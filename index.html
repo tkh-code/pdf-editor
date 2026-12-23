@@ -2,13 +2,13 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<script>if (/[?&]debug=1(&|$)/.test(location.search)) document.write('<script src="debug.js?v=20261221a"><\/script>');</script>
+<script>if (/[?&]debug=1(&|$)/.test(location.search)) document.write('<script src="debug.js?v=20261223a"><\/script>');</script>
 <title>very goodnote — PDF 書き込み・PC と iPad で同時編集</title>
 <link rel="icon" href="favicon.ico?v=pp2"><link rel="apple-touch-icon" href="icon_192.png?v=pp2">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="very goodnote"><meta name="apple-mobile-web-app-status-bar-style" content="default"><meta name="theme-color" content="#ffffff">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="notebook.css?v=20261221a">
+<link rel="stylesheet" href="notebook.css?v=20261223a">
 <style>
 @font-face{font-family:"PE Gothic";src:url(fonts/BIZUDPGothic-Regular.ttf) format("truetype");font-weight:400;font-display:swap}
 @font-face{font-family:"PE Gothic";src:url(fonts/BIZUDPGothic-Bold.ttf) format("truetype");font-weight:700;font-display:swap}
@@ -191,7 +191,7 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
 #dwSetup summary{cursor:pointer;color:var(--sel)}
 #dwSetup ol{margin:6px 0 0;padding-left:20px;line-height:1.7}
 </style>
-<link rel="stylesheet" href="app.css?v=20261221a">
+<link rel="stylesheet" href="app.css?v=20261223a">
 </head>
 <body>
 <div id="app">
@@ -434,8 +434,8 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
 
 <script>
 'use strict';
-const APP_VER = '20261221a';
-const APP_INFO = {ver:'v1.0.104', date:'2026-12-21 18:00'};   // 公開のたびにバージョンと更新日時を上げる
+const APP_VER = '20261223a';
+const APP_INFO = {ver:'v1.0.105', date:'2026-12-23 12:00'};   // 公開のたびにバージョンと更新日時を上げる
 // ボタン・パネルの大きさ（端末ごと）。PC は既定で少し小さく
 (function(){ const def = matchMedia('(pointer:coarse)').matches ? '1' : '0.85';
   const set = v => { document.documentElement.style.setProperty('--ui', v); try{ localStorage.setItem('margin.ui', v); }catch(e){} };
@@ -514,6 +514,10 @@ function wcall(cmd, args, transfer){
 }
 const PJ = {lib:null, src:new Map(), n:0};
 const PJ_IMPORT = new Set(['FreeText', 'Square', 'Circle', 'Line', 'Ink', 'Highlight']);   // 開くときに書き込みとして取り込む注釈（pdfcore.py IMPORT_TYPES）
+// PC で保存した文字の強調・下線・取消線・周長・折れ線・多角形（v1.0.105）：PC（pc.js を読む端末）で、このソフトが書いた注釈（題が「PDF編集ソフト」）だけ取り込む。
+// 外部（Acrobat・Bluebeam など）の下線・取消線・多角形・折れ線は、今までどおり PDF の注釈のまま残す（pdfcore.py import_annots も subject が vgn: のものだけ）
+const PJ_IMPORT_PC = new Set(['Underline', 'StrikeOut', 'Polygon', 'PolyLine']);
+const pjImp = a => PJ_IMPORT.has(a.subtype) || (!!window.VGN_PC && PJ_IMPORT_PC.has(a.subtype) && ((a.titleObj && a.titleObj.str) || a.title) === 'PDF編集ソフト');
 function pjLoad(){
   return PJ.lib || (PJ.lib = new Promise((res, rej) => {
     const s = document.createElement('script'); s.src = 'lib/pdfjs/pdf.min.js';
@@ -524,7 +528,7 @@ function pjLoad(){
 }
 addEventListener('load', () => setTimeout(() => pjLoad().catch(() => {}), 200));   // 一覧を出したあとに読む（開くときは待って読む）
 // PDF.js で開く。取り込む注釈がある・パスワード付き・大きすぎるなどは null（Python で開く）
-async function pjOpen({file, data, name, keep}){
+async function pjOpen({file, data, name, keep, swapped}){
   const blob = file || new Blob([data]);
   if (blob.size > 400e6) return null;
   const head = new Uint8Array(await blob.slice(0, 1024).arrayBuffer());
@@ -540,14 +544,48 @@ async function pjOpen({file, data, name, keep}){
     for (let i = 1; i <= doc.numPages; i++){
       const p = await doc.getPage(i), v = p.getViewport({scale:1});
       const an = await p.getAnnotations({intent:'display'});
-      if (an.some(a => PJ_IMPORT.has(a.subtype))){ if (!keep){ doc.destroy(); return null; } imp = true; }
+      if (an.some(pjImp)){ if (!keep && !window.VGN_PC){ doc.destroy(); return null; } imp = true; }   // v1.0.105：PC は取り込む注釈があっても PDF.js で先に出し、取り込みは後から（pjImportLater）。iPad など（PC の判定が偽）は今までどおり Python で開く（大きな PDF でメモリが 1.7 倍になったため）
       pages.push({src:sid, index:i - 1, w:v.width, h:v.height, rot:p.rotate});
     }
   } catch(e){ doc.destroy(); return null; }
   await pjToc(doc, pages).catch(() => {});
   // 保存したデータを開き直すとき（keep）は書き込みが中身に入っているので、取り込み済みの注釈は表示しない
-  PJ.src.set(sid, {doc, blob, name, py:null, annMode:imp ? L.AnnotationMode.DISABLE : L.AnnotationMode.ENABLE});
-  return {id:sid, name, pages};
+  // 保存したデータを開き直すとき（keep）は取り込み済みなので注釈を出さない。そうでなければ取り込みが届くまで注釈の見た目を出しておく
+  // swapped：取り込んだ注釈を外した PDF（pjImportLater）。残っているのは取り込まなかった注釈（外部の下線・多角形など）なので出す（v1.0.105）
+  PJ.src.set(sid, {doc, blob, name, py:null, annMode:imp && keep && !swapped ? L.AnnotationMode.DISABLE : L.AnnotationMode.ENABLE});
+  return imp && !keep ? {id:sid, name, pages, later:true} : {id:sid, name, pages};
+}
+// 注釈を後から書き込みに取り込む（v1.0.105）：前は取り込む注釈のある PDF を Python で開いていたので、Python の読み込みを
+// 待って 1 ページ目まで iPad で 14 秒かかった。いまは PDF.js で先に出し（注釈は見た目だけ）、後ろで Python が注釈を書き込みにして、
+// 注釈を外した PDF に差し替える（PJ_PENDING が 0 になったら終わり）
+window.PJ_PENDING = 0;
+async function pjImportLater(sid){
+  window.PJ_PENDING++;
+  try {
+    const o = PJ.src.get(sid); if (!o) return;
+    const r = await wcall('importOnly', {file:o.blob, pc:window.VGN_PC ? 1 : 0});
+    // ページがまだ S.pages に入っていなければ少し待つ（開く処理の途中）
+    for (let i = 0; i < 100 && !S.pages.some(p => p.src === sid); i++) await new Promise(res => setTimeout(res, 100));
+    const mine = S.pages.filter(p => p.src === sid); if (!mine.length) return;   // もう閉じた
+    const f = new File([r.data], o.name || 'document.pdf', {type:'application/pdf'});
+    const info = await pjOpen({file:f, name:o.name, keep:true, swapped:true});
+    if (!info) return;
+    const AS = window.NBX && NBX.AS, old = AS && AS.files.get(sid);
+    if (AS) AS.files.set(info.id, {key:'file:' + Date.now().toString(36) + '_' + info.id, k:0, name:o.name, blob:f});
+    let n = 0;
+    S.pages.forEach(p => {
+      if (p.src !== sid) return;
+      p.src = info.id;
+      (r.pages[p.index ?? 0] || []).forEach(a => { p.anns.push({...a, id:nid()}); n++; });
+    });
+    if (old && AS && !S.pages.some(p => p.src === sid)) AS.files.delete(sid);
+    // 差し替える前の PDF は手放す（v1.0.105：大きな PDF では、前の PDF と差し替えた PDF を両方持ち、メモリが 1.4 倍ほどになっていた）
+    if (!S.pages.some(p => p.src === sid)){ const o0 = PJ.src.get(sid); PJ.src.delete(sid); try { o0 && o0.doc.destroy(); } catch(e){} picTrim(); }
+    renderAll();
+    try { NBX.LIB.autosave && NBX.LIB.autosave(true); } catch(e){}   // 差し替えた PDF と取り込んだ書き込みを端末に残す
+    if (n && window.VGN_PC) toast(`PDF の注釈 ${n} 件を書き込みとして取り込みました`, 2500);   // トーストは PC だけ（iPad の画面は変えない）
+  } catch(e){ console.warn('注釈の取り込み', e); }
+  finally { window.PJ_PENDING--; }
 }
 // PDF にもとから入っている目次（しおり）を、ページごとの p.toc に分けて持つ（v1.0.92）
 async function pjToc(doc, pages){
@@ -611,7 +649,7 @@ async function pjSwap(args){
   return rep(args);
 }
 async function call(cmd, args, transfer){
-  if (cmd === 'open'){ const r = await pjOpen(args).catch(() => null); if (r) return r; const {keep, ...a} = args; return wcall('open', a, transfer); }
+  if (cmd === 'open'){ const r = await pjOpen(args).catch(() => null); if (r){ if (r.later) pjImportLater(r.id); return r; } const {keep, ...a} = args; return wcall('open', {...a, pc:window.VGN_PC ? 1 : 0}, transfer); }
   if (cmd === 'render' && !args.py && (args.src === 'blank' || PJ.src.has(args.src))) return pjRender(args);   // py:1 は寸法どおりの画像が要るとき（文字認識・見比べ）
   if (cmd === 'close' && PJ.src.has(args.src)){
     const o = PJ.src.get(args.src); PJ.src.delete(args.src); try { o.doc.destroy(); } catch(e){}
@@ -1337,9 +1375,11 @@ function arrowHead(a){
 function layerLazy(el){ if (el._near) return false; el._ldirty = true; return true; }
 // 書き込み 1 つの要素を作る（renderLayer と、書き足した 1 本だけを足す近道で使う）
 function annEl(p, a, z, ik){
+  if (a.pc && window.PCX) PCX.fresh(a);   // PC だけの書き込み（pc.js）：形を作り直す
   const b = annBox(a);
   const d = document.createElement('div');
   d.className = 'ann ' + a.type + (S.sel && S.sel.aid === a.id ? ' sel' : '');
+  if (a.pc && !window.PCX) d.style.pointerEvents = 'none';   // PC で入れた新しい種類は、pc.js の無い端末（iPad）では表示だけ
   d.dataset.aid = a.id; d.dataset.pid = p.id;
   if (a.by){ d.title = '書いた人：' + a.by; if (S.byColor) d.style.filter = `drop-shadow(0 0 1.5px ${authorColor(a.by)}) drop-shadow(0 0 1.5px ${authorColor(a.by)})`; }
   Object.assign(d.style, {left:b.x*z+'px', top:b.y*z+'px', width:b.w*z+'px', height:b.h*z+'px'});
@@ -1357,6 +1397,7 @@ function annEl(p, a, z, ik){
       Object.assign(d.style, {borderColor:a.color, borderWidth:Math.max(1,1.5*z)+'px', borderRadius:3*z+'px'});
       d.appendChild(t); break;
     }
+    case 'pbg': { const [W, H] = vis(p); Object.assign(d.style, {left:'0', top:'0', width:W*z+'px', height:H*z+'px', background:a.fill || '#fff'}); break; }   // 背景（PC）：いつもページ全体
     case 'whiteout': d.style.background = a.fill || '#fff'; break;
     case 'redact': d.style.background = a.fill || '#000'; break;
     case 'note': {
@@ -1409,6 +1450,7 @@ function annEl(p, a, z, ik){
       Object.assign(d.style, {border:`${a.width*z}px solid ${a.color}`, background:a.fill || 'transparent', borderRadius: a.type==='ellipse' ? '50%' : '0'});
       break;
     case 'image': { const im = new Image(); im.src = imageURLs[a.img] || ''; d.appendChild(im); break; }
+    default: if (a.prims) d.innerHTML = `<svg viewBox="${b.x} ${b.y} ${b.w} ${b.h}" preserveAspectRatio="none">${primsSVG(a.prims)}</svg>`; break;
     case 'line': case 'arrow': case 'ink': {
       let inner;
       if (a.type === 'ink'){ inner = inkSVG(a); if (a.hl && !a.stack) d.classList.add('hlflat'); }
@@ -1427,7 +1469,7 @@ function annEl(p, a, z, ik){
     } else if (a.type === 'line' || a.type === 'arrow' || a.type === 'dim'){
       for (const k of ['1','2']){ const h = document.createElement('div'); h.className = 'h pt'; h.dataset.h = 'p'+k;
         h.style.left = (a['x'+k]-b.x)*z+'px'; h.style.top = (a['y'+k]-b.y)*z+'px'; d.appendChild(h); }
-    } else if (!['text','edittext','ink','note','area','angle','issue'].includes(a.type)){
+    } else if (!a.pc && !['text','edittext','ink','note','area','angle','issue'].includes(a.type)){
       const h = document.createElement('div'); h.className = 'h se'; h.dataset.h = 'se'; d.appendChild(h);
     }
   }
@@ -1779,6 +1821,16 @@ function primsOf(a){
     P.push({k:'text', x: inf.lx, y: inf.ly, text: fmtDeg(inf.deg), size: a.size || 9, color: a.color, font: 'gothic', anchor: 'middle'});
   }
   return P;
+}
+function primsSVG(P){
+  return P.map(q => {
+    const st = `stroke="${q.color || 'none'}" stroke-width="${q.width || 1}" fill="${q.fill || 'none'}"${q.opacity != null ? ` opacity="${q.opacity}"` : ''}`;
+    if (q.k === 'poly') return `<polyline points="${ptsAttr(q.pts)}" ${st} stroke-linecap="round" stroke-linejoin="round"${q.close ? ' data-c="1"' : ''}/>`.replace('<polyline', q.close ? '<polygon' : '<polyline');
+    if (q.k === 'rect') return `<rect x="${q.x}" y="${q.y}" width="${q.w}" height="${q.h}" ${st}/>`;
+    if (q.k === 'circle') return `<circle cx="${q.cx}" cy="${q.cy}" r="${q.r}" ${st}/>`;
+    if (q.k === 'text'){ const f = FONTS[q.font] || FONTS.gothic; return `<text x="${q.x}" y="${q.y}" font-size="${q.size}" fill="${q.color}" font-family="${f.css.replace(/"/g, "'")}" font-weight="${f.weight}"${q.anchor === 'middle' ? ' text-anchor="middle"' : ''}>${String(q.text).replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'})[c])}</text>`; }
+    return '';
+  }).join('');
 }
 const fmtDeg = v => v.toFixed(1) + '°';
 const PRIM_TYPES = new Set(['cloud', 'callout', 'issue', 'angle']);
@@ -2796,6 +2848,7 @@ async function exportSpec(pages, opts){
       if (a.type === 'text' || a.type === 'note'){ const m = measureText(a.text || ' ', a.font, a.size); o.bw = m.w; o.bh = m.h; }
       if (a.type === 'dim' || a.type === 'area'){ const lb = measureLabel(a); o.label = lb.text; o.lx = lb.x; o.ly = lb.y; }
       if (PRIM_TYPES.has(a.type)) o.prims = primsOf(a);
+      else if (a.pc && window.PCX) PCX.fresh(o);
       return o;
     })})), options: opts};
 }
@@ -3459,16 +3512,36 @@ setTool('select'); updateButtons();
 
 setTimeout(() => fontReady('gothic'), 3000);   // 4.5MB あるので、起動の邪魔をしないよう後で読む（使う直前にも読む）
 </script>
-<script src="notebook.js?v=20261221a"></script>
-<script src="sync.js?v=20261221a"></script>
-<script src="support.js?v=20261221a"></script>
-<script src="extras.js?v=20261221a"></script>
-<script src="cloud.js?v=20261221a"></script>
-<script src="bake.js?v=20261221a"></script>
-<script src="detail.js?v=20261221a"></script>
-<script src="pgview.js?v=20261221a"></script>
-<script src="toolbox.js?v=20261221a"></script>
-<script>if (window.VGN_HOST >= 2 && window.chrome && chrome.webview) document.write('<script src="winapp.js?v=20261221a"><\/script>');   // Windows アプリ（exe 2 版以降）とのつなぎ
+<script src="notebook.js?v=20261223a"></script>
+<script src="sync.js?v=20261223a"></script>
+<script src="support.js?v=20261223a"></script>
+<script src="extras.js?v=20261223a"></script>
+<script src="cloud.js?v=20261223a"></script>
+<script src="bake.js?v=20261223a"></script>
+<script src="detail.js?v=20261223a"></script>
+<script src="pgview.js?v=20261223a"></script>
+<script src="toolbox.js?v=20261223a"></script>
+<script>/* PC だけの機能（pc.js）：PC と判定したとき、または「メニュー＞表示＞PC の機能」を入にしたときだけ読み込む。iPad では読み込まない */
+(function(){
+  var K = 'vgn.pcmode', m = 'auto'; try { m = localStorage.getItem(K) || 'auto'; } catch(e){}
+  var q = location.search.match(/[?&]pc=([01])(&|$)/); if (q) m = q[1] === '1' ? 'on' : 'off';
+  var ua = navigator.userAgent, touchOnly = /iPad|iPhone|iPod|Android/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1) || matchMedia('(pointer: coarse)').matches;
+  window.VGN_PC = m === 'on' || (m === 'auto' && !touchOnly);
+  // 起動（1 ページ目が出るまで）の重さを変えないよう、読み込みが終わってから足す
+  if (window.VGN_PC){ var go = function(){ var s = document.createElement('script'); s.src = 'pc.js?v=20261223a'; document.head.appendChild(s); };
+    if (document.readyState === 'complete') setTimeout(go, 0); else addEventListener('load', function(){ setTimeout(go, 0); }); }
+  if (touchOnly && m === 'auto' && !q) return;   // iPad など：メニューに「PC の機能」を足さない（?pc=1・入・切にしたときだけ出す。v1.0.105）
+  var sec = document.querySelector('#moreMenu #bPanels'); sec = sec && sec.parentNode; if (!sec) return;
+  var b = document.createElement('button'); b.className = 'tb'; b.id = 'bPcMode'; b.type = 'button';
+  var NAME = {auto:'自動', on:'入', off:'切'}, NEXT = {auto:'on', on:'off', off:'auto'};
+  var show = function(){ b.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M8 20h8M12 16v4"/></svg><span class="lbl">PC の機能：' + NAME[m] + (m === 'auto' ? (window.VGN_PC ? '（入）' : '（切）') : '') + '</span>'; };
+  b.title = 'PDF 編集の道具（PC 向け）を出すか。自動：マウスの PC では入、iPad では切。押すたびに 自動→入→切';
+  b.onclick = function(){ m = NEXT[m]; try { localStorage.setItem(K, m); } catch(e){} show();
+    var on = m === 'on' || (m === 'auto' && !touchOnly);
+    if (on !== !!window.VGN_PC) toast((on ? 'PC の機能を入れます' : 'PC の機能を外します') + '。開き直すと切り替わります', 4000); };
+  show(); sec.appendChild(b);
+})();</script>
+<script>if (window.VGN_HOST >= 2 && window.chrome && chrome.webview) document.write('<script src="winapp.js?v=20261223a"><\/script>');   // Windows アプリ（exe 2 版以降）とのつなぎ
 // 古い Windows アプリ（exe 1 版：自分では新しくならない）には、1 日 1 回だけ入れ直しの案内を出す
 else if (window.chrome && chrome.webview && !window.VGN_HOST && window === top) setTimeout(() => { try {
   const k = 'vgn.oldexe.' + new Date().toISOString().slice(0, 10); if (localStorage.getItem(k)) return; localStorage.setItem(k, '1');
