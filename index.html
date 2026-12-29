@@ -2,13 +2,13 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<script>if (/[?&]debug=1(&|$)/.test(location.search)) document.write('<script src="debug.js?v=20261223c"><\/script>');</script>
+<script>if (/[?&]debug=1(&|$)/.test(location.search)) document.write('<script src="debug.js?v=20261223d"><\/script>');</script>
 <title>very goodnote — PDF 書き込み・PC と iPad で同時編集</title>
 <link rel="icon" href="favicon.ico?v=pp2"><link rel="apple-touch-icon" href="icon_192.png?v=pp2">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="very goodnote"><meta name="apple-mobile-web-app-status-bar-style" content="default"><meta name="theme-color" content="#ffffff">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="notebook.css?v=20261223c">
+<link rel="stylesheet" href="notebook.css?v=20261223d">
 <style>
 @font-face{font-family:"PE Gothic";src:url(fonts/BIZUDPGothic-Regular.ttf) format("truetype");font-weight:400;font-display:swap}
 @font-face{font-family:"PE Gothic";src:url(fonts/BIZUDPGothic-Bold.ttf) format("truetype");font-weight:700;font-display:swap}
@@ -191,7 +191,7 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
 #dwSetup summary{cursor:pointer;color:var(--sel)}
 #dwSetup ol{margin:6px 0 0;padding-left:20px;line-height:1.7}
 </style>
-<link rel="stylesheet" href="app.css?v=20261223c">
+<link rel="stylesheet" href="app.css?v=20261223d">
 </head>
 <body>
 <div id="app">
@@ -434,8 +434,8 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
 
 <script>
 'use strict';
-const APP_VER = '20261223c';
-const APP_INFO = {ver:'v1.0.107', date:'2026-12-23 21:00'};   // 公開のたびにバージョンと更新日時を上げる
+const APP_VER = '20261223d';
+const APP_INFO = {ver:'v1.0.108', date:'2026-12-23 22:00'};   // 公開のたびにバージョンと更新日時を上げる
 // ボタン・パネルの大きさ（端末ごと）。PC は既定で少し小さく
 (function(){ const def = matchMedia('(pointer:coarse)').matches ? '1' : '0.85';
   const set = v => { document.documentElement.style.setProperty('--ui', v); try{ localStorage.setItem('margin.ui', v); }catch(e){} };
@@ -757,12 +757,19 @@ function picPreview(key, cv){
   if (PZ_ON){ pvTrim(false); return; }   // ?pz=1：作り置きから先に押し出す
   while (PIC.pvPx > PV_CAP && PIC.pv.size){ const [k0, c0] = PIC.pv.entries().next().value; PIC.pv.delete(k0); PIC.pvPx -= c0.width * c0.height; if (!c0.isConnected) c0.width = c0.height = 0; }
 }
-// ---- 小さな絵の作り置き（v1.0.106、?pz=1 のときだけ。既定は切る）----
+// ---- 小さな絵の作り置き（v1.0.106。v1.0.108 から PC と判定しない端末（iPad など）は既定で入れる。PC は既定で切る。?pz=0 で切る・?pz=1 で入れる）----
 // 速く送ると、一度も描いていないページは本描き（最大 1,200 万画素）が終わるまで白かった（30ms おきの送りで白いコマ約 20）。
 // 手が止まっている間に、全ページの小さな絵（25 万画素、下絵と同じ大きさ）を描いて JPEG の Blob にして持っておき（PIC.pz）、
 // 送っている向きのものを先に canvas に戻して下絵の置き場に入れる（_tmp の印。置き場の上限の中で、作り置きから先に押し出す）。
 // 描くのは本描きと別の道（pzRender、renderTask を持つ）で 1 件ずつ。操作・本描きの依頼が来たら止めて譲る。1 枚ごとに描いた時間だけ休む
-const PZ_ON = /[?&]pz=1(&|$)/.test(location.search);
+// PC と判定するか（下の pc.js を読み込むかと同じ決め方。localStorage の vgn.pcmode・?pc=、タッチだけの端末か）
+function vgnPcJudge(){
+  var m = 'auto'; try { m = localStorage.getItem('vgn.pcmode') || 'auto'; } catch(e){}
+  var q = location.search.match(/[?&]pc=([01])(&|$)/); if (q) m = q[1] === '1' ? 'on' : 'off';
+  var ua = navigator.userAgent, touchOnly = /iPad|iPhone|iPod|Android/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1) || matchMedia('(pointer: coarse)').matches;
+  return {m: m, q: q, touchOnly: touchOnly, pc: m === 'on' || (m === 'auto' && !touchOnly)};
+}
+const PZ_ON = /[?&]pz=1(&|$)/.test(location.search) || (!/[?&]pz=0(&|$)/.test(location.search) && !vgnPcJudge().pc);
 const PZ_CAP = PIC_COARSE ? 24e6 : 64e6;              // Blob の合計の上限（バイト）
 const PZ_WIN = /[?&]pzw=0/.test(location.search) ? [0, 0] : PIC_COARSE ? [12, 4] : [30, 8];         // 先に戻すページ数（送る向き・逆向き）。?pzw=0 は先に戻さない（比べる用）
 const PZ_TMPMAX = PIC_COARSE ? 4e6 : 12e6;             // 作り置きから戻した canvas の合計画素
@@ -3662,23 +3669,21 @@ setTool('select'); updateButtons();
 
 setTimeout(() => fontReady('gothic'), 3000);   // 4.5MB あるので、起動の邪魔をしないよう後で読む（使う直前にも読む）
 </script>
-<script src="notebook.js?v=20261223c"></script>
-<script src="sync.js?v=20261223c"></script>
-<script src="support.js?v=20261223c"></script>
-<script src="extras.js?v=20261223c"></script>
-<script src="cloud.js?v=20261223c"></script>
-<script src="bake.js?v=20261223c"></script>
-<script src="detail.js?v=20261223c"></script>
-<script src="pgview.js?v=20261223c"></script>
-<script src="toolbox.js?v=20261223c"></script>
+<script src="notebook.js?v=20261223d"></script>
+<script src="sync.js?v=20261223d"></script>
+<script src="support.js?v=20261223d"></script>
+<script src="extras.js?v=20261223d"></script>
+<script src="cloud.js?v=20261223d"></script>
+<script src="bake.js?v=20261223d"></script>
+<script src="detail.js?v=20261223d"></script>
+<script src="pgview.js?v=20261223d"></script>
+<script src="toolbox.js?v=20261223d"></script>
 <script>/* PC だけの機能（pc.js）：PC と判定したとき、または「メニュー＞表示＞PC の機能」を入にしたときだけ読み込む。iPad では読み込まない */
 (function(){
-  var K = 'vgn.pcmode', m = 'auto'; try { m = localStorage.getItem(K) || 'auto'; } catch(e){}
-  var q = location.search.match(/[?&]pc=([01])(&|$)/); if (q) m = q[1] === '1' ? 'on' : 'off';
-  var ua = navigator.userAgent, touchOnly = /iPad|iPhone|iPod|Android/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1) || matchMedia('(pointer: coarse)').matches;
-  window.VGN_PC = m === 'on' || (m === 'auto' && !touchOnly);
+  var K = 'vgn.pcmode', J = vgnPcJudge(), m = J.m, q = J.q, touchOnly = J.touchOnly;
+  window.VGN_PC = J.pc;
   // 起動（1 ページ目が出るまで）の重さを変えないよう、読み込みが終わってから足す
-  if (window.VGN_PC){ var go = function(){ var s = document.createElement('script'); s.src = 'pc.js?v=20261223c'; document.head.appendChild(s); };
+  if (window.VGN_PC){ var go = function(){ var s = document.createElement('script'); s.src = 'pc.js?v=20261223d'; document.head.appendChild(s); };
     if (document.readyState === 'complete') setTimeout(go, 0); else addEventListener('load', function(){ setTimeout(go, 0); }); }
   if (touchOnly && m === 'auto' && !q) return;   // iPad など：メニューに「PC の機能」を足さない（?pc=1・入・切にしたときだけ出す。v1.0.105）
   var sec = document.querySelector('#moreMenu #bPanels'); sec = sec && sec.parentNode; if (!sec) return;
@@ -3691,7 +3696,7 @@ setTimeout(() => fontReady('gothic'), 3000);   // 4.5MB あるので、起動の
     if (on !== !!window.VGN_PC) toast((on ? 'PC の機能を入れます' : 'PC の機能を外します') + '。開き直すと切り替わります', 4000); };
   show(); sec.appendChild(b);
 })();</script>
-<script>if (window.VGN_HOST >= 2 && window.chrome && chrome.webview) document.write('<script src="winapp.js?v=20261223c"><\/script>');   // Windows アプリ（exe 2 版以降）とのつなぎ
+<script>if (window.VGN_HOST >= 2 && window.chrome && chrome.webview) document.write('<script src="winapp.js?v=20261223d"><\/script>');   // Windows アプリ（exe 2 版以降）とのつなぎ
 // 古い Windows アプリ（exe 1 版：自分では新しくならない）には、1 日 1 回だけ入れ直しの案内を出す
 else if (window.chrome && chrome.webview && !window.VGN_HOST && window === top) setTimeout(() => { try {
   const k = 'vgn.oldexe.' + new Date().toISOString().slice(0, 10); if (localStorage.getItem(k)) return; localStorage.setItem(k, '1');
