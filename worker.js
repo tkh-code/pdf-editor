@@ -67,26 +67,31 @@ const handlers = {
   async search(q){ return JSON.parse(core.api_search(JSON.stringify(q))); },
   async textin(q){ return core.api_textin(JSON.stringify(q)); },
   async hastext(q){ return JSON.parse(core.api_hastext(JSON.stringify(q))); },
+  // spec は Python で 1 回だけ読む（v1.0.109）：api_fonts_tok で読んで token ごとに持ち、api_export_tok で使う。失敗しても手放す
   async export(spec){
-    const s = JSON.stringify(spec);
-    await ensureFonts(JSON.parse(core.api_fonts(s)));
-    const path = `/out/o${Date.now()}.pdf`;
-    core.api_export_file(s, path);
+    const {fonts, tok} = JSON.parse(core.api_fonts_tok(JSON.stringify(spec)));
+    const path = `/out/o${Date.now()}_${tok}.pdf`;
+    try {
+      await ensureFonts(fonts);
+      core.api_export_tok(tok, path);
+    } finally { core.api_release(tok); }
     const data = core.py.FS.readFile(path);
     core.py.FS.unlink(path);
     return data;
   },
   // PC のグレースケールで保存（pc.js）：平らにした PDF を作る→灰色にする（pdfgray.py、初めて使うときだけ読む）を 1 回の呼び出しで
   async gray(spec){
-    const s = JSON.stringify(spec);
-    await ensureFonts(JSON.parse(core.api_fonts(s)));
-    if (!grayMod){
-      const src = await (await fetch(base + 'pdfgray.py?' + Date.now(), {cache: 'no-store'})).text();
-      core.py.FS.writeFile('/home/pyodide/pdfgray.py', src);
-      grayMod = core.py.pyimport('pdfgray');
-    }
-    const path = `/out/g${Date.now()}.pdf`;
-    core.api_export_file(s, path);
+    const {fonts, tok} = JSON.parse(core.api_fonts_tok(JSON.stringify(spec)));
+    const path = `/out/g${Date.now()}_${tok}.pdf`;
+    try {
+      await ensureFonts(fonts);
+      if (!grayMod){
+        const src = await (await fetch(base + 'pdfgray.py?' + Date.now(), {cache: 'no-store'})).text();
+        core.py.FS.writeFile('/home/pyodide/pdfgray.py', src);
+        grayMod = core.py.pyimport('pdfgray');
+      }
+      core.api_export_tok(tok, path);
+    } finally { core.api_release(tok); }
     try {
       const info = JSON.parse(grayMod.gray_file(path));
       return {data: core.py.FS.readFile(path), info};

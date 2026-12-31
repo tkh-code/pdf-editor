@@ -6,6 +6,7 @@ worker.js から呼ばれ、PyMuPDF でページ描画・文字抽出・PDF書�
 """
 import contextlib
 import json
+from array import array
 import math
 import os
 import re
@@ -14,6 +15,32 @@ import uuid
 import pymupdf
 
 FONT_DIR = "/fonts"
+
+# ---- 速さのための近道（v1.0.109）。False にすると今までの道を通る（試験で戻り道を確かめる）----
+# _FAST：PyMuPDF の内部（page._pdf_page・mupdf.pdf_delete_annot）を使う道。使えるかは読み込み時に 1 回だけ確かめる
+_FAST = hasattr(pymupdf.Page, "_pdf_page") and hasattr(pymupdf, "mupdf") and hasattr(pymupdf.mupdf, "pdf_delete_annot")
+
+
+def _tfl(m, pts):
+    """点の列 pts（[x, y, ...] の並び）を行列 m で写した [(x, y), ...]。pymupdf.Point(x, y) * m と同じ値になるよう、MuPDF の
+    fz_transform_point と同じく float（32bit）で 1 演算ずつ丸める（array('f') でまとめて丸める）。
+    PyMuPDF の Point*Matrix は 1 点ごとに C と行き来して重い（3,900 件の書き込みの保存で約 13 秒。v1.0.109）"""
+    if not pts:
+        return []
+    F = lambda v: array("f", v)
+    a, b, c, d, e, f = F((m.a, m.b, m.c, m.d, m.e, m.f))
+    X = F([p[0] for p in pts])
+    Y = F([p[1] for p in pts])
+    if (a, b, c, d, e, f) == (1, 0, 0, 1, 0, 0):
+        return list(zip(X, Y))
+    xo = F([v + e for v in F([p + q for p, q in zip(F([x * a for x in X]), F([y * c for y in Y]))])])
+    yo = F([v + f for v in F([p + q for p, q in zip(F([x * b for x in X]), F([y * d for y in Y]))])])
+    return list(zip(xo, yo))
+
+
+# Annot.update() の中の空回し（PyMuPDF 1.26 の update_timing_test：3 万回の足し算を毎回）を外す。無い版では何もしない
+if hasattr(pymupdf.Annot, "update_timing_test"):
+    pymupdf.Annot.update_timing_test = staticmethod(lambda: 0)
 
 # 画面のフォント選択肢 → フォントファイル（fonts/ に同梱、SIL OFL）
 FONTS = {
@@ -206,7 +233,14 @@ def import_annots(page, pc=False):
     （subject が vgn: のもの）を PC の書き込み（tmark・pshape）に戻す。外部の下線・取消線・多角形・折れ線は PDF の注釈のまま残す"""
     m = page.rotation_matrix
     out, done = [], []
-    for a in page.annots():
+    if _FAST:   # first_annot → next でたどる（annots() は 1 件ごとに xref で探し直し、件数の 2 乗で遅い。v1.0.109）
+        alist, a = [], page.first_annot
+        while a:
+            alist.append(a)
+            a = a.next
+    else:
+        alist = page.annots()
+    for a in alist:
         t = a.type[0]
         if t not in IMPORT_TYPES:
             continue
@@ -287,7 +321,7 @@ def import_annots(page, pc=False):
             hl = op < 0.95 or subj in ("vgn:hl", "vgn:hlstack")
             pen = _pen_info(page.parent, a.xref, subj) if not hl else None
             for stroke_pts in (a.vertices or []):
-                pts = [list(pymupdf.Point(p) * m) for p in stroke_pts]
+                pts = [list(q) for q in _tfl(m, stroke_pts)]
                 if len(pts) >= 2:
                     o = {"type": "ink", "points": pts, "color": stroke or "#0033cc", "width": bw}
                     if pen and len(pen["pr"]) == len(pts):   # 筆圧つきの手書き（このソフト用の印 vgn:pen と /VGNPr）
@@ -349,9 +383,27 @@ def import_annots(page, pc=False):
         if o:
             out.append(o)
             done.append(a)
-    for a in done:
-        page.delete_annot(a)
+    _delete_annots(page, done)
     return out
+
+
+def _delete_annots(page, done):
+    """取り込んだ注釈を外す。/IRT（返信）を持つ注釈がページに無ければ、1 件ごとの /IRT 探し（ページの全注釈をなめる）を省いて
+    MuPDF の pdf_delete_annot を直接呼ぶ（page.delete_annot も /IRT を外したあと最後は同じ関数。/Popup はこの中で外れる）"""
+    if not done:
+        return
+    irt = True
+    if _FAST:
+        doc = page.parent
+        irt = any(doc.xref_get_key(t[0], "IRT")[0] != "null" for t in page.annot_xrefs())
+    if irt:
+        for a in done:
+            page.delete_annot(a)
+        return
+    pp = page._pdf_page()
+    for a in done:
+        pymupdf.mupdf.pdf_delete_annot(pp, a.this)
+        a._erase()
 
 
 @contextlib.contextmanager
@@ -700,7 +752,7 @@ def add_native(page, a, derot):
         an.set_colors(stroke=col)
         an.set_border(width=w, dashes=dash_ints(a))
     elif t == "ink":
-        an = page.add_ink_annot([[tuple(pymupdf.Point(x, y) * derot) for x, y in a["points"]]])
+        an = page.add_ink_annot([_tfl(derot, a["points"])])
         an.set_colors(stroke=hex2rgb(a.get("color"), (0, 0, 1)))
         an.set_border(width=w, dashes=dash_ints(a))
         if a.get("opacity") is not None:
@@ -768,14 +820,13 @@ def ink_pressure_ap(page, an, a, derot):
         mt = doc.xref_get_key(apx, "Matrix")[1].strip("[] ").split()
         if mt and [float(v) for v in mt] != [1, 0, 0, 1, 0, 0]:
             return
-        m = derot * ~page.transformation_matrix
-        pts = [pymupdf.Point(x, y) * m for x, y in a["outline"]]
+        pts = _tfl(derot * ~page.transformation_matrix, a["outline"])
         col = hex2rgb(a.get("color"), (0, 0, 1))
         s = "q %.4f %.4f %.4f rg " % col + " ".join(
-            "%.2f %.2f %s" % (q.x, q.y, "m" if i == 0 else "l") for i, q in enumerate(pts)) + " h f Q"
+            "%.2f %.2f %s" % (q[0], q[1], "m" if i == 0 else "l") for i, q in enumerate(pts)) + " h f Q"
         doc.update_stream(apx, s.encode())
-        xs = [q.x for q in pts]
-        ys = [q.y for q in pts]
+        xs = [q[0] for q in pts]
+        ys = [q[1] for q in pts]
         bb = [min(xs) - 1, min(ys) - 1, max(xs) + 1, max(ys) + 1]
         old = [float(v) for v in doc.xref_get_key(an.xref, "Rect")[1].strip("[] ").split()]
         rc = [min(bb[0], old[0]), min(bb[1], old[1]), max(bb[2], old[2]), max(bb[3], old[3])]
@@ -873,7 +924,7 @@ def draw_flat_group(page, group, derot):
 def add_flat_native(page, group, derot):
     """注釈で保存するとき：重ね塗りでない蛍光ペンは 1 つのインク注釈（複数の線）にまとめる。"""
     a0 = group[0]
-    an = page.add_ink_annot([[tuple(pymupdf.Point(x, y) * derot) for x, y in a["points"]] for a in group])
+    an = page.add_ink_annot([_tfl(derot, a["points"]) for a in group])
     an.set_colors(stroke=hex2rgb(a0.get("color"), (1, 0.9, 0)))
     an.set_border(width=float(a0.get("width", 10) or 10))
     an.set_opacity(float(a0.get("opacity", 0.35) or 0.35))
@@ -1555,6 +1606,26 @@ def api_chars(q):
 
 def api_fonts(spec):
     return json.dumps(fonts_needed(json.loads(spec)))
+
+
+# 書き出しの spec を 1 回だけ読む（v1.0.109）：api_fonts_tok で読んで token ごとに持ち、api_export_tok で使い、api_release で手放す。
+# 保存と見る用 PDF（queueOut）などが同時に走っても、token が違うので取り違えない
+SPECS = {}
+
+
+def api_fonts_tok(spec):
+    sp = json.loads(spec)
+    tok = uuid.uuid4().hex[:12]
+    SPECS[tok] = sp
+    return json.dumps({"fonts": fonts_needed(sp), "tok": tok})
+
+
+def api_export_tok(tok, path):
+    return build_pdf(SPECS.pop(tok), path)
+
+
+def api_release(tok):
+    SPECS.pop(tok, None)
 
 
 def api_export(spec):
