@@ -19,6 +19,8 @@ FONT_DIR = "/fonts"
 # ---- 速さのための近道（v1.0.109）。False にすると今までの道を通る（試験で戻り道を確かめる）----
 # _FAST：PyMuPDF の内部（page._pdf_page・mupdf.pdf_delete_annot）を使う道。使えるかは読み込み時に 1 回だけ確かめる
 _FAST = hasattr(pymupdf.Page, "_pdf_page") and hasattr(pymupdf, "mupdf") and hasattr(pymupdf.mupdf, "pdf_delete_annot")
+# _RAW：筆圧つきの手書き（回転なしのページ）は注釈の辞書と外観を直接書く・開くときは /InkList を文字で読む（v1.0.110）
+_RAW = _FAST and all(hasattr(pymupdf.mupdf, n) for n in ("pdf_array_push", "pdf_new_indirect", "pdf_dict_get", "pdf_new_array", "pdf_dict_put"))
 
 
 def _tfl(m, pts):
@@ -320,7 +322,7 @@ def import_annots(page, pc=False):
             subj = (a.info or {}).get("subject", "")
             hl = op < 0.95 or subj in ("vgn:hl", "vgn:hlstack")
             pen = _pen_info(page.parent, a.xref, subj) if not hl else None
-            for stroke_pts in (a.vertices or []):
+            for stroke_pts in (_inklist(page, a) if _RAW else (a.vertices or [])):
                 pts = [list(q) for q in _tfl(m, stroke_pts)]
                 if len(pts) >= 2:
                     o = {"type": "ink", "points": pts, "color": stroke or "#0033cc", "width": bw}
@@ -385,6 +387,27 @@ def import_annots(page, pc=False):
             done.append(a)
     _delete_annots(page, done)
     return out
+
+
+def _inklist(page, a):
+    """/InkList を文字で読んで、vertices と同じ座標（PyMuPDF の座標）の点の列に（vertices は 1 つの数ごとに C と行き来して重い）。
+    回転したページ・読めないときは vertices"""
+    try:
+        if page.rotation != 0:
+            return a.vertices or []
+        typ, val = page.parent.xref_get_key(a.xref, "InkList")
+        if typ != "array":
+            return a.vertices or []
+        tm = page.transformation_matrix
+        out = []
+        for part in val.strip()[1:-1].split("]"):
+            v = part.replace("[", " ").split()
+            if v:
+                f = [float(x) for x in v]
+                out.append(_tfl(tm, list(zip(f[0::2], f[1::2]))))
+        return out
+    except Exception:
+        return a.vertices or []
 
 
 def _delete_annots(page, done):
@@ -751,6 +774,8 @@ def add_native(page, a, derot):
             an.set_line_ends(pymupdf.PDF_ANNOT_LE_NONE, pymupdf.PDF_ANNOT_LE_OPEN_ARROW)
         an.set_colors(stroke=col)
         an.set_border(width=w, dashes=dash_ints(a))
+    elif t == "ink" and _RAW and _raw_ok(page, a) and _raw_try(page, a):
+        return
     elif t == "ink":
         an = page.add_ink_annot([_tfl(derot, a["points"])])
         an.set_colors(stroke=hex2rgb(a.get("color"), (0, 0, 1)))
@@ -807,6 +832,79 @@ def add_native(page, a, derot):
         ink_pressure_ap(page, an, a, derot)
     if pr:   # 筆圧は点ごとの値を注釈の辞書に残す（ほかのソフトは知らない鍵として無視する）
         page.parent.xref_set_key(an.xref, "VGNPr", "[" + " ".join("%.3f" % float(v) for v in pr) + "]")
+
+
+_TITLE = "<FEFF" + "PDF編集ソフト".encode("utf-16-be").hex().upper() + ">"
+
+
+def _raw_ok(page, a):
+    """直接書く筆圧つきの手書きか（回転なし・輪郭と筆圧あり・蛍光ペン・点線・透明度でない）"""
+    pr = a.get("pr")
+    return (page.rotation == 0 and a.get("pen") and not a.get("hl") and not a.get("dash") and a.get("opacity") is None
+            and len(a.get("outline") or []) >= 3 and pr and len(pr) == len(a.get("points") or []) and len(a["points"]) >= 2)
+
+
+def _f32t(v):
+    """float（32bit）の値 v を、読み戻すと同じ float になる一番短い 10 進の文字に（MuPDF の数の印字と同じ考え方）"""
+    f = array("f", [v])[0]
+    for p in range(1, 10):
+        t = "%.*g" % (p, f)
+        if array("f", [float(t)])[0] == f:
+            return t
+    return repr(f)
+
+
+def _f32s(v):
+    """MuPDF が印字した数を読み戻した値（_f32t の文字を float に）"""
+    return float(_f32t(v))
+
+
+def _raw_try(page, a):
+    """直接書けたら True。途中で失敗したら False（/Annots へ足す前なので、今までの道で書き直しても二重にならない）"""
+    try:
+        _raw_pen_ink(page, a)
+        return True
+    except Exception:
+        return False
+
+
+def _raw_pen_ink(page, a):
+    """筆圧つきの手書き（回転なし、v1.0.110）：add_ink_annot・update・ink_pressure_ap と同じ中身（インク注釈の /InkList・筆圧 /VGNPr・
+    subject vgn:pen、外観は輪郭の塗り）を直接書いて、最後にページの /Annots へ足す（1 件ごとの /NM の重複探し・外観の作り直しをしない）"""
+    doc = page.parent
+    im = ~page.transformation_matrix
+    ink = _tfl(im, a["points"])
+    pts = _tfl(im, a["outline"])
+    w = float(a.get("width", 2))
+    col = hex2rgb(a.get("color"), (0, 0, 1))
+    # /Rect・/RD は今までと同じ値にする：MuPDF の Rect（点の外接 ± (太さ + 6)、float で計算して印字）と、輪郭の外接 ± 1 を合わせたもの
+    F = lambda v: array("f", v)
+    pad = F([F([w])[0] + 6])[0]
+    ix = [q[0] for q in ink]
+    iy = [q[1] for q in ink]
+    mu = [_f32s(v) for v in F([min(ix) - pad, min(iy) - pad, max(ix) + pad, max(iy) + pad])]
+    ox = [q[0] for q in pts]
+    oy = [q[1] for q in pts]
+    rc = (min(min(ox) - 1, mu[0]), min(min(oy) - 1, mu[1]), max(max(ox) + 1, mu[2]), max(max(oy) + 1, mu[3]))
+    rd = _f32t(pad)
+    RUN["n"] = RUN.get("n", 0) + 1
+    apx = doc.get_new_xref()
+    doc.update_object(apx, "<</Type/XObject/Subtype/Form/BBox[%.2f %.2f %.2f %.2f]/Matrix[1 0 0 1 0 0]>>" % rc)
+    doc.update_stream(apx, ("q %.4f %.4f %.4f rg " % col + " ".join(
+        "%.2f %.2f %s" % (q[0], q[1], "m" if i == 0 else "l") for i, q in enumerate(pts)) + " h f Q").encode())
+    ax = doc.get_new_xref()
+    doc.update_object(ax, "<</Type/Annot/Subtype/Ink/NM(vgn-%s-%d)/C[%g %g %g]/P %d 0 R/F 4/InkList[[%s]]/Rect[%.2f %.2f %.2f %.2f]"
+                      "/AP<</N %d 0 R>>/RD[%s %s %s %s]/BS<</W %g/S/S>>/T%s/Subj(vgn:pen:%s:%s:%s)/VGNPr[%s]>>" % (
+                          RUN["tag"], RUN["n"], col[0], col[1], col[2], page.xref, " ".join("%.9g %.9g" % q for q in ink), *rc, apx, rd, rd, rd, rd, w,
+                          _TITLE, a.get("v", 3), a.get("pw"), a.get("tol"),
+                          " ".join("%.3f" % float(v) for v in a["pr"])))
+    M = pymupdf.mupdf
+    pp = page._pdf_page()
+    arr = M.pdf_dict_get(pp.obj(), pymupdf.PDF_NAME("Annots"))
+    if not arr.m_internal:
+        arr = M.pdf_new_array(pp.doc(), 8)
+        M.pdf_dict_put(pp.obj(), pymupdf.PDF_NAME("Annots"), arr)
+    M.pdf_array_push(arr, M.pdf_new_indirect(pp.doc(), ax, 0))   # 足すのは最後（ここより前で失敗しても二重にならない）
 
 
 def ink_pressure_ap(page, an, a, derot):
@@ -1133,6 +1231,7 @@ def stamp_all(out, opts):
 
 
 def build_pdf(spec, path=None):
+    RUN.clear()
     RUN["tag"] = uuid.uuid4().hex[:6]
     FONT_XREF.clear()
     opts = spec.get("options", {})
