@@ -19,6 +19,9 @@ FONT_DIR = "/fonts"
 # ---- 速さのための近道（v1.0.109）。False にすると今までの道を通る（試験で戻り道を確かめる）----
 # _FAST：PyMuPDF の内部（page._pdf_page・mupdf.pdf_delete_annot）を使う道。使えるかは読み込み時に 1 回だけ確かめる
 _FAST = hasattr(pymupdf.Page, "_pdf_page") and hasattr(pymupdf, "mupdf") and hasattr(pymupdf.mupdf, "pdf_delete_annot")
+# _BATCH：平らにする保存で、続く手書きを 1 つの Shape にまとめて描く（1 本ごとの commit がページの中身全体の q/Q を数え直して遅かった。v1.0.111）
+_BATCH = True
+_FMT = hasattr(pymupdf.mupdf, "fz_format_double") and hasattr(pymupdf.Shape, "updateRect")   # _polyline の近道が使えるか
 # _RAW：筆圧つきの手書き（回転なしのページ）は注釈の辞書と外観を直接書く・開くときは /InkList を文字で読む（v1.0.110）
 _RAW = _FAST and all(hasattr(pymupdf.mupdf, n) for n in ("pdf_array_push", "pdf_new_indirect", "pdf_dict_get", "pdf_new_array", "pdf_dict_put"))
 
@@ -1060,6 +1063,25 @@ def draw_pbg(page, a, derot):
         doc.xref_set_key(page.xref, "Resources/ExtGState/fitzca9999", "<</CA 1/ca 1/BM/Multiply>>")
 
 
+def _polyline(sh, pts):
+    """Shape.draw_polyline と同じ中身（m・l の並び、rect・last_point）を、点の変換をまとめて書く（draw_polyline は 1 点ごとに
+    Point*Matrix と fz_format_double を呼んで重い。v1.0.111）"""
+    if not _FMT:
+        sh.draw_polyline(pts)
+        return
+    r = lambda v: round(v, 5) if abs(v) >= 1e-4 else 0   # draw_polyline の JM_TUPLE と同じ丸め
+    q = [(r(x), r(y)) for x, y in _tfl(sh.ipctm, pts)]
+    g = pymupdf.mupdf.fz_format_double   # draw_polyline と同じ数の書き方（_format_g）
+    p0 = pymupdf.Point(pts[0])
+    head = "" if sh.last_point == p0 else g("%g", q[0][0]) + " " + g("%g", q[0][1]) + " m\n"
+    sh.draw_cont += head + "".join(g("%g", x) + " " + g("%g", y) + " l\n" for x, y in q[1:])
+    xs = [p[0] for p in pts]
+    ys = [p[1] for p in pts]
+    sh.updateRect(pymupdf.Point(min(xs), min(ys)))
+    sh.updateRect(pymupdf.Point(max(xs), max(ys)))
+    sh.last_point = pymupdf.Point(pts[-1])
+
+
 def apply_annotations(page, anns, native=False):
     derot = page.derotation_matrix
     anns = [a for a in anns if a.get("type") != "plink"]   # リンク（PC）は全ページを入れた後に add_links で付ける
@@ -1092,8 +1114,16 @@ def apply_annotations(page, anns, native=False):
     for a in anns:
         if a["type"] == "pbg":
             draw_pbg(page, a, derot)   # 背景（PC）：墨消しの後、ほかの書き込みの下に、乗算で中身の上へ重ねる
+    batch = [None]   # まとめ描きの Shape（_BATCH）。手書き以外が来たら、そこで描き込む（描く順番は変えない）
+
+    def flush():
+        if batch[0] is not None:
+            batch[0].commit()
+            batch[0] = None
     for a in anns:
         t = a["type"]
+        if t != "ink":
+            flush()
         if t == "pbg":
             continue
         if t == "flatgroup":
@@ -1147,6 +1177,22 @@ def apply_annotations(page, anns, native=False):
                     ry = ux * math.sin(ang) + uy * math.cos(ang)
                     q = pymupdf.Point(a["x2"] - rx * hl, a["y2"] - ry * hl) * derot
                     page.draw_line(p2, q, color=col, width=w)
+        elif t == "ink" and _BATCH:
+            col = hex2rgb(a.get("color"), (0, 0, 1))
+            op = float(a["opacity"]) if a.get("opacity") is not None else 1
+            if a.get("outline"):
+                pts = _tfl(derot, a["outline"])
+                if len(pts) >= 3:
+                    sh = batch[0] = page.new_shape() if batch[0] is None else batch[0]
+                    _polyline(sh, pts)
+                    sh.finish(color=None, fill=col, fill_opacity=op, closePath=True)
+                continue
+            pts = _tfl(derot, a["points"])
+            if len(pts) >= 2:
+                sh = batch[0] = page.new_shape() if batch[0] is None else batch[0]
+                _polyline(sh, pts)
+                sh.finish(color=col, stroke_opacity=op, width=float(a.get("width", 2)), closePath=False,
+                          **(dash_kw(a) or {"lineCap": 1, "lineJoin": 1}))
         elif t == "ink":
             col = hex2rgb(a.get("color"), (0, 0, 1))
             op = float(a["opacity"]) if a.get("opacity") is not None else 1
@@ -1165,6 +1211,7 @@ def apply_annotations(page, anns, native=False):
             if data:
                 page.insert_image(vrect(a, derot), stream=data, keep_proportion=False,
                                   rotate=page.rotation)
+    flush()
 
 
 def mark_pos(mk, W, H, tw):
